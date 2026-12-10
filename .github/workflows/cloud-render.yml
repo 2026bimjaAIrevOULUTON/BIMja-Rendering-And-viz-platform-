@@ -1,0 +1,51 @@
+# Cloud Blender: renders a BIMja Render job on a GitHub-hosted runner and uploads the result as an artifact.
+# Start it with `bimja-render cloud job.json`, from the MCP tool render_cloud_start, or from the Actions tab.
+# The job's scene must be an https URL the runner can download.
+name: Cloud render
+on:
+  workflow_dispatch:
+    inputs:
+      job_b64:
+        description: "Render job as base64 JSON (bimja-render cloud makes this for you)"
+        required: true
+      name:
+        description: "Label for the run"
+        required: false
+        default: "job"
+permissions:
+  contents: read
+concurrency:
+  group: cloud-render-${{ github.run_id }}
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Install Blender (bpy) and FFmpeg
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg libxi6 libxkbcommon0 libsm6 libxrender1 libgl1 libegl1 > /dev/null
+          pip install -q bpy
+          python -c "import bpy; print('Blender', bpy.app.version_string)"
+      - name: Write the job
+        env:
+          JOB_B64: ${{ inputs.job_b64 }}
+        run: echo "$JOB_B64" | base64 -d > job.json && node -e "JSON.parse(require('fs').readFileSync('job.json','utf8'))"
+      - name: Render
+        run: node bin/bimja-render.mjs render job.json --out out
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: bimja-render-${{ inputs.name }}-${{ github.run_id }}
+          path: |
+            out/**/*.mp4
+            out/**/frames/*.png
+            out/**/status.json
+            out/**/job.json
+          if-no-files-found: warn

@@ -1,0 +1,48 @@
+// The PC agent: serves the web studio and a small render API on 127.0.0.1 only, protected by a token.
+// `bimja-render serve` prints  http://127.0.0.1:7788/#token=...  — open it and the studio is connected to Blender here.
+// The hosted studio (GitHub Pages) can also connect to this agent: paste the agent URL and token in Engines.
+import http from "node:http"; import { readFileSync, existsSync, statSync, createReadStream, mkdirSync, writeFileSync } from "node:fs";
+import { join, resolve, dirname, extname, normalize, sep } from "node:path"; import { fileURLToPath } from "node:url"; import { randomBytes, timingSafeEqual } from "node:crypto";
+import { detectEngines } from "./engines.js"; import { startJob, jobs, publicJob, cancelJob } from "./blender.js"; import { estimate, checkJob } from "./job.js";
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), ".."); const STUDIO = join(ROOT, "studio");
+const PKG = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8"));
+const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".json": "application/json", ".png": "image/png", ".jpg": "image/jpeg", ".mp4": "video/mp4", ".webm": "video/webm", ".svg": "image/svg+xml", ".glb": "model/gltf-binary", ".hdr": "application/octet-stream" };
+const ALLOWED_ORIGINS = [/^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/, /^https:\/\/2026bimjaairevouluton\.github\.io$/i, ...(process.env.BIMJA_RENDER_ORIGINS || "").split(",").filter(Boolean).map((o) => new RegExp(`^${o.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`))];
+
+export function createAgent({ port = 7788, host = "127.0.0.1", token = process.env.BIMJA_RENDER_TOKEN || randomBytes(18).toString("base64url"), outRoot = join(ROOT, "renders") } = {}) {
+  if (!["127.0.0.1", "::1", "localhost"].includes(host) && !process.env.BIMJA_RENDER_ALLOW_REMOTE) throw new Error("The agent only listens on this PC (127.0.0.1). Use an SSH tunnel for remote access.");
+  const scenes = join(outRoot, "_scenes"); mkdirSync(scenes, { recursive: true });
+  const tok = Buffer.from(token);
+  const authed = (req, url) => { const h = (req.headers.authorization || "").replace(/^Bearer\s+/i, "") || url.searchParams.get("token") || ""; const b = Buffer.from(h); return b.length === tok.length && timingSafeEqual(b, tok); };
+  const send = (res, code, body, type = "application/json") => { res.writeHead(code, { "Content-Type": type, "Cache-Control": "no-store" }); res.end(type === "application/json" ? JSON.stringify(body) : body); };
+  const readBody = (req, limit = 512 * 1024 * 1024) => new Promise((ok, no) => { const ch = []; let n = 0; req.on("data", (d) => { n += d.length; if (n > limit) { no(Object.assign(new Error("body too large"), { status: 413 })); req.destroy(); } else ch.push(d); }); req.on("end", () => ok(Buffer.concat(ch))); req.on("error", no); });
+  const fileUnder = (base, rel) => { const p = normalize(join(base, rel)); return p.startsWith(base + sep) ? p : null; };
+
+  const server = http.createServer(async (req, res) => {
+    const url = new URL(req.url, `http://${req.headers.host || host}`); const origin = req.headers.origin;
+    if (origin && ALLOWED_ORIGINS.some((r) => r.test(origin))) { res.setHeader("Access-Control-Allow-Origin", origin); res.setHeader("Vary", "Origin"); res.setHeader("Access-Control-Allow-Headers", "Authorization, Content-Type"); res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS"); res.setHeader("Access-Control-Allow-Private-Network", "true"); }
+    if (req.method === "OPTIONS") return send(res, 204, "", "text/plain");
+    try {
+      const p = url.pathname;
+      if (!p.startsWith("/api/")) { // the studio itself
+        const f = fileUnder(STUDIO, p === "/" ? "index.html" : decodeURIComponent(p.slice(1))); if (!f || !existsSync(f) || statSync(f).isDirectory()) return send(res, 404, "not found", "text/plain");
+        res.writeHead(200, { "Content-Type": TYPES[extname(f)] || "application/octet-stream" }); return createReadStream(f).pipe(res);
+      }
+      if (p === "/api/health") return send(res, 200, { ok: true, name: "bimja-render-agent", version: PKG.version });
+      if (!authed(req, url)) return send(res, 401, { error: "token required (Authorization: Bearer <token>)" });
+      if (p === "/api/engines") return send(res, 200, { engines: detectEngines() });
+      if (p === "/api/scenes" && req.method === "POST") { const b = await readBody(req); const j = JSON.parse(b.toString("utf8")); if (j.format !== "bimja-render-scene") return send(res, 400, { error: "not a BIMja render scene (format: bimja-render-scene)" });
+        const f = join(scenes, `${Date.now()}-${randomBytes(3).toString("hex")}.json`); writeFileSync(f, b); return send(res, 200, { scene: f, elements: j.elements?.length || 0 }); }
+      if (p === "/api/estimate" && req.method === "POST") return send(res, 200, estimate(JSON.parse((await readBody(req)).toString("utf8"))));
+      if (p === "/api/jobs" && req.method === "POST") { const j = JSON.parse((await readBody(req)).toString("utf8")); checkJob(structuredClone(j)); return send(res, 200, publicJob(startJob(j, { outRoot }))); }
+      if (p === "/api/jobs") return send(res, 200, { jobs: [...jobs.values()].map(publicJob).reverse() });
+      let m = p.match(/^\/api\/jobs\/([\w.-]+)$/); if (m) { const r = jobs.get(m[1]); return r ? send(res, 200, publicJob(r)) : send(res, 404, { error: "no such job" }); }
+      m = p.match(/^\/api\/jobs\/([\w.-]+)\/cancel$/); if (m && req.method === "POST") { const r = cancelJob(m[1]); return r ? send(res, 200, r) : send(res, 404, { error: "no such job" }); }
+      m = p.match(/^\/api\/files\/([\w.-]+)\/(.+)$/); if (m) { const r = jobs.get(m[1]); const f = r && fileUnder(r.dir, decodeURIComponent(m[2]));
+        if (!f || !existsSync(f)) return send(res, 404, { error: "no such file" }); res.writeHead(200, { "Content-Type": TYPES[extname(f)] || "application/octet-stream", "Content-Length": statSync(f).size }); return createReadStream(f).pipe(res); }
+      return send(res, 404, { error: "unknown endpoint" });
+    } catch (e) { return send(res, e.status || (e.code === "bad_arg" ? 400 : 500), { error: e.message }); }
+  });
+  return { server, token, listen: () => new Promise((ok) => server.listen(port, host, () => ok(`http://${host}:${server.address().port}/#token=${token}`))) };
+}

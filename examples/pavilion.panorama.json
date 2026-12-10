@@ -1,0 +1,7 @@
+{
+ "name": "pavilion-360",
+ "scene": "examples/pavilion.scene.json",
+ "look": "daylight",
+ "output": { "kind": "panorama", "width": 2048, "height": 1024, "quality": "draft", "samples": 24 },
+ "shots": [ { "kind": "panorama", "name": "under-the-dome", "pos": [0, -2.5, 2.6], "look_deg": 90 } ]
+}

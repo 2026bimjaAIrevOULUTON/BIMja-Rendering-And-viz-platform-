@@ -1,0 +1,20 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm test
+      - name: Syntax check the studio and worker
+        run: |
+          for f in studio/*.js studio/lib/*.js; do node --check "$f"; done
+          python3 -m py_compile blender/cycles_render.py blender/polyhaven.py

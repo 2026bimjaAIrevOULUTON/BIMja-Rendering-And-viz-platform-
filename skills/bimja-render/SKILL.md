@@ -1,0 +1,23 @@
+---
+name: bimja-render
+description: Render BIMja models as path-traced images, MP4 videos, 360° panoramas or interactive HTML viewers with BIMja Render (Blender on the PC or in the cloud). Use when asked for renders, a flythrough, an orbit video, a 360 view or a shareable 3D viewer of a BIMja model.
+---
+
+# BIMja Render
+
+Repository: https://github.com/2026bimjaAIrevOULUTON/BIMja-Rendering-And-viz-platform- (see its AGENTS.md for setup).
+
+## Steps
+1. **Scene.** From a BIMja project: `node skills/bimja/scripts/render_scene.mjs project.bimja.json scene.json` (in the BIMja repo). Metres, z up.
+2. **Engines.** `render_engines` (MCP) or `bimja-render engines`. Blender local = path tracing here; cloud = GitHub Actions runner; browser = instant previews in the studio.
+3. **Shots.** `render_auto_shots {scene}` gives a hero still, an orbit, an approach path and a panorama from the design bounding box (site layers L/C ignored). Adjust: `still {pos,target,fov}`, `orbit {center,radius,height,from_deg,to_deg,duration}`, `path {keys:[{pos,target,fov}],duration}`, `panorama {pos,look_deg}`.
+4. **Look.** `golden`, `daylight`, `overcast`, `night`, or `{sun_az_deg (compass), sun_el_deg, sun_strength, sun_color, exposure, sky:{polyhaven:id, res, sun_u}}`.
+5. **Output.** `stills` (PNG), `video` (MP4 per moving shot), `panorama` (2:1 equirectangular). `quality: draft` (16 samples, fast bounces) for checking; `final` (128 samples) for delivery.
+6. **Estimate first.** `render_estimate` gives frames and CPU minutes; tell the user before anything over ~10 minutes, and offer draft or cloud.
+7. **Render and check.** `render_start` → `render_wait`; open the first image yourself before sending. Video: check a few frames.
+
+## Practice
+- Delivery-focused captions only; no hype words on screen.
+- State that renders show the model with presentation dressing; illustrative, not survey or engineering outputs.
+- Never put client or employer data in the public repository or in cloud-run scene URLs without the owner's say-so.
+- On a 2-core CPU: 1280 × 720 draft ≈ 15–20 s/frame. For long videos render at 12 fps and interpolate, or use the cloud workflow.

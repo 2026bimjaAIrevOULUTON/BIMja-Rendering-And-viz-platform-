@@ -1,0 +1,6 @@
+node_modules/
+renders/
+assets/
+out/
+*.log
+.DS_Store

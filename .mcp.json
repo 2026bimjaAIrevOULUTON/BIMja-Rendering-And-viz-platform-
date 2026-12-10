@@ -1,0 +1,5 @@
+{
+  "mcpServers": {
+    "bimja-render": { "command": "node", "args": ["bin/bimja-render.mjs", "mcp"] }
+  }
+}
