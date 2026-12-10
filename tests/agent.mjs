@@ -1,0 +1,20 @@
+// PC agent: localhost only, token required, CORS only for allowed origins, path traversal refused, scene upload.
+import assert from "node:assert/strict"; import { createAgent } from "../src/agent.js"; import { readFileSync, rmSync } from "node:fs"; import { join } from "node:path"; import { tmpdir } from "node:os";
+assert.throws(() => createAgent({ host: "0.0.0.0" }), /only listens on this PC/);
+const out = join(tmpdir(), `bimja-render-test-${process.pid}`); const a = createAgent({ port: 0, token: "t0ken-for-tests-123456", outRoot: out }); const link = await a.listen();
+const base = link.split("/#")[0]; assert.ok(link.endsWith("#token=t0ken-for-tests-123456"));
+const H = { Authorization: "Bearer t0ken-for-tests-123456" };
+assert.equal((await (await fetch(`${base}/api/health`)).json()).ok, true);
+assert.equal((await fetch(`${base}/api/engines`)).status, 401); assert.equal((await fetch(`${base}/api/engines`, { headers: { Authorization: "Bearer wrong" } })).status, 401);
+const eng = await (await fetch(`${base}/api/engines`, { headers: H })).json(); assert.ok(eng.engines.some((e) => e.id === "blender-local"));
+const html = await (await fetch(`${base}/`)).text(); assert.ok(html.includes("BIMja") && html.includes("app.js"), "serves the studio");
+assert.equal((await fetch(`${base}/..%2f..%2fpackage.json`)).status, 404, "no files outside the studio");
+const ok = await fetch(`${base}/api/health`, { headers: { Origin: "http://localhost:5173" } }); assert.equal(ok.headers.get("access-control-allow-origin"), "http://localhost:5173");
+const no = await fetch(`${base}/api/health`, { headers: { Origin: "https://evil.example" } }); assert.equal(no.headers.get("access-control-allow-origin"), null);
+const up = await (await fetch(`${base}/api/scenes`, { method: "POST", headers: H, body: readFileSync("examples/pavilion.scene.json") })).json(); assert.ok(up.scene && up.elements > 10);
+assert.equal((await fetch(`${base}/api/scenes`, { method: "POST", headers: H, body: "{\"x\":1}" })).status, 400);
+const badJob = await fetch(`${base}/api/jobs`, { method: "POST", headers: H, body: JSON.stringify({ scene: up.scene, shots: [] }) }); assert.equal(badJob.status, 400);
+const est = await (await fetch(`${base}/api/estimate`, { method: "POST", headers: H, body: readFileSync("examples/pavilion.video.json") })).json(); assert.ok(est.frames > 1);
+assert.equal((await fetch(`${base}/api/files/nope/../../x`, { headers: H })).status, 404);
+a.server.close(); rmSync(out, { recursive: true, force: true });
+console.log("agent OK: localhost only, token, CORS allowlist, studio served, no traversal, scene upload, job validation, estimate");

@@ -1,0 +1,10 @@
+{
+ "name": "pavilion-stills",
+ "scene": "examples/pavilion.scene.json",
+ "look": "golden",
+ "output": { "kind": "stills", "width": 1280, "height": 720, "quality": "draft", "samples": 32 },
+ "shots": [
+  { "kind": "still", "name": "hero", "pos": [15.9, -20.1, 3.2], "target": [0, 0, 4.2], "fov": 38 },
+  { "kind": "still", "name": "jali", "pos": [2.5, 1.0, 2.2], "target": [0, 4.5, 2.6], "fov": 55 }
+ ]
+}

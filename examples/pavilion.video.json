@@ -1,0 +1,7 @@
+{
+ "name": "pavilion-orbit",
+ "scene": "examples/pavilion.scene.json",
+ "look": "golden",
+ "output": { "kind": "video", "width": 640, "height": 360, "fps": 12, "quality": "draft", "samples": 12 },
+ "shots": [ { "kind": "orbit", "name": "orbit", "duration": 2, "center": [0, 0, 4], "radius": 22, "height": 1.5, "from_deg": -110, "to_deg": -70, "fov": 40 } ]
+}
