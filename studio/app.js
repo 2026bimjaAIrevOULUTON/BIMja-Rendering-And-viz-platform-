@@ -51,7 +51,7 @@ $("sceneFile").onchange = async (e) => {
   try {
     if (/\.(glb|gltf)$/i.test(f.name)) { const url = URL.createObjectURL(f); const g = await new GLTFLoader().loadAsync(url); URL.revokeObjectURL(url);
       const root = new THREE.Group(); g.scene.rotation.x = Math.PI / 2; root.add(g.scene); root.updateMatrixWorld(true); // glTF is y-up
-      const flat = new THREE.Group(); root.traverse((o) => { if (o.isMesh) { const m = o.clone(); m.applyMatrix4(o.matrixWorld); m.castShadow = m.receiveShadow = true; m.userData = { name: o.name }; flat.add(m); } });
+      const flat = new THREE.Group(); root.traverse((o) => { if (o.isMesh) { const m = new THREE.Mesh(o.geometry, o.material); m.applyMatrix4(o.matrixWorld); /* world transform only, applied once */ m.castShadow = m.receiveShadow = true; m.userData = { name: o.name }; flat.add(m); } });
       S.sceneJson = null; S.sceneText = null; setScene(flat, f.name); toast("glTF opened. Blender renders need a BIMja render scene; the browser renders this one.");
     } else await loadSceneText(await f.text(), f.name);
   } catch (err) { toast(err.message); }

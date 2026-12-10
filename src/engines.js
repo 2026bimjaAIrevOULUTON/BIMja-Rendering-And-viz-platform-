@@ -20,7 +20,7 @@ export function detectEngines({ python = process.env.PYTHON || (win ? "python" :
   const out = [];
   const b = found(candidates.blender); const bpy = run(python, ["-c", "import bpy,sys;print(bpy.app.version_string)"]);
   out.push({ id: "blender-local", name: "Blender (this PC)", role: "main renderer: Cycles stills, animation frames, 360 panoramas", available: !!(b || bpy),
-    via: b ? { blender: b, version: firstLine(run(b, ["--version"])) } : bpy ? { python, bpy: firstLine(bpy) } : null,
+    via: bpy ? { python, bpy: firstLine(bpy), ...(b ? { blender: b } : {}) } : b ? { blender: b, version: firstLine(run(b, ["--version"])) } : null,
     install: "Install Blender 4.2+ (blender.org) or run: pip install bpy" });
   out.push({ id: "blender-cloud", name: "Blender (cloud, GitHub Actions)", role: "the same renderer on a hosted runner; for long sequences while the PC is busy", available: !!run("gh", ["--version"]),
     via: { workflow: ".github/workflows/cloud-render.yml" }, install: "Install the GitHub CLI (gh) and sign in, or start the workflow from the repository's Actions tab" });

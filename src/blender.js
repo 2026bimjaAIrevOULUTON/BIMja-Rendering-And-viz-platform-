@@ -3,7 +3,7 @@
 import { spawn, spawnSync } from "node:child_process";
 import { mkdirSync, writeFileSync, readdirSync, existsSync, copyFileSync, statSync } from "node:fs";
 import { join, resolve, dirname, basename, relative } from "node:path"; import { fileURLToPath } from "node:url"; import { randomBytes } from "node:crypto";
-import { checkJob, blenderConfig } from "./job.js";
+import { checkJob, blenderConfig } from "./job.js"; import { detectEngines } from "./engines.js";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const WORKER = join(ROOT, "blender", "cycles_render.py"), POLYHAVEN = join(ROOT, "blender", "polyhaven.py");
@@ -17,6 +17,8 @@ const tail = (s, n = 4000) => (s.length > n ? s.slice(-n) : s);
 
 /** Start a job; returns its record immediately. Progress is read from the frames on disk. */
 export function startJob(rawJob, { outRoot = join(ROOT, "renders"), assets = process.env.BIMJA_RENDER_ASSETS || join(ROOT, "assets"), python = process.env.PYTHON || (process.platform === "win32" ? "python" : "python3"), blender = process.env.BLENDER || null } = {}) {
+  outRoot = resolve(outRoot); assets = resolve(assets); // the worker runs inside the job folder, so every path it gets is absolute
+  if (!blender && !process.env.PYTHON) { const b = detectEngines({ python }).find((e) => e.id === "blender-local"); if (b?.via?.blender && !b.via.bpy) blender = b.via.blender; } // Blender app, no bpy module
   const job = checkJob(structuredClone(rawJob)); const id = `${new Date().toISOString().slice(0, 10)}-${(job.name || "job").replace(/[^\w-]+/g, "-").slice(0, 40)}-${randomBytes(3).toString("hex")}`;
   const dir = join(outRoot, id); mkdirSync(join(dir, "frames"), { recursive: true });
   const rec = { id, status: "starting", job, dir, total: 0, done: 0, outputs: [], log: "", error: null, started: Date.now(), finished: null };
