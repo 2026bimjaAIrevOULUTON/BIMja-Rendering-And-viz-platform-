@@ -2,7 +2,7 @@
 // `bimja-render mcp` — register it in your client (see README "Connect an AI agent").
 import { createInterface } from "node:readline"; import { readFileSync } from "node:fs"; import { join, resolve, dirname } from "node:path"; import { fileURLToPath } from "node:url";
 import { detectEngines } from "./engines.js"; import { startJob, jobs, publicJob, cancelJob, waitJob } from "./blender.js"; import { checkJob, estimate, LOOKS } from "./job.js";
-import { autoShots, viewsFor } from "../studio/lib/shots.js"; import { cloudStart, cloudStatus } from "./cloud.js";
+import { autoShots, viewsFor } from "../studio/lib/shots.js"; import { chooseRenderTarget, RULES, ROUTING } from "../studio/lib/device.js"; import { detectHardware } from "./hardware.js"; import { cloudStart, cloudStatus } from "./cloud.js";
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), ".."); const PKG = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8"));
 
 export function sceneBBox(file) { const s = JSON.parse(readFileSync(file, "utf8")); const b = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
@@ -21,8 +21,21 @@ export const TOOLS = [
   { name: "render_cancel", description: "Stop a running job (frames already rendered are kept).", inputSchema: { type: "object", properties: { id: { type: "string" } }, required: ["id"] }, run: (a) => cancelJob(a.id) || { error: "no such job" } },
   { name: "render_cloud_start", description: "Run the job with Blender on a GitHub-hosted runner (needs the gh CLI signed in; scene must be an https URL). Results arrive as a workflow artifact.", inputSchema: { type: "object", properties: { job: JOB_SCHEMA, repo: { type: "string", description: "owner/repo holding the workflow (default: current repo)" } }, required: ["job"] }, run: (a) => cloudStart(a.job, { repo: a.repo }) },
   { name: "render_cloud_status", description: "Status of a cloud render run.", inputSchema: { type: "object", properties: { run_id: { type: "string" }, repo: { type: "string" } }, required: ["run_id"] }, run: (a) => cloudStatus(a.run_id, { repo: a.repo }) },
+  { name: "render_hardware", description: "This PC's CPU cores, memory, load, GPUs and running Blender jobs: what the routing rule uses to decide between rendering here and in the cloud.", inputSchema: { type: "object", properties: {} }, run: () => detectHardware({ busy: runningJobs() }) },
+  { name: "render_route", description: "Decide where a job should render (browser, local Blender on this PC, or cloud) with the routing rule in studio/lib/device.js, and say why. preference 'auto' applies the rule; 'local', 'cloud' or 'browser' is a manual override.", inputSchema: { type: "object", properties: { job: JOB_SCHEMA, device: { type: "string", enum: ["desktop", "tablet", "phone"], description: "the device the person is on (default desktop: this PC)" }, preference: { type: "string", enum: ["auto", "browser", "local", "cloud"] } }, required: ["job"] }, run: (a) => routeJob(a) },
   { name: "render_frames_preview", description: "Expand a job's shots into the exact camera list (one entry per frame) without rendering, to check a camera path.", inputSchema: { type: "object", properties: { job: JOB_SCHEMA }, required: ["job"] }, run: (a) => { const j = checkJob(structuredClone(a.job)); const v = viewsFor(j.shots, j.output.fps); return { frames: v.length, first: v[0], last: v[v.length - 1] }; } },
 ];
+
+const runningJobs = () => [...jobs.values()].filter((r) => ["starting", "rendering", "encoding"].includes(r.status)).length;
+/** Route a job for an MCP client: the agent is this PC, so Blender counts when it is installed here. */
+export function routeJob({ job, device = "desktop", preference = "auto" }) {
+  const e = estimate(job); const j = checkJob(structuredClone(job)); const blender = detectEngines().find((x) => x.id === "blender-local")?.available;
+  const hardware = detectHardware({ busy: runningJobs() });
+  const r = chooseRenderTarget({ device: { class: device }, agent: blender ? { blender: true, busy: hardware.busy, hardware } : null, preference, bimjaScene: true,
+    job: { kind: j.output.kind, width: j.output.width, height: j.output.height, frames: e.frames, samples: j.output.samples } });
+  const note = r.target === "browser" ? "Browser renders run in the web studio (bimja-render serve). From an MCP client, use render_cloud_start for a path-traced result, or install Blender here." : undefined;
+  return { target: r.target, rule: r.rule, why: r.why, note, frames: e.frames, local_minutes: Math.round(r.localMinutes), cores: hardware.cores, rules: RULES.map((x) => x.id), settings: ROUTING };
+}
 
 export function serveMcp(input = process.stdin, output = process.stdout) {
   const write = (m) => output.write(JSON.stringify(m) + "\n");

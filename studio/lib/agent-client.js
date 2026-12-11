@@ -6,6 +6,7 @@ export class Agent {
     const j = await r.json().catch(() => ({ error: `HTTP ${r.status}` })); if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`); return j; }
   health() { return fetch(`${this.base}/api/health`).then((r) => r.json()); }
   engines() { return this.call("/engines"); }
+  hardware() { return this.call("/hardware"); } // CPU, memory, GPUs and running jobs of the PC
   uploadScene(text) { return this.call("/scenes", text); }
   start(job) { return this.call("/jobs", job); }
   job(id) { return this.call(`/jobs/${id}`); }

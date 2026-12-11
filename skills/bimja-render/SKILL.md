@@ -13,8 +13,9 @@ Repository: https://github.com/2026bimjaAIrevOULUTON/BIMja-Rendering-And-viz-pla
 3. **Shots.** `render_auto_shots {scene}` gives a hero still, an orbit, an approach path and a panorama from the design bounding box (site layers L/C ignored). Adjust: `still {pos,target,fov}`, `orbit {center,radius,height,from_deg,to_deg,duration}`, `path {keys:[{pos,target,fov}],duration}`, `panorama {pos,look_deg}`.
 4. **Look.** `golden`, `daylight`, `overcast`, `night`, or `{sun_az_deg (compass), sun_el_deg, sun_strength, sun_color, exposure, sky:{polyhaven:id, res, sun_u}}`.
 5. **Output.** `stills` (PNG), `video` (MP4 per moving shot), `panorama` (2:1 equirectangular). `quality: draft` (16 samples, fast bounces) for checking; `final` (128 samples) for delivery.
-6. **Estimate first.** `render_estimate` gives frames and CPU minutes; tell the user before anything over ~10 minutes, and offer draft or cloud.
-7. **Render and check.** `render_start` → `render_wait`; open the first image yourself before sending. Video: check a few frames.
+6. **Where to render.** `render_route {job, device}` applies the same rule as the studio (studio/lib/device.js): browser, Blender on this PC, or cloud, with the reason. `render_hardware` shows this PC's cores, GPUs and running jobs.
+7. **Estimate first.** `render_estimate` gives frames and CPU minutes; tell the user before anything over ~10 minutes, and offer draft or cloud.
+8. **Render and check.** `render_start` → `render_wait`; open the first image yourself before sending. Video: check a few frames.
 
 ## Practice
 - Delivery-focused captions only; no hype words on screen.

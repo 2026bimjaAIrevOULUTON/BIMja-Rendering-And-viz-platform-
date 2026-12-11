@@ -1,8 +1,9 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-layout="desktop" data-tab="scene">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#2a323d">
 <title>BIMja Render — studio</title>
 <meta name="description" content="Stills, videos, 360 panoramas and interactive viewers from BIM models. Realtime in the browser, path-traced with Blender on your PC or in the cloud.">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -20,7 +21,7 @@
 
 <main class="studio">
   <aside class="left" aria-label="Scene, look and shots">
-    <section>
+    <section data-panel="scene">
       <h2>Scene</h2>
       <div class="row">
         <label class="btn file">Open scene<input type="file" id="sceneFile" accept=".json,.glb,.gltf" hidden></label>
@@ -29,7 +30,7 @@
       <p class="hint" id="sceneInfo">BIMja render scene (.json) or glTF/GLB.</p>
     </section>
 
-    <section>
+    <section data-panel="scene">
       <h2>Light</h2>
       <div class="presets" role="radiogroup" aria-label="Look">
         <button role="radio" data-look="golden">Golden hour</button><button role="radio" data-look="daylight">Daylight</button><button role="radio" data-look="overcast">Overcast</button><button role="radio" data-look="night">Night</button>
@@ -51,7 +52,7 @@
       </div>
     </section>
 
-    <section class="shots-section">
+    <section class="shots-section" data-panel="shots">
       <div class="head"><h2>Shots</h2></div>
       <div class="row wrap">
         <button class="btn" id="addStill" title="Save the current view as a still">Still</button>
@@ -75,7 +76,7 @@
   </section>
 
   <aside class="right" aria-label="Output">
-    <section>
+    <section data-panel="output">
       <h2>Output</h2>
       <div class="kinds" role="radiogroup" aria-label="Output type">
         <button role="radio" data-kind="stills" aria-checked="true">Image</button><button role="radio" data-kind="video">Video</button><button role="radio" data-kind="panorama">360° panorama</button><button role="radio" data-kind="interactive">Interactive viewer</button>
@@ -84,6 +85,7 @@
       <select id="size"></select>
       <label for="engine">Render with</label>
       <select id="engine">
+        <option value="auto">Auto (best for this device)</option>
         <option value="browser">Browser (realtime, instant)</option>
         <option value="local">Blender on this PC (path-traced)</option>
         <option value="cloud">Blender in the cloud (GitHub Actions)</option>
@@ -93,13 +95,17 @@
       <button class="btn primary" id="render">Render selected shot</button>
       <div class="progress" id="progress" hidden><div class="bar" id="bar"></div><span id="progressText"></span><button class="btn quiet small" id="cancel" hidden>Stop</button></div>
     </section>
-    <section class="gallery-section">
+    <section class="gallery-section" data-panel="output">
       <h2>Results</h2>
       <ul class="gallery" id="gallery"></ul>
       <p class="hint" id="galleryEmpty">Renders appear here. Open one to view it full size, look around a panorama, or download it.</p>
     </section>
   </aside>
 </main>
+
+<nav class="tabs" id="tabs" aria-label="Panels">
+  <button data-tab="scene" aria-pressed="true">Scene &amp; light</button><button data-tab="shots" aria-pressed="false">Shots</button><button data-tab="output" aria-pressed="false">Render</button>
+</nav>
 
 <dialog id="viewer" aria-label="Result"><div class="viewer-body" id="viewerBody"></div><div class="viewer-bar"><span id="viewerTitle"></span><a class="btn" id="viewerDownload" download>Download</a><button class="btn" id="viewerClose">Close</button></div></dialog>
 
@@ -111,6 +117,11 @@
   <label for="agentUrl">Agent address</label><input id="agentUrl" value="http://127.0.0.1:7788">
   <label for="agentToken">Token</label><input id="agentToken" autocomplete="off">
   <ul class="engine-list" id="engineList"></ul>
+  <h3>This device</h3>
+  <p class="hint">Used to pick the layout and, when Render with is set to Auto, where each render runs. It stays in this page.</p>
+  <ul class="engine-list" id="deviceList"></ul>
+  <label for="layoutPick">Layout</label>
+  <select id="layoutPick"><option value="auto">Auto (follow this device)</option><option value="phone">Phone</option><option value="tablet">Tablet</option><option value="desktop">Desktop</option></select>
   <div class="row end"><button class="btn" id="enginesClose">Close</button><button class="btn primary" id="agentConnect">Connect</button></div>
 </dialog>
 

@@ -111,4 +111,37 @@ dialog pre { background: var(--bg); border: 1px solid var(--line); border-radius
   .stage { order: -1; height: 60vh; }
   .left, .right { border: 0; overflow: visible; }
 }
+dialog h3 { font-size: 13px; font-weight: 650; margin: 18px 0 2px; }
+.engine-list .k { color: var(--muted); min-width: 132px; }
+
+/* Phone and tablet layouts: set from the detected device (studio/lib/device.js) on <html data-layout>, or picked in Engines. */
+.tabs { display: none; }
+html[data-layout=phone] body, html[data-layout=tablet] body { height: 100dvh; grid-template-rows: auto 1fr auto; }
+html[data-layout=phone] .top { padding: 8px 12px; padding-top: max(8px, env(safe-area-inset-top)); gap: 10px; }
+html[data-layout=phone] .project { display: none; }
+html[data-layout=phone] .brand { flex: 1; }
+html[data-layout=phone] .studio { grid-template-columns: 1fr; grid-template-rows: minmax(200px, 46dvh) 1fr; min-height: 0; }
+html[data-layout=phone] .stage { order: 0; height: auto; grid-row: 1; }
+html[data-layout=phone] .left, html[data-layout=phone] .right { border: 0; overflow-y: auto; min-height: 0; grid-row: 2; grid-column: 1; }
+html[data-layout=phone][data-tab=output] .left, html[data-layout=phone]:not([data-tab=output]) .right { display: none; }
+html[data-layout=phone][data-tab=scene] [data-panel=shots], html[data-layout=phone][data-tab=shots] [data-panel=scene] { display: none; }
+html[data-layout=phone] .tabs { display: grid; grid-template-columns: repeat(3, 1fr); background: var(--panel); border-top: 1px solid var(--line); padding-bottom: env(safe-area-inset-bottom); }
+.tabs button { background: none; border: 0; color: var(--muted); padding: 12px 4px; font-weight: 600; cursor: pointer; }
+.tabs button[aria-pressed=true] { color: var(--text); box-shadow: inset 0 2px 0 var(--sun); }
+html[data-layout=phone] .timeline { flex-wrap: wrap; }
+html[data-layout=phone] dialog { max-width: none; width: 100%; max-height: 92dvh; margin: auto 0 0; border-radius: var(--r-m) var(--r-m) 0 0; padding-bottom: max(20px, env(safe-area-inset-bottom)); }
+html[data-layout=phone] #viewer { width: 100%; height: 100dvh; margin: 0; border-radius: 0; }
+
+html[data-layout=tablet] .studio { grid-template-columns: 1fr 1fr; grid-template-rows: minmax(260px, 55dvh) 1fr; min-height: 0; }
+html[data-layout=tablet] .stage { grid-column: 1 / -1; grid-row: 1; order: 0; height: auto; }
+html[data-layout=tablet] .left, html[data-layout=tablet] .right { overflow-y: auto; min-height: 0; grid-row: 2; }
+html[data-layout=tablet] .left { grid-column: 1; } html[data-layout=tablet] .right { grid-column: 2; }
+
+/* Touch screens: larger targets, and 16 px inputs so iOS does not zoom in on focus. */
+html[data-input=touch] .btn, html[data-input=touch] .presets button, html[data-input=touch] .kinds button { min-height: 40px; }
+html[data-input=touch] select, html[data-input=touch] input:not([type=range]) { font-size: 16px; min-height: 40px; }
+html[data-input=touch] .shot { padding: 10px; }
+html[data-input=touch] .shot .del { padding: 6px 10px; }
+html[data-input=touch] input[type=range] { height: 28px; }
+
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
