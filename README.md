@@ -60,6 +60,33 @@ BIMja Render is one of the BIMja platforms. [BIMja](https://github.com/2026bimja
 
 These are hand-offs, not remote control.
 
+**Phones, tablets and where each render runs.** The studio works out what it is running on and uses that twice.
+
+- **Layout.** On a phone the viewport sits on top and the panels move into three tabs (Scene & light, Shots, Render), with larger touch targets. Tablets get the viewport on top and two panels below. Desktop keeps the three columns. You can change the layout in **Engines → Layout**, or add `?layout=phone` to the address.
+- **Where it renders.** With **Render with: Auto** (the default), each render goes to the browser, Blender on your PC or Blender in the cloud. The studio says which and why under the Render button. Pick any engine by hand to override it; your choice is remembered.
+
+What it looks at, all read in the page and never sent anywhere:
+
+| From the browser | From the PC agent (`/api/hardware`) |
+|---|---|
+| Phone, tablet or desktop: `userAgentData.mobile`, user agent, iPadOS touch, screen size, coarse or fine pointer | CPU model and cores, memory, load |
+| GPU name and tier from WebGL (`WEBGL_debug_renderer_info`) and WebGPU adapter info and limits; largest texture | GPUs (`nvidia-smi`, then the system's own list) |
+| CPU threads, device memory (Chrome only), battery and data saver (where the browser reports them) | Blender jobs running now; Blender renders on the CPU today |
+
+The rule is a short list in [`studio/lib/device.js`](studio/lib/device.js), checked top to bottom; the first match decides. The numbers it uses are in `ROUTING` at the top of that file.
+
+1. Interactive viewers → browser.
+2. A glTF scene (not a BIMja render scene) → browser.
+3. Phone or tablet without the PC agent: videos and anything over 9 megapixel-frames → cloud; the rest → browser.
+4. Blender on the PC is already rendering → cloud.
+5. The job would take more than 30 min on this PC (estimate scaled by its cores) → cloud, so the PC stays free.
+6. Blender on the PC → PC.
+7. Device saving power (low battery or data saver) and a heavy render → cloud.
+8. A low-end GPU and more than 25 megapixel-frames → cloud.
+9. Everything else → browser.
+
+The cloud runner is not faster than a good PC; it takes long jobs off your machine. A phone cannot reach the agent on your PC (it listens on 127.0.0.1), so phones use the browser and the cloud unless you connect through an SSH tunnel.
+
 ## Quick start
 
 You need Node 20+ and either Blender 4.2+ or Python with `bpy`.
@@ -107,7 +134,7 @@ This repository's [`.mcp.json`](.mcp.json) registers the server automatically in
 Tools:
 
 - **Setup:** `render_engines`, `render_looks`, `render_auto_shots`
-- **Before a render:** `render_estimate`, `render_frames_preview`
+- **Before a render:** `render_estimate`, `render_frames_preview`, `render_hardware`, `render_route` (browser, this PC or cloud, and why)
 - **Rendering:** `render_start`, `render_status`, `render_wait`, `render_cancel`
 - **Cloud:** `render_cloud_start`, `render_cloud_status`
 
@@ -132,7 +159,9 @@ Browser renders work in the hosted studio. For Blender renders, the hosted studi
 | `studio/` | The web studio (three.js): scene loader, sun dial, shots and timeline, browser outputs, in-app 360° viewer, interactive-viewer export |
 | `studio/lib/shots.js` | Camera language shared by the studio and Blender |
 | `src/job.js` | Job checks, looks, Blender config, time estimate |
+| `studio/lib/device.js` | Device detection (phone, tablet, desktop; GPU tier) and the rule that picks browser, PC or cloud |
 | `src/agent.js` | PC agent: studio, render API, token, CORS allowlist |
+| `src/hardware.js` | This PC's CPU, memory, load and GPUs for the routing rule |
 | `src/blender.js` | Runs Blender or `bpy`, tracks frames, assembles MP4 with FFmpeg |
 | `src/mcp.js` | MCP server (stdio) |
 | `src/cloud.js`, `.github/workflows/cloud-render.yml` | Cloud Blender |

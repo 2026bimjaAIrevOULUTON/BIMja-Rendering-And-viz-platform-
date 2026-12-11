@@ -3,12 +3,14 @@
 // The hosted studio (GitHub Pages) can also connect to this agent: paste the agent URL and token in Engines.
 import http from "node:http"; import { readFileSync, existsSync, statSync, createReadStream, mkdirSync, writeFileSync } from "node:fs";
 import { join, resolve, dirname, extname, normalize, sep } from "node:path"; import { fileURLToPath } from "node:url"; import { randomBytes, timingSafeEqual } from "node:crypto";
-import { detectEngines } from "./engines.js"; import { startJob, jobs, publicJob, cancelJob } from "./blender.js"; import { estimate, checkJob } from "./job.js";
+import { detectEngines } from "./engines.js"; import { detectHardware } from "./hardware.js"; import { startJob, jobs, publicJob, cancelJob } from "./blender.js"; import { estimate, checkJob } from "./job.js";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), ".."); const STUDIO = join(ROOT, "studio");
 const PKG = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8"));
 const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".json": "application/json", ".png": "image/png", ".jpg": "image/jpeg", ".mp4": "video/mp4", ".webm": "video/webm", ".svg": "image/svg+xml", ".glb": "model/gltf-binary", ".hdr": "application/octet-stream" };
 const ALLOWED_ORIGINS = [/^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/, /^https:\/\/2026bimjaairevouluton\.github\.io$/i, ...(process.env.BIMJA_RENDER_ORIGINS || "").split(",").filter(Boolean).map((o) => new RegExp(`^${o.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`))];
+
+const runningJobs = () => [...jobs.values()].filter((r) => ["starting", "rendering", "encoding"].includes(r.status)).length;
 
 export function createAgent({ port = 7788, host = "127.0.0.1", token = process.env.BIMJA_RENDER_TOKEN || randomBytes(18).toString("base64url"), outRoot = join(ROOT, "renders") } = {}) {
   if (!["127.0.0.1", "::1", "localhost"].includes(host) && !process.env.BIMJA_RENDER_ALLOW_REMOTE) throw new Error("The agent only listens on this PC (127.0.0.1). Use an SSH tunnel for remote access.");
@@ -32,6 +34,7 @@ export function createAgent({ port = 7788, host = "127.0.0.1", token = process.e
       if (p === "/api/health") return send(res, 200, { ok: true, name: "bimja-render-agent", version: PKG.version });
       if (!authed(req, url)) return send(res, 401, { error: "token required (Authorization: Bearer <token>)" });
       if (p === "/api/engines") return send(res, 200, { engines: detectEngines() });
+      if (p === "/api/hardware") return send(res, 200, detectHardware({ busy: runningJobs() })); // used by the studio to pick PC or cloud
       if (p === "/api/scenes" && req.method === "POST") { const b = await readBody(req); const j = JSON.parse(b.toString("utf8")); if (j.format !== "bimja-render-scene") return send(res, 400, { error: "not a BIMja render scene (format: bimja-render-scene)" });
         const f = join(scenes, `${Date.now()}-${randomBytes(3).toString("hex")}.json`); writeFileSync(f, b); return send(res, 200, { scene: f, elements: j.elements?.length || 0 }); }
       if (p === "/api/estimate" && req.method === "POST") return send(res, 200, estimate(JSON.parse((await readBody(req)).toString("utf8"))));

@@ -7,6 +7,7 @@ import { cameraAt, checkShot, autoShots } from "./lib/shots.js";
 import { renderStill, renderPanorama, renderVideo, interactiveHtml } from "./lib/outputs.js";
 import { openPanorama } from "./lib/pano.js";
 import { Agent } from "./lib/agent-client.js";
+import { detectDevice, chooseRenderTarget, layoutFor, browserMaxSize } from "./lib/device.js";
 
 const $ = (id) => document.getElementById(id);
 const LOOKS = { // same presets as the Blender worker (src/job.js)
@@ -21,7 +22,9 @@ const toast = (m) => { const t = $("toast"); t.textContent = m; t.classList.add(
 const sunVector = (az, el) => { const a = (az * Math.PI) / 180, e = (el * Math.PI) / 180; return [Math.sin(a) * Math.cos(e), Math.cos(a) * Math.cos(e), Math.sin(e)]; };
 
 // ---------------------------------------------------------------- state
-const S = { sceneJson: null, sceneText: null, sceneName: null, root: null, env: null, bbox: [-10, -10, 0, 10, 10, 10], look: { ...LOOKS.golden }, lookName: "golden", shots: [], sel: -1, kind: "stills", agent: null, playing: false, t: 0, gallery: [] };
+const SAMPLES = { draft: 16, final: 128 }; // same as QUALITY in src/job.js
+const ENGINE_NAMES = { browser: "the browser", local: "Blender on your PC", cloud: "Blender in the cloud" };
+const S = { device: { class: "desktop" }, hardware: null, engines: null, sceneJson: null, sceneText: null, sceneName: null, root: null, env: null, bbox: [-10, -10, 0, 10, 10, 10], look: { ...LOOKS.golden }, lookName: "golden", shots: [], sel: -1, kind: "stills", agent: null, playing: false, t: 0, gallery: [] };
 
 // ---------------------------------------------------------------- viewport
 const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true }); renderer.setPixelRatio(Math.min(2, devicePixelRatio)); $("viewport").append(renderer.domElement);
@@ -112,10 +115,21 @@ $("duration").onchange = () => { const sh = S.shots[S.sel]; sh.duration = Math.m
 
 // ---------------------------------------------------------------- output
 function setKind(k) { S.kind = k; for (const b of document.querySelectorAll("[data-kind]")) b.setAttribute("aria-checked", b.dataset.kind === k); $("size").replaceChildren(...SIZES[k].map(([l, w, h], i) => new Option(l, `${w}x${h}`, i === 0, i === 0))); $("size").disabled = k === "interactive"; updateRenderNote(); }
+$("size").onchange = updateRenderNote; $("quality").onchange = updateRenderNote;
 for (const b of document.querySelectorAll("[data-kind]")) b.onclick = () => setKind(b.dataset.kind);
-$("engine").onchange = updateRenderNote;
+$("engine").onchange = () => { store.set("engine", $("engine").value); updateRenderNote(); };
+
+// Where the selected shot renders: the user's pick, or with "Auto" the rule in lib/device.js (device, PC hardware, job size).
+function route() {
+  const sh = S.shots[S.sel], [w, h] = S.kind === "interactive" ? [0, 0] : sizeNow(), quality = $("quality").value;
+  const frames = S.kind === "video" && sh?.duration ? Math.round(sh.duration * 24) : 1;
+  const blender = S.agent && S.engines?.find((e) => e.id === "blender-local")?.available;
+  return chooseRenderTarget({ device: S.device, preference: $("engine").value, bimjaScene: !!S.sceneJson,
+    agent: blender ? { blender: true, busy: S.hardware?.busy || 0, hardware: S.hardware || {} } : null,
+    job: { kind: S.kind, width: w, height: h, frames, samples: SAMPLES[quality] } });
+}
 function updateRenderNote() {
-  const eng = $("engine").value, sh = S.shots[S.sel], k = S.kind; let note = "";
+  const r = route(), eng = r.target, sh = S.shots[S.sel], k = S.kind; let note = "";
   $("qualityBox").hidden = eng === "browser" || k === "interactive";
   if (k === "interactive") note = "Saves one HTML file with the model, the light and your shots. It opens in any browser, offline after the first load.";
   else if (!sh) note = "Save a shot first.";
@@ -125,8 +139,11 @@ function updateRenderNote() {
   else if (eng === "local" && !S.agent) note = "Connect the agent on your PC first (the engine button at the top).";
   else if (eng !== "browser" && !S.sceneJson) note = "Blender renders need a BIMja render scene (.json), not glTF.";
   else note = eng === "browser" ? "Realtime render: instant, no path tracing." : eng === "local" ? "Path-traced with Blender on your PC. Draft is fast; final takes longer." : "Downloads a job to run on a GitHub-hosted runner.";
-  $("renderNote").textContent = note;
-  const blocked = /first|needs|is taken|choose|need a/.test(note) && k !== "interactive"; $("render").disabled = blocked; $("render").textContent = k === "interactive" ? "Save interactive viewer" : eng === "cloud" ? "Prepare cloud job" : "Render selected shot";
+  const blocked = /first|needs|is taken|choose|need a/.test(note) && k !== "interactive";
+  if (r.auto && !blocked && k !== "interactive") note = `Auto: ${ENGINE_NAMES[eng]}. ${r.why}${eng === "local" ? ` About ${Math.max(1, Math.round(r.localMinutes))} min.` : ""}`;
+  if (eng === "browser" && k !== "interactive" && Math.max(...sizeNow()) > browserMaxSize(S.device)) note += ` This device's browser renders up to ${browserMaxSize(S.device)} px wide; pick a smaller size or another engine.`;
+  $("renderNote").textContent = note; $("render").disabled = blocked; $("render").textContent = k === "interactive" ? "Save interactive viewer" : eng === "cloud" ? "Prepare cloud job" : "Render selected shot";
+  $("render").dataset.target = eng;
 }
 const sizeNow = () => $("size").value.split("x").map(Number);
 const download = (blob, name) => { const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 60000); };
@@ -149,7 +166,8 @@ function progress(on, frac = 0, text = "") { $("progress").hidden = !on; $("bar"
 function jobFor(sh, [w, h]) { return { name: `${(S.sceneName || "scene").replace(/[^\w-]+/g, "-").slice(0, 30)}-${sh.name}`, look: { ...S.look }, output: { kind: S.kind, width: w, height: h, fps: 24, quality: $("quality").value }, shots: [sh] }; }
 
 $("render").onclick = async () => {
-  const eng = $("engine").value, sh = S.shots[S.sel]; const btn = $("render"); btn.disabled = true;
+  if (S.agent && $("engine").value === "auto") await refreshHardware(); // a PC that just got busy sends this render to the cloud
+  const eng = route().target, sh = S.shots[S.sel]; const btn = $("render"); btn.disabled = true;
   try {
     if (S.kind === "interactive") { if (!S.sceneJson) throw new Error("The interactive viewer needs a BIMja render scene."); const html = await interactiveHtml(S.sceneJson, S.shots, S.look, S.sceneName || "BIMja model"); download(new Blob([html], { type: "text/html" }), `${(S.sceneName || "model").replace(/[^\w-]+/g, "-")}-viewer.html`); toast("Interactive viewer saved"); return; }
     checkShot(sh); const size = sizeNow();
@@ -178,20 +196,46 @@ $("cancel").onclick = async () => { if (S.running) await S.agent.cancel(S.runnin
 // ---------------------------------------------------------------- engines and cloud
 async function connect(base, token, quiet) {
   try { const a = new Agent(base, token); const { engines } = await a.engines(); S.agent = a; store.set("agent", { base, token });
+    S.engines = engines; await refreshHardware();
     $("engineDot").classList.add("on"); const b = engines.find((e) => e.id === "blender-local"); $("engineLabel").textContent = b?.available ? "Blender on this PC" : "Agent connected (no Blender)";
     $("engineList").replaceChildren(...engines.map((e) => { const li = document.createElement("li"); li.innerHTML = `<span>${e.available ? "●" : "○"}</span><span class="${e.available ? "" : "no"}">${e.name}${e.available ? "" : ` — ${e.install || "not found"}`}</span>`; return li; }));
-    if (b?.available) $("engine").value = "local"; updateRenderNote(); if (!quiet) toast("Connected to the agent"); return true;
+    drawDevice(); updateRenderNote(); if (!quiet) toast("Connected to the agent"); return true;
   } catch (e) { if (!quiet) toast(`Could not reach the agent: ${e.message}`); return false; }
 }
-$("engineChip").onclick = () => { const s = store.get("agent"); if (s) { $("agentUrl").value = s.base; $("agentToken").value = s.token; } $("engines").showModal(); };
+async function refreshHardware() { try { S.hardware = await S.agent.hardware(); } catch { S.hardware = null; } } // older agents have no /api/hardware
+$("engineChip").onclick = () => { const s = store.get("agent"); if (s) { $("agentUrl").value = s.base; $("agentToken").value = s.token; } drawDevice(); $("engines").showModal(); };
 $("enginesClose").onclick = () => $("engines").close();
 $("agentConnect").onclick = async () => { if (await connect($("agentUrl").value.trim(), $("agentToken").value.trim())) $("engines").close(); };
 $("cloudClose").onclick = () => $("cloud").close();
 $("cloudDownload").onclick = () => { const url = $("cloudScene").value.trim(); if (!/^https:\/\//.test(url)) { toast("Enter the https address of the scene"); return; }
   const sh = S.shots[S.sel]; const job = { ...jobFor(sh, sizeNow()), scene: url }; download(new Blob([JSON.stringify(job, null, 1)], { type: "application/json" }), "job.json"); $("cloud").close(); toast("job.json downloaded"); };
 
+// ---------------------------------------------------------------- device and layout
+function applyLayout() {
+  const L = layoutFor(S.device, new URLSearchParams(location.search).get("layout") || store.get("layout") || "auto");
+  document.documentElement.dataset.layout = L; document.documentElement.dataset.input = S.device.coarsePointer && !S.device.finePointer ? "touch" : "pointer";
+  renderer.setPixelRatio(Math.min(L === "phone" || S.device.gpuTier === "low" ? 1.5 : 2, devicePixelRatio)); resize(); // phones: fewer pixels, cooler and longer battery
+}
+function drawDevice() {
+  const d = S.device, hw = S.hardware, gb = (n) => (n == null ? "not reported" : `${n} GB${n >= 8 ? "+" : ""}`);
+  const rows = [
+    ["Device", `${d.class}${d.model ? ` (${d.model})` : ""} · ${d.platform || "unknown system"} · ${d.screenWidth} × ${d.screenHeight} screen${d.maxTouchPoints ? ", touch" : ""}`],
+    ["Graphics", `${d.gpu || "not reported"} · ${d.gpuTier} tier${d.webgl ? ` · WebGL ${d.webgl.version}, up to ${d.webgl.maxTextureSize} px` : " · no WebGL"}${d.webgpu ? " · WebGPU" : ""}`],
+    ["Processor and memory", `${d.cores ?? "not reported"} threads · ${gb(d.memoryGB)}`],
+    ...(d.battery ? [["Battery", `${Math.round(d.battery.level * 100)} %${d.battery.charging ? ", charging" : ""}${d.lowPower ? " (saving power)" : ""}`]] : []),
+    ["PC agent", hw ? `${hw.cores} cores · ${hw.memoryGB} GB · ${hw.gpus.map((g) => g.name).join(", ") || "no GPU found"} · Blender renders on the ${hw.cyclesDevice} · ${hw.busy} job${hw.busy === 1 ? "" : "s"} running` : S.agent ? "connected (update the agent to report hardware)" : "not connected"],
+  ];
+  $("deviceList").replaceChildren(...rows.map(([k, v]) => { const li = document.createElement("li"); li.innerHTML = `<span class="k"></span><span></span>`; li.children[0].textContent = k; li.children[1].textContent = v; return li; }));
+  $("layoutPick").value = store.get("layout") || "auto";
+}
+$("layoutPick").onchange = () => { store.set("layout", $("layoutPick").value); applyLayout(); };
+function setTab(t) { document.documentElement.dataset.tab = t; for (const b of document.querySelectorAll("[data-tab]")) if (b.tagName === "BUTTON") b.setAttribute("aria-pressed", b.dataset.tab === t); }
+for (const b of document.querySelectorAll("#tabs [data-tab]")) b.onclick = () => setTab(b.dataset.tab);
+
 // ---------------------------------------------------------------- start
+$("engine").value = store.get("engine") || "auto";
 setKind("stills"); applyLook();
+detectDevice().then((d) => { S.device = d; applyLayout(); updateRenderNote(); }).catch(() => {});
 const hashToken = new URLSearchParams(location.hash.slice(1)).get("token");
 if (hashToken) { history.replaceState(null, "", location.pathname); connect(location.origin, hashToken, true); }
 else { const s = store.get("agent"); if (s) connect(s.base, s.token, true); }

@@ -9,5 +9,9 @@ const tools = (await rpc("tools/list", {})).result.tools.map((t) => t.name); for
 const shots = (await rpc("tools/call", { name: "render_auto_shots", arguments: { scene: "examples/pavilion.scene.json" } })).result.structuredContent; assert.equal(shots.shots.length, 4);
 const est = (await rpc("tools/call", { name: "render_estimate", arguments: { job: { scene: "examples/pavilion.scene.json", output: { kind: "video", fps: 12 }, shots: [shots.shots[1]] } } })).result.structuredContent; assert.equal(est.frames, 144);
 const err = (await rpc("tools/call", { name: "render_start", arguments: { job: { scene: "x.json", shots: [] } } })).result; assert.equal(err.isError, true); assert.match(err.content[0].text, /Invalid argument/);
+const hw = (await rpc("tools/call", { name: "render_hardware", arguments: {} })).result.structuredContent; assert.ok(hw.cores >= 1 && Array.isArray(hw.gpus) && hw.busy === 0);
+const route = (await rpc("tools/call", { name: "render_route", arguments: { job: { scene: "examples/pavilion.scene.json", output: { kind: "video", fps: 12 }, shots: [shots.shots[1]] }, device: "phone" } })).result.structuredContent;
+assert.ok(["cloud", "local"].includes(route.target) && route.why && route.frames === 144, JSON.stringify(route)); // a phone never renders a video in its browser
+const manual = (await rpc("tools/call", { name: "render_route", arguments: { job: { scene: "examples/pavilion.scene.json", shots: [shots.shots[0]] }, preference: "cloud" } })).result.structuredContent; assert.equal(manual.rule, "manual");
 assert.equal((await rpc("nope", {})).error.code, -32601);
 p.kill(); console.log(`mcp OK: ${tools.length} tools, auto shots, estimate, argument errors as tool results`);

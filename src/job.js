@@ -9,7 +9,7 @@
 //   output: {kind: "stills"|"video"|"panorama", width, height, fps, samples, quality: "draft"|"final"},
 //   shots: [...]  (studio/lib/shots.js)
 // }
-import { viewsFor, checkShot } from "../studio/lib/shots.js";
+import { viewsFor, checkShot } from "../studio/lib/shots.js"; import { secondsPerFrameCpu } from "../studio/lib/device.js";
 
 export const OUTPUT_KINDS = ["stills", "video", "panorama"];
 export const QUALITY = { draft: { samples: 16, fast: true, adaptive_threshold: 0.05 }, final: { samples: 128, fast: false, adaptive_threshold: 0.02 } };
@@ -64,6 +64,6 @@ export function blenderConfig(job, { sceneFile, outDir, assetsDir }) {
 /** Rough cost so people know what they are starting: frames and CPU minutes at ~1.5 s per megapixel-sample-step. */
 export function estimate(job) {
   const j = checkJob(job); const views = blenderConfig(j, { sceneFile: "s", outDir: "o" }).views.length;
-  const mp = (j.output.width * j.output.height) / 1e6; const perFrame = 4 + mp * j.output.samples * 1.4;
+  const mp = (j.output.width * j.output.height) / 1e6; const perFrame = secondsPerFrameCpu(mp, j.output.samples);
   return { frames: views, seconds_per_frame_cpu: Math.round(perFrame), cpu_minutes: Math.round((views * perFrame) / 60), note: "CPU estimate for a 2-core machine; a GPU is typically 5-20x faster." };
 }

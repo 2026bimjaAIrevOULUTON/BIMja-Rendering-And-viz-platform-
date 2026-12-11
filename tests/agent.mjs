@@ -7,6 +7,8 @@ const H = { Authorization: "Bearer t0ken-for-tests-123456" };
 assert.equal((await (await fetch(`${base}/api/health`)).json()).ok, true);
 assert.equal((await fetch(`${base}/api/engines`)).status, 401); assert.equal((await fetch(`${base}/api/engines`, { headers: { Authorization: "Bearer wrong" } })).status, 401);
 const eng = await (await fetch(`${base}/api/engines`, { headers: H })).json(); assert.ok(eng.engines.some((e) => e.id === "blender-local"));
+assert.equal((await fetch(`${base}/api/hardware`)).status, 401, "hardware needs the token");
+const hw = await (await fetch(`${base}/api/hardware`, { headers: H })).json(); assert.ok(hw.cores >= 1 && hw.memoryGB > 0 && hw.cyclesDevice === "CPU" && hw.busy === 0);
 const html = await (await fetch(`${base}/`)).text(); assert.ok(html.includes("BIMja") && html.includes("app.js"), "serves the studio");
 assert.equal((await fetch(`${base}/..%2f..%2fpackage.json`)).status, 404, "no files outside the studio");
 const ok = await fetch(`${base}/api/health`, { headers: { Origin: "http://localhost:5173" } }); assert.equal(ok.headers.get("access-control-allow-origin"), "http://localhost:5173");
@@ -17,4 +19,4 @@ const badJob = await fetch(`${base}/api/jobs`, { method: "POST", headers: H, bod
 const est = await (await fetch(`${base}/api/estimate`, { method: "POST", headers: H, body: readFileSync("examples/pavilion.video.json") })).json(); assert.ok(est.frames > 1);
 assert.equal((await fetch(`${base}/api/files/nope/../../x`, { headers: H })).status, 404);
 a.server.close(); rmSync(out, { recursive: true, force: true });
-console.log("agent OK: localhost only, token, CORS allowlist, studio served, no traversal, scene upload, job validation, estimate");
+console.log("agent OK: localhost only, token, hardware report, CORS allowlist, studio served, no traversal, scene upload, job validation, estimate");
