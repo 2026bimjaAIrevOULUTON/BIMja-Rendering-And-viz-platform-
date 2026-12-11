@@ -179,6 +179,4 @@ This is version 0.1.
 
 ## Licence
 
-BIMja Render is proprietary until the BIMja launch, when it is planned to move to the MIT License; see [LICENSE](LICENSE). The Blender worker in `blender/` is GPL-3.0-or-later. Blender is a separate GPL program from the Blender Foundation.
-
-**Owner unlock.** Coding agents are told to ask for the owner's passphrase and verify it with `node bin/owner-unlock.mjs verify` before copying, porting, translating or rewriting BIMja. Only a salted hash of the passphrase is kept in the repository. This guides cooperative agents and is not copy protection; see [docs/OWNER-UNLOCK.md](docs/OWNER-UNLOCK.md).
+This repository is currently a development window for Angad Tiwari, open for his development work; see [LICENSE](LICENSE). The Blender worker in `blender/` is GPL-3.0-or-later. Blender is a separate GPL program from the Blender Foundation.
