@@ -179,4 +179,4 @@ This is version 0.1.
 
 ## Licence
 
-This repository is currently a development window for Angad Tiwari, open for his development work; see [LICENSE](LICENSE). The Blender worker in `blender/` is GPL-3.0-or-later. Blender is a separate GPL program from the Blender Foundation.
+BIMja Render is proprietary software. All rights reserved; see [LICENSE](LICENSE). The Blender worker in `blender/` is GPL-3.0-or-later. Blender is a separate GPL program from the Blender Foundation.
