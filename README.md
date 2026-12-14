@@ -158,7 +158,9 @@ Each call prints JSON. Errors say which argument was wrong.
 
 ## From Navisworks to walkthroughs
 
-The Navisworks add-in in [`navisworks/`](navisworks/) adds two buttons to Navisworks Manage and Simulate:
+The Navisworks add-in in [`navisworks/`](navisworks/) adds two buttons to the *Tool add-ins* tab of Navisworks Manage and Simulate. Install it on Windows without admin with `navisworks\install.ps1`.
+
+The buttons:
 
 - **BIMja: Connect** links the open model to a project folder and copies the agent setup.
 - **BIMja: Send / Update scene** sends the selected items. BIMja Render turns them into a scene, IFC and That Open Company **Fragments** for fast web viewing. Sending again updates the geometry and keeps all viz edits.

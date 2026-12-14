@@ -68,6 +68,10 @@ export function boxOf(elements) {
   for (const e of elements) for (const p of e.parts || []) for (const v of p.verts) for (let i = 0; i < 3; i++) { b[i] = Math.min(b[i], v[i]); b[i + 3] = Math.max(b[i + 3], v[i]); }
   return b[0] <= b[3] ? b : null;
 }
+/** Site and context elements (discipline or layer L or C, IfcGeographicElement, IfcSite) usually reach far past the building. */
+export const isSite = (e) => /^Ifc(GeographicElement|Site)$/i.test(e.ifc_class || "") || ["L", "C"].includes(e.discipline) || ["L", "C"].includes(e.layer);
+/** Box to frame or cut around: the selection, leaving out site elements when it also holds anything else. */
+export function focusBox(elements) { const core = elements.filter((e) => !isSite(e)); return boxOf(core.length ? core : elements); }
 
 // ---------------------------------------------------------------- project files
 const paths = (dir) => ({ dir, project: join(dir, "bimja-project.json"), scene: join(dir, "scene.json"), viz: join(dir, "viz.json"), source: join(dir, "source"), renders: join(dir, "renders") });
@@ -154,7 +158,7 @@ export function setViewpoint(viz, scene, { name, pos, target, fov, from, look_at
   checkName(name, "viewpoint");
   const base = from ? viz.viewpoints[from] || fail(`no viewpoint ${from}; viewpoints: ${Object.keys(viz.viewpoints).join(", ") || "none"}`) : viz.viewpoints[name];
   let P = pos ? vec(pos, "pos") : base?.pos, T = target ? vec(target, "target") : base?.target, F = fov ?? base?.fov ?? 50;
-  if (look_at) { const b = boxOf(select(scene, look_at)) || fail("look_at selects no elements"); T = [(b[0] + b[3]) / 2, (b[1] + b[4]) / 2, (b[2] + b[5]) / 2];
+  if (look_at) { const b = focusBox(select(scene, look_at)) || fail("look_at selects no elements"); T = [(b[0] + b[3]) / 2, (b[1] + b[4]) / 2, (b[2] + b[5]) / 2];
     if (!P || frame) { const r = Math.max(b[3] - b[0], b[4] - b[1], b[5] - b[2]) / 2 || 5; const d = (r / Math.tan(((F / 2) * Math.PI) / 180)) * 1.2; P = [T[0] + d * 0.6, T[1] - d * 0.75, T[2] + d * 0.3]; } }
   if (!P || !T) fail("give pos and target, or from another viewpoint, or look_at a selection");
   if (orbit) {
@@ -182,7 +186,7 @@ export function setPath(viz, { name, keys, speed = 1.4, duration, ease = "smooth
 /** Section box: {min, max}, or around a selection with padding (m), or {clear:true}. */
 export function setSectionBox(viz, scene, { min, max, around, padding = 0.5, clear } = {}) {
   if (clear) { viz.section_box = null; return null; }
-  let b; if (around) { b = boxOf(select(scene, around)) || fail("around selects no elements"); b = [b[0] - padding, b[1] - padding, b[2] - padding, b[3] + padding, b[4] + padding, b[5] + padding]; }
+  let b; if (around) { b = focusBox(select(scene, around)) || fail("around selects no elements"); b = [b[0] - padding, b[1] - padding, b[2] - padding, b[3] + padding, b[4] + padding, b[5] + padding]; }
   else { const a = vec(min, "min"), z = vec(max, "max"); b = [...a, ...z]; }
   if (!(b[0] < b[3] && b[1] < b[4] && b[2] < b[5])) fail("section box min must be below max on every axis");
   viz.section_box = { min: v3(b.slice(0, 3)), max: v3(b.slice(3)) }; return viz.section_box;

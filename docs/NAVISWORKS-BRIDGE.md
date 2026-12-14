@@ -17,7 +17,7 @@ Navisworks Manage / Simulate                     BIMja Render (Node, this repo) 
                                               └──────────────────────────────────────────┘
 ```
 
-1. **Connect.** In Navisworks, *Add-ins → BIMja: Connect* links the open model to a project folder and copies the MCP setup for agents to the clipboard.
+1. **Connect.** In Navisworks, *Tool add-ins → BIMja: Connect* links the open model to a project folder and copies the MCP setup for agents to the clipboard.
 2. **Send / Update.** Select items, then *BIMja: Send / Update scene*. The add-in writes the selection to `<project>/source/`. BIMja Render converts it to `scene.json`, `model.ifc` and `model.frag`. Sending again replaces the geometry and keeps every viz edit.
 3. **Viz.** An agent (Claude, Codex, Cursor, Gemini, Grok or any MCP client) edits `viz.json` with the `viz_*` tools: materials, visibility, viewpoints and camera angles, walkthrough paths, a section box, and named view states.
 4. **Look.** `studio/fragments.html` opens `model.frag` and `viz.json` in the browser: viewpoints, path playback and the section box.
@@ -152,18 +152,19 @@ Source: `navisworks/src/` (C#, .NET Framework 4.8, x64). It is MIT, like the res
 
 You need Navisworks Manage or Simulate 2025 (other recent versions should work; set the folder), the .NET SDK 8 or later (it builds .NET Framework 4.8 projects), Node 20+, and Blender 4.2+ for renders.
 
-1. **Build the add-in.**
+1. **Build and install the add-in.** Close Navisworks, then in this repo:
    ```powershell
-   cd navisworks\src
-   dotnet build -c Release -p:NavisworksDir="C:\Program Files\Autodesk\Navisworks Manage 2025"
+   powershell -ExecutionPolicy Bypass -File navisworks\install.ps1 -Version 2025 -Product Manage
    ```
-   The Autodesk DLLs are referenced from your Navisworks folder and are not copied into the output.
-2. **Install it.** Close Navisworks. Copy `bin\Release\net48\BIMja.NavisworksBridge.dll` into a folder with the same name as the DLL under the Navisworks `Plugins` folder:
-   `C:\Program Files\Autodesk\Navisworks Manage 2025\Plugins\BIMja.NavisworksBridge\BIMja.NavisworksBridge.dll`
-   (needs admin). This follows Autodesk's plug-in folder layout but has not been tried on a real machine yet. If the buttons don't appear under *Add-ins*, check that the folder and DLL names match exactly and that Windows hasn't blocked the DLL (right-click → Properties → Unblock).
+   The script checks that Navisworks and the .NET SDK are there, builds the add-in against your Navisworks folder, and copies it to your own user plug-in folder, so it needs no admin:
+   `%APPDATA%\Autodesk Navisworks Manage 2025\Plugins\BIMja.NavisworksBridge\BIMja.NavisworksBridge.dll`
+   Use `-Product Simulate` for Simulate, `-NavisworksDir` if Navisworks is installed elsewhere, and `-Uninstall` to remove it. The Autodesk DLLs are referenced from your Navisworks folder and are not copied into the output.
+
+   To do it by hand instead: `cd navisworks\src`, `dotnet build -c Release -p:NavisworksDir="C:\Program Files\Autodesk\Navisworks Manage 2025"`, then copy `bin\Release\net48\BIMja.NavisworksBridge.dll` into a folder with the same name as the DLL, either the user folder above or `C:\Program Files\Autodesk\Navisworks Manage 2025\Plugins\` (that one needs admin).
+2. **Find the buttons.** Start Navisworks. The buttons are on the *Tool add-ins* tab of the ribbon: *BIMja: Connect* and *BIMja: Send / Update scene*. If they don't appear, check that the folder and DLL names match exactly and that Windows hasn't blocked the DLL (right-click → Properties → Unblock; the script does this for you).
 3. **Set up BIMja Render.** In this repo: `npm install` (optional; adds Fragments, three and web-ifc for `model.frag`) and `npm link` so the add-in finds `bimja-render`. Or set `BIMJA_RENDER_CLI` to `<repo>\bin\bimja-render.mjs`.
 4. **Test.**
-   1. Open a model in Navisworks. *Add-ins → BIMja: Connect*, pick a folder.
+   1. Open a model in Navisworks. *Tool add-ins → BIMja: Connect*, pick a folder.
    2. Select a few items, then *BIMja: Send / Update scene*. You should see a summary with element and triangle counts.
    3. `node bin/bimja-render.mjs viz show <project>` lists the elements and viewpoints.
    4. Open `studio/fragments.html` from `node bin/bimja-render.mjs serve` and load `<project>\model.frag` and `viz.json`.
@@ -179,11 +180,13 @@ Tested in CI and on Linux:
 - A GLB written by the C# code is read correctly by Node.
 - Navisworks-style exports convert to scene, IFC and Fragments; viz edits apply; render jobs pass the job checks.
 - Blender rendered a viz state with a section box and material overrides, and a walkthrough MP4 from converted viewpoints.
+- Over MCP (stdio), every `viz_*` tool was called once on a sample project, then `viz_render_jobs` and `render_wait` produced a walkthrough MP4 with Blender.
 
 Not tested yet:
 
-- Navisworks itself: the API calls, the transform convention of real models, the ribbon buttons, the clipboard and dialogs, and the Plugins folder path.
-- `studio/fragments.html` in a browser.
+- Navisworks itself: the API calls, the transform convention of real models, the buttons on the Tool add-ins tab, the clipboard and dialogs, the user plug-in folder, and `install.ps1` on a real Navisworks machine (CI runs it as a dry run).
+- `studio/fragments.html` in a browser. Its imports were checked against the published packages, but no browser has opened it yet.
+- The online Studio on GitHub Pages: its deploy fails until Pages is turned on for the repo (Settings → Pages → Source: GitHub Actions).
 - Very large models. The add-in caps triangles per export (`max_triangles`) and reports when it stops.
 
 ## Licences and third-party terms

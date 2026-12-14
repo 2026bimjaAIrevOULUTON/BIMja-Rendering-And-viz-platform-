@@ -1,10 +1,11 @@
 // What Navisworks loads from this DLL. MIT licence, see LICENSE.
 //  - BridgePlugin (loads with Navisworks): starts the local API on 127.0.0.1:7790 and writes
 //    %LOCALAPPDATA%\BIMja\navisworks-bridge.json so BIMja Render's CLI and MCP server (and any agent using them) can find it.
-//  - Add-ins tab, "BIMja: Connect": starts the bridge if it stopped, links this Navisworks file to a BIMja project
+//  - Tool add-ins tab, "BIMja: Connect": starts the bridge if it stopped, links this Navisworks file to a BIMja project
 //    folder, and copies the agent setup to the clipboard.
-//  - Add-ins tab, "BIMja: Send / Update scene": exports the selection into the project's source folder and runs BIMja
+//  - Tool add-ins tab, "BIMja: Send / Update scene": exports the selection into the project's source folder and runs BIMja
 //    Render's converter, so the project's scene.json and model.frag are replaced while the viz edits (viz.json) stay.
+// Plugin names have no dots: Navisworks builds each plugin's id as "<name>.<developer id>".
 // Navisworks' API is single threaded: every API request runs on the main thread through a hidden WinForms control.
 using System;
 using System.Collections.Generic;
@@ -31,7 +32,7 @@ namespace BIMja.NavisworksBridge.Navisworks
             if (_server != null) return;
             try
             {
-                if (_ui == null) { _ui = new Control(); _ui.CreateControl(); } // created on the main thread; Invoke runs work there
+                if (_ui == null) { _ui = new Control(); var _ = _ui.Handle; } // window handle made now, on the main thread; Invoke runs work there
                 var port = int.TryParse(Environment.GetEnvironmentVariable("BIMJA_NAVISWORKS_PORT"), out var p) ? p : BridgeServer.DefaultPort;
                 var s = new BridgeServer(Handle);
                 s.Start(port);
@@ -93,14 +94,14 @@ namespace BIMja.NavisworksBridge.Navisworks
         }
     }
 
-    [Plugin("BIMja.Bridge", "BIMJ", DisplayName = "BIMja Render bridge", ToolTip = "Lets BIMja Render export the selection and read saved viewpoints, from this PC only")]
+    [Plugin("BIMjaBridge", "BIMJ", DisplayName = "BIMja Render bridge", ToolTip = "Lets BIMja Render export the selection and read saved viewpoints, from this PC only")]
     public sealed class BridgePlugin : EventWatcherPlugin
     {
         public override void OnLoaded() => Bridge.Start();
         public override void OnUnloading() => Bridge.Stop();
     }
 
-    [Plugin("BIMja.Connect", "BIMJ", DisplayName = "BIMja: Connect", ToolTip = "Connect this model to a BIMja Render project and set up AI agents")]
+    [Plugin("BIMjaConnect", "BIMJ", DisplayName = "BIMja: Connect", ToolTip = "Connect this model to a BIMja Render project and set up AI agents")]
     [AddInPlugin(AddInLocation.AddIn)]
     public sealed class ConnectCommand : AddInPlugin
     {
@@ -131,7 +132,7 @@ namespace BIMja.NavisworksBridge.Navisworks
         }
     }
 
-    [Plugin("BIMja.Send", "BIMJ", DisplayName = "BIMja: Send / Update scene", ToolTip = "Send the selected items to the linked BIMja project, replacing the last send; viz edits are kept")]
+    [Plugin("BIMjaSend", "BIMJ", DisplayName = "BIMja: Send / Update scene", ToolTip = "Send the selected items to the linked BIMja project, replacing the last send; viz edits are kept")]
     [AddInPlugin(AddInLocation.AddIn)]
     public sealed class SendCommand : AddInPlugin
     {

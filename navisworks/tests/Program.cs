@@ -150,6 +150,11 @@ static class Program
         Check(f.file == shim && f.prefix == "", "converter on PATH");
         Check(Converter.Find(k => null, p => false).file == null, "no converter");
         Check(Converter.UpdateArguments("", "C:/P q", "C:/P q/source") == "viz update \"C:/P q\" --from \"C:/P q/source\" --fragments --materials model", "update arguments");
+        // Windows reads a backslash before the closing quote as escaping it, so a drive root must come out as "D:\\"
+        Check(Converter.Quote(@"D:\") == "\"D:\\\\\"", "quote drive root");
+        Check(Converter.Quote(@"C:\Users\A B\proj") == "\"C:\\Users\\A B\\proj\"", "quote plain path");
+        Check(Converter.Quote("say \"hi\"") == "\"say \\\"hi\\\"\"", "quote embedded quotes");
+        Check(Converter.Quote(@"a\\""b") == "\"a\\\\\\\\\\\"b\"", "quote backslashes before a quote");
     }
 
     static (int status, string body) Http(int port, string request)

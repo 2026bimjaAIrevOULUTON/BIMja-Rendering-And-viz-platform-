@@ -33,6 +33,10 @@ const vp = await call("viz_set_viewpoint", { project, name: "Corner", from: "Her
 const hero = viz.loadProject(project).viz.viewpoints["Hero view"]; const d0 = Math.hypot(...[0, 1, 2].map((i) => hero.pos[i] - hero.target[i])), d1 = Math.hypot(...[0, 1, 2].map((i) => vp.pos[i] - vp.target[i]));
 assert.ok(Math.abs(d0 - d1) < 0.01, "orbit keeps the distance"); assert.ok(Math.abs(vp.pos[2] - hero.pos[2]) < 0.01, "a yaw keeps the height");
 const framed = await call("viz_set_viewpoint", { project, name: "Columns", look_at: { ifc_class: "IfcColumn" } }); assert.equal(framed.source, "agent");
+// Framing or cutting around everything fits the building, not the 80 m site ground; site alone still frames the site
+const whole = viz.boxOf(S.elements), core = viz.focusBox(S.elements); assert.ok(core[3] - core[0] < (whole[3] - whole[0]) / 2, "site left out of the focus box");
+assert.deepEqual(viz.focusBox(S.elements.filter(viz.isSite)), viz.boxOf(S.elements.filter(viz.isSite)), "a site-only selection keeps the site");
+const all = await call("viz_set_viewpoint", { project, name: "All", look_at: { all: true } }); assert.ok(Math.hypot(...all.pos.map((c, i) => c - all.target[i])) < 60, "look_at all frames the building");
 const eye = await call("viz_set_viewpoint", { project, name: "Eye level", from: "Entrance", height: 1.6 }); assert.equal(eye.pos[2], 1.6);
 await assert.rejects(async () => call("viz_set_viewpoint", { project, name: "bad/name", pos: [0, 0, 0], target: [1, 0, 0] }), /name must be/);
 const path = await call("viz_set_path", { project, name: "Arrival", keys: ["Approach 1", "Entrance", { pos: [0, 2, 1.7], target: [0, 10, 1.7], fov: 60 }], speed: 1.4 });
