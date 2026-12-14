@@ -13,6 +13,8 @@ Navisworks and viz projects (details in `docs/NAVISWORKS-BRIDGE.md`): `naviswork
 
 Heavy models (IFC) and the real-time viewer: `node bin/bimja-render.mjs import model.ifc` (or `viz_project_update {project, from: "model.ifc"}`) makes a viz project under `projects/`: the scene for Blender, `model.frag` for the browser, and auto viewpoints (Hero, Aerial, Entrance, one per interior floor), walkthroughs (Drone, Approach, Interior <floor> at eye height along the most open route), trees, paving, white context massing from site footprints, interior ceiling lights, a hide list for design-option and placeholder elements, and the `showcase` look. Open `fragments.html` from `serve` to fly or walk through it (W A S D, Q E, Shift, drag to look; Orbit / Fly / Walk), change the time of day, record a camera path (saved back to the project as a walkthrough Blender can render) or a video. Then `viz_render_jobs` and `render_start` for the Cycles stills and films. `projects/` is git-ignored: keep models and renders there or outside the repo.
 
+Open issues #10, #11 and #12 (Navisworks lines and points, the three-button ribbon, transport, support matrix, install and security): follow `docs/ISSUE-RESOLUTION-PLAN.md` step by step. It gives each issue's root cause, the files to change, the approach, the acceptance checks and the test commands, and points to tested reference code on branch `reference/issues-10-11-12`.
+
 Rules:
 - The agent listens on 127.0.0.1 with a token. Never bind it to other addresses or print the token anywhere public.
 - Cloud renders (`render_cloud_start`) run on GitHub-hosted runners under the user's account: ask before starting one, and remind them the scene URL must be reachable by the runner (it becomes visible to anyone with that URL).
