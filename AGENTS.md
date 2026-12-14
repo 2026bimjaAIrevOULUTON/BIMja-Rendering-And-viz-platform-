@@ -11,6 +11,8 @@ Rendering with the tools: `render_engines` → `render_auto_shots {scene}` → e
 
 Navisworks and viz projects (details in `docs/NAVISWORKS-BRIDGE.md`): `navisworks_status` → `navisworks_send_scene` (or `viz_project_update {project, from}` without Navisworks) → `viz_project` to see classes, categories and viewpoints → `viz_set_material`, `viz_set_visibility`, `viz_set_viewpoint`, `viz_set_path`, `viz_set_section_box` → `viz_view_state {action:"save"}` → `viz_render_jobs` → `render_estimate` and `render_start` on the jobs it wrote. Elements are chosen with a `select` object (`ids`, `ifc_class`, `category`, `discipline`, `layer`, `name`, `material`, `all`). Edits live in `viz.json` and survive model updates. Without MCP, call any tool with `node bin/bimja-render.mjs tool <name> '<json>'`.
 
+Open issues #10, #11 and #12 (Navisworks lines and points, the three-button ribbon, transport, support matrix, install and security): follow `docs/ISSUE-RESOLUTION-PLAN.md` step by step. It gives each issue's root cause, the files to change, the approach, the acceptance checks and the test commands, and points to tested reference code on branch `reference/issues-10-11-12`.
+
 Rules:
 - The agent listens on 127.0.0.1 with a token. Never bind it to other addresses or print the token anywhere public.
 - Cloud renders (`render_cloud_start`) run on GitHub-hosted runners under the user's account: ask before starting one, and remind them the scene URL must be reachable by the runner (it becomes visible to anyone with that URL).
