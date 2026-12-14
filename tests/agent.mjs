@@ -20,3 +20,4 @@ const est = await (await fetch(`${base}/api/estimate`, { method: "POST", headers
 assert.equal((await fetch(`${base}/api/files/nope/../../x`, { headers: H })).status, 404);
 a.server.close(); rmSync(out, { recursive: true, force: true });
 console.log("agent OK: localhost only, token, hardware report, CORS allowlist, studio served, no traversal, scene upload, job validation, estimate");
+await import("./agent-file.mjs");

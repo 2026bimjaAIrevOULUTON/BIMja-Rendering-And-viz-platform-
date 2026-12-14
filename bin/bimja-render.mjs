@@ -22,6 +22,8 @@ const help = `bimja-render — BIMja Render & Viz platform
   tool list | tool <name> '<json arguments>' | tool <name> @args.json   call any MCP tool from a shell (agents without MCP)`;
 if (!cmd || cmd === "help" || cmd === "--help") { console.log(help); process.exit(0); }
 if (cmd === "serve") { const { createAgent } = await import("../src/agent.js"); const a = createAgent({ port: +(opt("--port", arg === "--port" ? rest[0] : 7788)) }); const link = await a.listen();
+  const af = await import("../src/agent-file.js"); const file = af.writeAgentFile({ url: link.split("#")[0], token: a.token, version: JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version });
+  const bye = () => { af.removeAgentFile(file); process.exit(0); }; process.on("SIGINT", bye); process.on("SIGTERM", bye); process.on("exit", () => af.removeAgentFile(file));
   console.log(`BIMja Render studio: ${link}\n(the token in the link protects the API; it changes every start unless BIMJA_RENDER_TOKEN is set)`); }
 else if (cmd === "mcp") { const { serveMcp } = await import("../src/mcp.js"); serveMcp(); }
 else if (cmd === "engines") { const { detectEngines } = await import("../src/engines.js"); out(detectEngines()); }

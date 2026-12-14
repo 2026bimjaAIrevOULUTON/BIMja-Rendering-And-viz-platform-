@@ -23,6 +23,8 @@ export function createAgent({ port = 7788, host = "127.0.0.1", token = process.e
 
   const server = http.createServer(async (req, res) => {
     const url = new URL(req.url, `http://${req.headers.host || host}`); const origin = req.headers.origin;
+    // DNS rebinding guard: a web page on another site that resolves its own name to 127.0.0.1 still sends its own Host.
+    if (!process.env.BIMJA_RENDER_ALLOW_REMOTE && !["127.0.0.1", "localhost", "[::1]"].includes((req.headers.host || "").replace(/:\d+$/, "").toLowerCase())) return send(res, 421, { error: "Host must be 127.0.0.1 or localhost" });
     if (origin && ALLOWED_ORIGINS.some((r) => r.test(origin))) { res.setHeader("Access-Control-Allow-Origin", origin); res.setHeader("Vary", "Origin"); res.setHeader("Access-Control-Allow-Headers", "Authorization, Content-Type"); res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS"); res.setHeader("Access-Control-Allow-Private-Network", "true"); }
     if (req.method === "OPTIONS") return send(res, 204, "", "text/plain");
     try {
