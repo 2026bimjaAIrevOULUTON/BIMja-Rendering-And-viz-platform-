@@ -156,6 +156,6 @@ export function autoWalkthrough(scene, { interiorFloors = 1, speed = 1.1 } = {})
   const pick = []; for (const t of tried) if (pick.length < interiorFloors && !pick.some((p) => same(p.r, t.r))) pick.push(t);
   for (const { fl, r } of pick) { const name = `Interior ${fl.name}`.replace(/[^\w .()-]+/g, "-").slice(0, 56);
     paths[name] = { keys: r.keys, duration: r3(Math.max(6, r.length_m / speed)), ease: "linear", source: "auto", length_m: r.length_m, floor_z: r.floor_z };
-    viewpoints[`${name} view`] = { ...r.keys[Math.floor(r.keys.length / 3)], source: "auto" }; }
+    viewpoints[`${name} view`] = { ...r.keys[Math.floor(r.keys.length / 3)], floor_z: r.floor_z, source: "auto" }; }
   return { viewpoints, paths, ground_z: r3(g), front: f, box: v3(box), notes };
 }
