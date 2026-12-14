@@ -1,80 +1,207 @@
-// Fragments viewer: opens a model.frag (That Open Company Fragments, MIT) made by `bimja-render viz update ... --fragments`
-// and, optionally, the project's viz.json: viewpoints become buttons, walkthrough paths play, the section box clips.
-// Materials and visibility edits are applied in Blender renders, not here. Loaded only by fragments.html (three r187).
-// Not covered by the automated tests (they have no browser); see docs/NAVISWORKS-BRIDGE.md for how to check it by hand.
+// Real-time viewer for heavy BIM models: That Open Company Fragments (MIT) streams the model in tiles, so a large IFC
+// opens and moves smoothly in the browser. On top: a physical sky and sun with shadows, image-based light, ambient
+// occlusion and AgX tone mapping (Enscape / Twinmotion-style real-time look), the same presentation dressing the
+// Blender engine uses (ground, paving, trees, context massing), orbit / fly / walk navigation, the project's viewpoints
+// and walkthroughs, and recording: a camera path saved back to the project for a full Blender render, or a video file.
+//
+// Data comes from the PC agent (`bimja-render serve`, projects under ./projects or BIMJA_PROJECTS) or from files you
+// open. Loaded only by fragments.html (three r187). Browser-only, so not covered by `npm test`; see docs/REALTIME.md.
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+import { Sky } from "three/addons/objects/Sky.js";
+import { EffectComposer } from "three/addons/postprocessing/EffectComposer.js";
+import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
+import { GTAOPass } from "three/addons/postprocessing/GTAOPass.js";
+import { SMAAPass } from "three/addons/postprocessing/SMAAPass.js";
+import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
+import { cameraAt } from "./shots.js";
 
 const $ = (id) => document.getElementById(id); const info = (t) => { $("info").textContent = t; };
 // The scene (BIMja, viz.json) is z-up; three and the IFC-made Fragments are y-up: (x, y, z) -> (x, z, -y).
 export const toThree = ([x, y, z]) => new THREE.Vector3(x, z, -y);
+export const fromThree = (v) => [v.x, -v.z, v.y].map((n) => Math.round(n * 1000) / 1000);
 
-const canvas = $("view"); const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
-renderer.setPixelRatio(Math.min(devicePixelRatio, 2)); renderer.setClearColor(0xeef1f4);
-const scene = new THREE.Scene(); scene.add(new THREE.HemisphereLight(0xffffff, 0x8899aa, 1.6)); const sun = new THREE.DirectionalLight(0xffffff, 1.4); sun.position.set(30, 60, 20); scene.add(sun);
-const camera = new THREE.PerspectiveCamera(50, 1, 0.1, 5000); camera.position.set(30, 20, 30);
-const controls = new OrbitControls(camera, canvas); controls.enableDamping = true;
-let fragments = null, model = null, viz = null, walk = null;
+// ---------------------------------------------------------------- agent (same origin when served by bimja-render serve)
+const stored = (() => { try { return JSON.parse(localStorage.getItem("bimja-render:agent")); } catch { return null; } })();
+const hashToken = new URLSearchParams(location.hash.slice(1)).get("token");
+const agent = hashToken ? { base: location.origin, token: hashToken } : stored;
+if (hashToken) { try { localStorage.setItem("bimja-render:agent", JSON.stringify(agent)); } catch {} history.replaceState(null, "", location.pathname + location.search); }
+const api = async (path, init = {}) => { if (!agent) throw new Error("not connected to the BIMja Render agent on this PC: run `bimja-render serve` and open the link it prints");
+  const r = await fetch(`${agent.base}/api${path}`, { ...init, headers: { Authorization: `Bearer ${agent.token}`, ...(init.headers || {}) } }); if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || `HTTP ${r.status}`); return r; };
 
-function resize() { const w = innerWidth, h = innerHeight; renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix(); }
-addEventListener("resize", resize); resize();
+// ---------------------------------------------------------------- renderer, sky, sun
+const canvas = $("view"); const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: "high-performance", preserveDrawingBuffer: false });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5)); renderer.toneMapping = THREE.AgXToneMapping; renderer.toneMappingExposure = 1.0;
+renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap; renderer.localClippingEnabled = true;
+const scene = new THREE.Scene(); const camera = new THREE.PerspectiveCamera(50, 1, 0.1, 5000); camera.position.set(40, 25, 40);
+const sky = new Sky(); sky.scale.setScalar(20000); scene.add(sky);
+Object.assign(sky.material.uniforms, {}); sky.material.uniforms.turbidity.value = 4; sky.material.uniforms.rayleigh.value = 1.2; sky.material.uniforms.mieCoefficient.value = 0.004; sky.material.uniforms.mieDirectionalG.value = 0.8;
+const sun = new THREE.DirectionalLight(0xfff1de, 3.2); sun.castShadow = true; sun.shadow.mapSize.set(4096, 4096); sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.03; scene.add(sun, sun.target);
+const hemi = new THREE.HemisphereLight(0xcfe3ff, 0x6b6450, 0.6); scene.add(hemi);
+const pmrem = new THREE.PMREMGenerator(renderer); let envRT = null;
+const controls = new OrbitControls(camera, canvas); controls.enableDamping = true; controls.dampingFactor = 0.08;
 
+let modelBox = new THREE.Box3(new THREE.Vector3(-20, 0, -20), new THREE.Vector3(20, 20, 20)); let groundY = 0;
+function setSun(hour) { // a mid-latitude sun: east in the morning, south (-z in three = north in the model is +y... ) at noon
+  const az = THREE.MathUtils.degToRad(90 + (hour - 6) * 15), el = THREE.MathUtils.degToRad(Math.max(2, 62 * Math.sin(((hour - 6) / 13) * Math.PI)));
+  // model frame: x east, y north; three: (x, z, -y). Azimuth measured from north towards east.
+  const d = toThree([Math.sin(az) * Math.cos(el), Math.cos(az) * Math.cos(el), Math.sin(el)]).normalize();
+  sky.material.uniforms.sunPosition.value.copy(d);
+  const c = modelBox.getCenter(new THREE.Vector3()); const r = Math.max(30, modelBox.getSize(new THREE.Vector3()).length() * 0.75);
+  sun.position.copy(c).addScaledVector(d, r * 2); sun.target.position.copy(c); const sc = sun.shadow.camera; sc.left = sc.bottom = -r; sc.right = sc.top = r; sc.near = 0.5; sc.far = r * 4; sc.updateProjectionMatrix();
+  sun.intensity = 1.2 + 2.6 * Math.sin(el); sun.color.setHSL(0.09, 0.9, 0.62 + 0.3 * Math.sin(el));
+  if (envRT) envRT.dispose(); const envScene = new THREE.Scene(); const s2 = new Sky(); s2.scale.setScalar(1000); for (const k of Object.keys(sky.material.uniforms)) s2.material.uniforms[k].value = sky.material.uniforms[k].value; envScene.add(s2);
+  envRT = pmrem.fromScene(envScene, 0.02); scene.environment = envRT.texture; scene.environmentIntensity = 0.55; dirty();
+}
+
+// ---------------------------------------------------------------- post (AO + SMAA), three quality levels
+const composer = new EffectComposer(renderer); composer.addPass(new RenderPass(scene, camera));
+const gtao = new GTAOPass(scene, camera, 1, 1); gtao.updateGtaoMaterial({ radius: 0.6, distanceExponent: 1.5, thickness: 1.5, scale: 1.2 }); composer.addPass(gtao);
+const smaa = new SMAAPass(); composer.addPass(smaa); composer.addPass(new OutputPass());
+function setQuality(q) { gtao.enabled = q === "high"; smaa.enabled = q !== "fast"; renderer.shadowMap.enabled = q !== "fast"; sun.castShadow = q !== "fast"; renderer.setPixelRatio(q === "fast" ? 1 : Math.min(devicePixelRatio, 1.5)); resize(); scene.traverse((o) => { if (o.material) o.material.needsUpdate = true; }); }
+
+function resize() { const w = innerWidth, h = innerHeight; renderer.setSize(w, h, false); composer.setSize(w, h); camera.aspect = w / h; camera.updateProjectionMatrix(); dirty(); }
+addEventListener("resize", resize);
+
+// ---------------------------------------------------------------- Fragments
+let fragments = null, model = null, viz = null, projectId = null, loadStarted = 0, loadSeconds = null;
 async function frags() {
   if (fragments) return fragments;
   info("Loading the Fragments library...");
   await import("@thatopen/fragments/inline.mjs"); // registers the worker bundled in the library (no worker file to host)
-  const FRAGS = await import("@thatopen/fragments/index.mjs"); // via the import map in fragments.html: jsdelivr, with this page's three
+  const FRAGS = await import("@thatopen/fragments/index.mjs");
   fragments = new FRAGS.FragmentsModels(await FRAGS.FragmentsModels.getWorker());
   fragments.models.list.onItemSet.add(({ value }) => { value.useCamera(camera); scene.add(value.object); fragments.update(true); });
-  controls.addEventListener("end", () => fragments.update(true));
   return fragments;
+}
+let shadowSweep = 0; function shadowsOn(root) { root.traverse((o) => { if (o.isMesh && !o.userData.bimjaShadow) { o.castShadow = o.receiveShadow = true; o.userData.bimjaShadow = true; } }); }
+
+async function openFrag(buf, label) {
+  const F = await frags(); loadStarted = performance.now(); info(`Opening ${label}...`);
+  if (model) { await F.disposeModel?.(model.modelId); scene.remove(model.object); model = null; }
+  model = await F.load(buf, { modelId: label.replace(/\W+/g, "-") + "-" + Date.now().toString(36), camera });
+  await F.update(true); loadSeconds = (performance.now() - loadStarted) / 1000;
+  const box = new THREE.Box3().setFromObject(model.object); if (!box.isEmpty()) { modelBox = box; frame(box); }
+  shadowsOn(model.object); setSun(Number($("sun").value)); await applyHide(); dressing();
+  info(`${label}: ${(buf.byteLength / 1e6).toFixed(1)} MB, opened in ${loadSeconds.toFixed(1)} s.`);
+}
+async function applyHide() { // design-option duplicates etc. that the project hides (viz.hide.ids are IFC GlobalIds)
+  if (!model || !viz?.hide?.ids?.length || !model.getLocalIdsByGuids) return;
+  try { const ids = (await model.getLocalIdsByGuids(viz.hide.ids)).filter((n) => n !== null); if (ids.length) { await model.setVisible(ids, false); await fragments.update(true); } } catch (e) { console.warn("hide:", e); }
 }
 
 function frame(box) { const c = box.getCenter(new THREE.Vector3()); const r = box.getSize(new THREE.Vector3()).length() / 2 || 10;
-  controls.target.copy(c); camera.position.copy(c).add(new THREE.Vector3(r, r * 0.6, r)); camera.near = r / 500; camera.far = r * 50; camera.updateProjectionMatrix(); }
+  controls.target.copy(c); camera.position.copy(c).add(new THREE.Vector3(r, r * 0.6, r)); camera.near = Math.max(0.05, r / 2000); camera.far = r * 60; camera.updateProjectionMatrix(); groundY = box.min.y; dirty(); }
+function aim(v) { camera.position.copy(toThree(v.pos)); const t = toThree(v.target); controls.target.copy(t); camera.lookAt(t); camera.fov = v.fov || 50; camera.updateProjectionMatrix(); fragments?.update(true); dirty(); }
 
-function aim(v) { camera.position.copy(toThree(v.pos)); controls.target.copy(toThree(v.target)); camera.fov = v.fov || 50; camera.updateProjectionMatrix(); fragments?.update(true); }
-
-function applySection() {
-  const b = viz?.section_box; if (!b || !$("cut").checked) { renderer.clippingPlanes = []; return; }
-  const lo = toThree(b.min), hi = toThree(b.max); const min = lo.clone().min(hi), max = lo.clone().max(hi);
-  renderer.clippingPlanes = [[1, 0, 0, -min.x], [-1, 0, 0, max.x], [0, 1, 0, -min.y], [0, -1, 0, max.y], [0, 0, 1, -min.z], [0, 0, -1, max.z]].map(([x, y, z, d]) => new THREE.Plane(new THREE.Vector3(x, y, z), d));
+// ---------------------------------------------------------------- presentation dressing (same data as the Blender render)
+const DRESS = new THREE.Group(); scene.add(DRESS);
+function dressing() {
+  DRESS.clear(); const d = viz?.dressing || {}; const gz = d.ground_z ?? (fromThree(modelBox.min)[2]);
+  const size = Math.max(600, modelBox.getSize(new THREE.Vector3()).length() * 8); groundY = gz;
+  const grass = new THREE.MeshStandardMaterial({ color: 0x55703a, roughness: 0.95 });
+  const ground = new THREE.Mesh(new THREE.PlaneGeometry(size, size), grass); ground.rotation.x = -Math.PI / 2; ground.position.y = gz - 0.02; ground.receiveShadow = true; DRESS.add(ground);
+  const box = (b, mat) => { const [x0, y0, z0, x1, y1, z1] = b; const m = new THREE.Mesh(new THREE.BoxGeometry(x1 - x0, z1 - z0, y1 - y0), mat); m.position.copy(toThree([(x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2])); m.castShadow = m.receiveShadow = true; DRESS.add(m); return m; };
+  const paving = new THREE.MeshStandardMaterial({ color: 0x9a948c, roughness: 0.85 });
+  for (const s of d.surfaces || []) box([s.rect[0], s.rect[1], s.z0 ?? gz - 0.1, s.rect[2], s.rect[3], s.z1 ?? gz], paving);
+  const massing = new THREE.MeshStandardMaterial({ color: 0xe9e6df, roughness: 0.8 });
+  for (const c of d.context || []) box(c.box, massing);
+  const trees = d.proc_trees || []; if (trees.length) {
+    const trunkG = new THREE.CylinderGeometry(0.03, 0.045, 0.42, 7).translate(0, 0.21, 0), crownG = new THREE.IcosahedronGeometry(0.3, 2).translate(0, 0.66, 0), coneG = new THREE.ConeGeometry(0.24, 0.75, 10).translate(0, 0.6, 0);
+    const bark = new THREE.MeshStandardMaterial({ color: 0x4a3b2c, roughness: 0.9 }), leaf = new THREE.MeshStandardMaterial({ color: 0x3c5a26, roughness: 0.85 }), pine = new THREE.MeshStandardMaterial({ color: 0x26402a, roughness: 0.85 });
+    const inst = (geo, mat, list) => { const im = new THREE.InstancedMesh(geo, mat, list.length); const m = new THREE.Matrix4(); list.forEach((t, i) => { const p = toThree([t.at[0], t.at[1], t.at[2] ?? gz]); m.compose(p, new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), i * 2.4), new THREE.Vector3(t.h, t.h, t.h)); im.setMatrixAt(i, m); }); im.castShadow = im.receiveShadow = true; DRESS.add(im); };
+    inst(trunkG, bark, trees); inst(crownG, leaf, trees.filter((t) => t.kind !== "conifer")); inst(coneG, pine, trees.filter((t) => t.kind === "conifer"));
+  }
+  dirty();
 }
 
-function smooth(t) { return t * t * (3 - 2 * t); }
-function playPath(p) { walk = { p, start: performance.now() }; }
-function stepWalk(now) {
-  if (!walk) return; const { p, start } = walk; const k = p.keys; let t = (now - start) / 1000 / p.duration; if (t >= 1) { walk = null; t = 1; }
-  const s = (p.ease === "linear" ? t : smooth(t)) * (k.length - 1); const i = Math.min(Math.floor(s), k.length - 2), f = s - i;
-  const lerp = (a, b) => a.map((v, j) => v + (b[j] - v) * f);
-  aim({ pos: lerp(k[i].pos, k[i + 1].pos), target: lerp(k[i].target, k[i + 1].target), fov: k[i].fov + (k[i + 1].fov - k[i].fov) * f });
+// ---------------------------------------------------------------- navigation: orbit, fly, walk
+const keys = new Set(); let mode = "orbit", yaw = 0, pitch = 0, dragging = false, last = null;
+addEventListener("keydown", (e) => { if (e.target.closest("input, select")) return; keys.add(e.code); if (e.code === "KeyH") $("help").hidden = !$("help").hidden; if (mode !== "orbit" && /^(Key[WASDQE]|Shift)/.test(e.code)) { e.preventDefault(); walkPath = null; } });
+addEventListener("keyup", (e) => keys.delete(e.code));
+function setMode(m) { mode = m; controls.enabled = m === "orbit"; const e = new THREE.Euler().setFromQuaternion(camera.quaternion, "YXZ"); yaw = e.y; pitch = e.x;
+  if (m === "walk") camera.position.y = Math.max(camera.position.y, groundY + 1.65);
+  if (m === "orbit") { const dir = camera.getWorldDirection(new THREE.Vector3()); controls.target.copy(camera.position).addScaledVector(dir, 10); } dirty(); }
+canvas.addEventListener("pointerdown", (e) => { if (mode === "orbit") return; dragging = true; last = [e.clientX, e.clientY]; canvas.setPointerCapture(e.pointerId); walkPath = null; });
+canvas.addEventListener("pointermove", (e) => { if (!dragging) return; yaw -= (e.clientX - last[0]) * 0.0035; pitch = THREE.MathUtils.clamp(pitch - (e.clientY - last[1]) * 0.0035, -1.45, 1.45); last = [e.clientX, e.clientY]; camera.quaternion.setFromEuler(new THREE.Euler(pitch, yaw, 0, "YXZ")); dirty(); });
+canvas.addEventListener("pointerup", () => { dragging = false; });
+function stepMove(dt) {
+  if (mode === "orbit" || !keys.size) return false; const size = modelBox.getSize(new THREE.Vector3()).length();
+  const speed = (mode === "walk" ? 1.6 : Math.max(4, size / 12)) * (keys.has("ShiftLeft") || keys.has("ShiftRight") ? 3.5 : 1);
+  const fwd = new THREE.Vector3(); camera.getWorldDirection(fwd); if (mode === "walk") { fwd.y = 0; fwd.normalize(); } const right = new THREE.Vector3().crossVectors(fwd, camera.up).normalize();
+  const v = new THREE.Vector3(); if (keys.has("KeyW")) v.add(fwd); if (keys.has("KeyS")) v.sub(fwd); if (keys.has("KeyD")) v.add(right); if (keys.has("KeyA")) v.sub(right);
+  if (keys.has("KeyE")) v.y += 1; if (keys.has("KeyQ")) v.y -= 1; if (!v.lengthSq()) return false;
+  camera.position.addScaledVector(v.normalize(), speed * dt); return true;
 }
 
+// ---------------------------------------------------------------- viewpoints and walkthroughs (the Blender engine's own camera maths)
+let walkPath = null;
+function playPath(name, p) { walkPath = { shot: { kind: "path", duration: p.duration, ease: p.ease || "smooth", keys: p.keys }, start: performance.now() }; info(`Playing ${name} (${p.duration} s): the same camera the Blender render uses.`); }
+function stepWalk(now) { if (!walkPath) return false; const t = (now - walkPath.start) / 1000; const c = cameraAt(walkPath.shot, t); aim(c); if (t >= walkPath.shot.duration) walkPath = null; return true; }
 function showViews() {
   const box = $("views"); box.textContent = ""; if (!viz) return;
   const btn = (label, fn) => { const b = document.createElement("button"); b.className = "btn quiet"; b.textContent = label; b.onclick = fn; box.append(b); };
-  for (const [n, v] of Object.entries(viz.viewpoints || {})) btn(n, () => { walk = null; aim(v); });
-  for (const [n, p] of Object.entries(viz.paths || {})) btn(`Play ${n} (${p.duration} s)`, () => playPath(p));
+  for (const [n, v] of Object.entries(viz.viewpoints || {})) btn(n, () => { walkPath = null; aim(v); });
+  for (const [n, p] of Object.entries(viz.paths || {})) btn(`▶ ${n} (${Math.round(p.duration)} s)`, () => playPath(n, p));
 }
+function applySection() {
+  const b = viz?.section_box; if (!b || !$("cut").checked) { renderer.clippingPlanes = []; dirty(); return; }
+  const lo = toThree(b.min), hi = toThree(b.max); const min = lo.clone().min(hi), max = lo.clone().max(hi);
+  renderer.clippingPlanes = [[1, 0, 0, -min.x], [-1, 0, 0, max.x], [0, 1, 0, -min.y], [0, -1, 0, max.y], [0, 0, 1, -min.z], [0, 0, -1, max.z]].map(([x, y, z, d]) => new THREE.Plane(new THREE.Vector3(x, y, z), d)); dirty();
+}
+function useViz(j) { if (j.format !== "bimja-viz") throw new Error("not a viz.json from a BIMja project"); viz = j; showViews(); applySection(); dressing(); applyHide(); }
 
-$("frag").onchange = async (e) => {
-  const f = e.target.files[0]; if (!f) return;
-  try {
-    const F = await frags(); info(`Opening ${f.name}...`);
-    if (model) { await F.disposeModel?.(model.modelId); scene.remove(model.object); }
-    model = await F.load(await f.arrayBuffer(), { modelId: f.name.replace(/\W+/g, "-") });
-    await F.update(true); const box = new THREE.Box3().setFromObject(model.object); if (!box.isEmpty()) frame(box);
-    info(`${f.name}: ${(f.size / 1e6).toFixed(1)} MB. Drag to orbit, scroll to zoom.`);
-  } catch (err) { info(`Could not open ${f.name}: ${err.message}`); }
-  e.target.value = "";
+// ---------------------------------------------------------------- recording: camera path for Blender, or a video
+let rec = null;
+$("recPath").onclick = async () => {
+  if (!rec) { rec = { keys: [], start: performance.now(), lastKey: -1 }; $("recPath").classList.add("rec"); $("recPath").textContent = "Stop and save path"; info("Recording the camera: move through the model, then press Stop."); return; }
+  const r = rec; rec = null; $("recPath").classList.remove("rec"); $("recPath").textContent = "Record path"; if (r.keys.length < 2) { info("Too short: move the camera for a few seconds while recording."); return; }
+  const duration = Math.round((performance.now() - r.start) / 100) / 10; const name = (prompt("Name for this walkthrough", `Recorded ${new Date().toLocaleTimeString().replace(/[^\d]+/g, "-")}`) || "").trim();
+  if (!name) return; const body = { name: name.replace(/[^\w .()-]+/g, "-").slice(0, 60), keys: r.keys, duration, ease: "linear" };
+  if (projectId && agent) { try { await api(`/projects/${encodeURIComponent(projectId)}/paths`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+      viz = await (await api(`/projects/${encodeURIComponent(projectId)}/viz.json`)).json(); showViews(); info(`Saved "${body.name}" (${duration} s) to the project. Render it with viz_render_jobs or \`bimja-render viz render\`.`); return; } catch (e) { info(`Could not save to the project: ${e.message}. Downloading the path instead.`); } }
+  download(new Blob([JSON.stringify(body, null, 1)], { type: "application/json" }), `${body.name}.path.json`);
 };
-$("viz").onchange = async (e) => {
-  const f = e.target.files[0]; if (!f) return;
-  try { const j = JSON.parse(await f.text()); if (j.format !== "bimja-viz") throw new Error("not a viz.json from a BIMja project"); viz = j; showViews(); applySection();
-    info(`${Object.keys(viz.viewpoints || {}).length} viewpoints, ${Object.keys(viz.paths || {}).length} paths${viz.section_box ? ", section box" : ""}. Materials and hidden elements show in Blender renders.`); }
-  catch (err) { info(`Could not read ${f.name}: ${err.message}`); }
-  e.target.value = "";
+function recordKey(now) { if (!rec) return; const t = (now - rec.start) / 1000; if (t - rec.lastKey < 1) return; rec.lastKey = t;
+  const dir = camera.getWorldDirection(new THREE.Vector3()); rec.keys.push({ pos: fromThree(camera.position), target: fromThree(camera.position.clone().addScaledVector(dir, 5)), fov: Math.round(camera.fov) }); }
+let media = null;
+$("recVideo").onclick = () => {
+  if (media) { media.stop(); return; }
+  const type = ["video/mp4;codecs=avc1", "video/webm;codecs=vp9", "video/webm"].find((t) => MediaRecorder.isTypeSupported?.(t)); if (!type) { info("This browser cannot record video."); return; }
+  const chunks = []; media = new MediaRecorder(canvas.captureStream(30), { mimeType: type, videoBitsPerSecond: 16e6 }); media.ondataavailable = (e) => e.data.size && chunks.push(e.data);
+  media.onstop = () => { download(new Blob(chunks, { type }), `bimja-realtime-${Date.now()}.${type.includes("mp4") ? "mp4" : "webm"}`); media = null; $("recVideo").classList.remove("rec"); $("recVideo").textContent = "Record video"; };
+  media.start(500); $("recVideo").classList.add("rec"); $("recVideo").textContent = "Stop video"; forceFrames = true;
 };
-$("cut").onchange = applySection;
+$("shot").onclick = () => { composer.render(); canvas.toBlob((b) => download(b, `bimja-realtime-${Date.now()}.png`), "image/png"); };
+function download(blob, name) { const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); }
 
-renderer.setAnimationLoop((now) => { stepWalk(now); controls.update(); renderer.render(scene, camera); if (walk) fragments?.update(); });
+// ---------------------------------------------------------------- loading: agent projects, files, IFC import
+async function listProjects() { if (!agent) return; try { const { projects } = await (await api("/projects")).json(); const sel = $("project");
+    for (const p of projects.filter((p) => p.fragments)) { const o = document.createElement("option"); o.value = p.id; o.textContent = `${p.name} (${p.elements} elements)`; sel.append(o); }
+    const want = new URLSearchParams(location.search).get("project"); if (want && projects.some((p) => p.id === want)) { sel.value = want; openProject(want); } } catch (e) { info(e.message); } }
+async function openProject(id) { projectId = id; try { const v = await (await api(`/projects/${encodeURIComponent(id)}/viz.json`)).json(); viz = v;
+    const buf = await (await api(`/projects/${encodeURIComponent(id)}/model.frag`)).arrayBuffer(); await openFrag(buf, id); useViz(v); } catch (e) { info(`Could not open ${id}: ${e.message}`); } }
+$("project").onchange = (e) => e.target.value && openProject(e.target.value);
+$("frag").onchange = async (e) => { const f = e.target.files[0]; if (!f) return; projectId = null; try { await openFrag(await f.arrayBuffer(), f.name); } catch (err) { info(`Could not open ${f.name}: ${err.message}`); } e.target.value = ""; };
+$("viz").onchange = async (e) => { const f = e.target.files[0]; if (!f) return; try { useViz(JSON.parse(await f.text())); info(`${Object.keys(viz.viewpoints || {}).length} viewpoints, ${Object.keys(viz.paths || {}).length} walkthroughs.`); } catch (err) { info(`Could not read ${f.name}: ${err.message}`); } e.target.value = ""; };
+$("ifc").onchange = async (e) => { const f = e.target.files[0]; if (!f) return; const id = f.name.replace(/\.ifc$/i, "").replace(/[^\w.-]+/g, "-").slice(0, 60);
+  try { info(`Importing ${f.name} on this PC (geometry, Fragments, walkthroughs)...`); const t = performance.now(); const r = await (await api(`/projects/${encodeURIComponent(id)}/ifc?name=${encodeURIComponent(f.name.replace(/\.ifc$/i, ""))}`, { method: "POST", body: f })).json();
+    info(`Imported in ${((performance.now() - t) / 1000).toFixed(1)} s: ${r.elements} elements, ${r.triangles} triangles, ${r.paths} walkthroughs.`); await openProject(id); } catch (err) { info(`Import failed: ${err.message}`); } e.target.value = ""; };
+$("mode").onchange = (e) => setMode(e.target.value); $("sun").oninput = (e) => setSun(Number(e.target.value)); $("quality").onchange = (e) => setQuality(e.target.value); $("cut").onchange = applySection;
+
+// ---------------------------------------------------------------- loop: render on change only, and measure
+let needs = true, forceFrames = false; function dirty() { needs = true; }
+controls.addEventListener("change", dirty); controls.addEventListener("end", () => fragments?.update(true));
+let prev = performance.now(), frames = 0, fpsT = prev, fps = 0, ms = 0;
+renderer.setAnimationLoop((now) => {
+  const dt = Math.min(0.1, (now - prev) / 1000); prev = now;
+  const moved = stepWalk(now) | stepMove(dt) | controls.update(); if (moved) { needs = true; fragments?.update(); }
+  if (now - shadowSweep > 1000 && model) { shadowSweep = now; shadowsOn(model.object); }
+  recordKey(now);
+  if (!needs && !forceFrames && !rec && !media) return; needs = false;
+  const t0 = performance.now(); composer.render(); ms = performance.now() - t0; frames++;
+  if (now - fpsT > 500) { fps = (frames * 1000) / (now - fpsT); frames = 0; fpsT = now; const i = renderer.info;
+    $("hud").textContent = [`${fps.toFixed(0)} fps   ${ms.toFixed(1)} ms cpu/frame`, `draw calls ${i.render.calls}   triangles ${(i.render.triangles / 1e6).toFixed(2)} M`, `model ${model ? "loaded" + (loadSeconds ? ` in ${loadSeconds.toFixed(1)} s` : "") : "none"}   mode ${mode}`, `position ${fromThree(camera.position).map((n) => n.toFixed(1)).join(", ")} m`].join("\n"); }
+});
+setQuality("high"); setSun(Number($("sun").value)); dressing(); listProjects();
+if (!agent) info("Open a model.frag with its viz.json, or run `bimja-render serve` on this PC and open the link it prints to list your projects.");

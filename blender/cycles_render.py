@@ -13,8 +13,11 @@
 #          fast?, skip_existing?, adaptive_threshold?,
 #          look:{sun:[x,y,z] towards the sun (model frame), sun_strength, sun_color, sky:{hdri, sun_u, strength, tint},
 #                exposure, agx_look, interior_glow, interior_lights, facade_lights},
-#          dressing:{assets_dir, ground_z, surfaces, context, trees, lights, rooms}, materials:{role:{...}} overrides}
-import bpy, bmesh, json, math, os, random, sys
+#          dressing:{assets_dir, ground_z, surfaces, context, trees, proc_trees, cypress, lights, rooms}, materials:{role:{...}} overrides,
+#          device: "auto" (GPU when Blender finds one: OptiX, CUDA, HIP, oneAPI or Metal, else CPU) | "cpu" | "gpu",
+#          hide:{classes:[IFC classes], name_regex} elements left out of the picture (e.g. design-option duplicates),
+#          sky:{model:"multiple"|"single"|"hosek"|"preetham", air, aerosol, ozone, altitude, sun_disc} for the procedural sky}
+import bpy, bmesh, json, math, os, random, re, sys
 from mathutils import Vector, Matrix
 
 argv = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else sys.argv[1:]
@@ -225,8 +228,11 @@ def colour_role(col, mat):
     return key
 MATS["water"] = mat_plain("water", "#1d2c33", 0.02, 0.0, namt=0.0, coat=1.0)
 buckets = {}
+HIDE = CFG.get("hide", {}); HIDE_CLS = set(HIDE.get("classes", [])); HIDE_RE = re.compile(HIDE["name_regex"], re.I) if HIDE.get("name_regex") else None
+hidden = 0
 for e in SC["elements"]:
     if e.get("layer") in SKIP_LAYERS: continue
+    if (e.get("ifc_class") in HIDE_CLS) or (HIDE_RE and HIDE_RE.search(e.get("name") or "")): hidden += 1; continue
     group = len(e["parts"]) > 1
     for p in e["parts"]:
         cls = e.get("ifc_class") or ""
@@ -247,7 +253,7 @@ for role, (V, F) in buckets.items():
     es = ob.modifiers.new("edges", "EDGE_SPLIT"); es.split_angle = math.radians(35); es.use_edge_sharp = False
     if role in ("brick", "band", "granite") and CFG.get("bevel", True):
         bv = ob.modifiers.new("bevel", "BEVEL"); bv.width = 0.006; bv.segments = 1; bv.limit_method = "ANGLE"; bv.angle_limit = math.radians(40); bv.harden_normals = False
-print("model meshes:", {k: len(v[1]) for k, v in buckets.items()}, flush=True)
+print("model meshes:", {k: len(v[1]) for k, v in buckets.items()}, "hidden elements:", hidden, flush=True)
 
 # ---------------------------------------------------------------- dressing (presentation only)
 DRESS = bpy.data.collections.new("dressing"); scene.collection.children.link(DRESS)
@@ -307,6 +313,44 @@ if DR.get("cypress"):  # clipped columnar trees (e.g. Mughal garden avenues): ta
         o.location = (c["at"][0], c["at"][1], (c["at"][2] if len(c["at"]) > 2 else gz) + h * 0.5); o.scale = (r, r, h * 0.5)
 for t in DR.get("trees", []): place_asset(t["asset"], t["at"], h=t.get("h"), rot=t.get("rot"), coll=t.get("coll"), variant=t.get("variant"), scale=t.get("scale"))
 
+def mat_leaves(name, c1, c2, c3):
+    m = bpy.data.materials.new(name); nt, b = nodes_of(m); tc = nt.nodes.new("ShaderNodeTexCoord")
+    n = noise(nt, tc.outputs["Object"], 6.0, 10, 0.75); r = ramp(nt, n.outputs["Fac"], [(0.35, c1), (0.55, c2), (0.75, c3)])
+    nt.links.new(r.outputs[0], b.inputs["Base Color"]); b.inputs["Roughness"].default_value = 0.85
+    try: b.inputs["Subsurface Weight"].default_value = 0.15; b.inputs["Subsurface Radius"].default_value = (0.3, 0.5, 0.2)
+    except Exception: pass
+    bump(nt, b, n.outputs["Fac"], 1.0, 0.12); return m
+def tree_mesh(kind, variant):
+    """A procedural tree (trunk plus a lumpy crown) in a 1 m tall unit, made once per kind and variant and shared by every copy."""
+    key = ("tree", kind, variant)
+    if key in ASSETS: return ASSETS[key]
+    r2 = random.Random(variant * 7919 + len(kind)); bark = MATS.setdefault("bark", mat_plain("bark", "#4a3b2c", 0.9, nscale=12, namt=0.3, bumpamt=0.2))
+    leaves = MATS.setdefault("leaves_" + kind, mat_leaves("leaves_" + kind, *({"conifer": ("#1a2a1a", "#26402a", "#35573a"), "palm": ("#2d4a1f", "#4b6e2a", "#6f8a3a")}.get(kind, ("#24391b", "#3c5a26", "#5f7a33")))))
+    me = bpy.data.meshes.new(f"tree_{kind}_{variant}"); bm = bmesh.new()
+    trunk_h = {"palm": 0.85, "conifer": 0.25}.get(kind, 0.42); tr = {"palm": 0.022, "conifer": 0.03}.get(kind, 0.035)
+    bmesh.ops.create_cone(bm, cap_ends=True, segments=10, radius1=tr * 1.3, radius2=tr * 0.8, depth=trunk_h, matrix=Matrix.Translation((0, 0, trunk_h / 2)))
+    nb = len(bm.faces)
+    if kind == "conifer":
+        for k in range(4):
+            z0 = trunk_h * 0.6 + k * 0.17; rr = 0.26 - k * 0.055
+            bmesh.ops.create_cone(bm, cap_ends=True, segments=14, radius1=rr, radius2=0.0, depth=0.34, matrix=Matrix.Translation((0, 0, z0 + 0.17)))
+    elif kind == "palm":
+        for k in range(9):
+            a = 2 * math.pi * k / 9 + r2.uniform(-0.2, 0.2); m = Matrix.Translation((math.cos(a) * 0.12, math.sin(a) * 0.12, trunk_h + 0.02)) @ Matrix.Rotation(a, 4, "Z") @ Matrix.Rotation(math.radians(70), 4, "Y") @ Matrix.Diagonal((0.05, 0.02, 0.17, 1))
+            bmesh.ops.create_icosphere(bm, subdivisions=2, radius=1.0, matrix=m)
+    else:
+        for k in range(7):
+            a = r2.uniform(0, 2 * math.pi); d = r2.uniform(0.0, 0.17); rr = r2.uniform(0.17, 0.27)
+            bmesh.ops.create_icosphere(bm, subdivisions=3, radius=rr, matrix=Matrix.Translation((math.cos(a) * d, math.sin(a) * d, trunk_h + 0.14 + r2.uniform(0, 0.24))))
+        dv = [v for v in bm.verts if v.co.z > trunk_h * 0.9]
+        for v in dv: v.co += v.normal * r2.uniform(-0.03, 0.03)
+    for i, f in enumerate(bm.faces): f.material_index = 0 if i < nb else 1; f.smooth = i >= nb
+    bm.to_mesh(me); bm.free(); me.materials.append(bark); me.materials.append(leaves); ASSETS[key] = me; return me
+for t in DR.get("proc_trees", []):  # {at:[x,y,z?], h, kind: broadleaf|conifer|palm, rot?}
+    me = tree_mesh(t.get("kind", "broadleaf"), t.get("variant", rng.randrange(4))); h = t.get("h", 8.0)
+    o = bpy.data.objects.new("tree", me); DRESS.objects.link(o); o.location = (t["at"][0], t["at"][1], t["at"][2] if len(t["at"]) > 2 else gz)
+    w = h * t.get("spread", 1.0); o.scale = (w, w, h); o.rotation_euler = (0, 0, math.radians(t.get("rot", rng.uniform(0, 360))))
+
 def light(kind, at, power, color="#ffb46b", direction=None, size=0.05, angle=None, name="light"):
     L = bpy.data.lights.new(name, kind); L.energy = power; L.color = hexrgb(color)[:3]
     if kind in ("POINT", "SPOT"): L.shadow_soft_size = size
@@ -343,12 +387,35 @@ if sky.get("hdri"):
 else:
     st = nt.nodes.new("ShaderNodeTexSky"); nt.links.new(st.outputs[0], bg.inputs[0]); bg.inputs[1].default_value = sky.get("strength", 0.3)
     st.sun_elevation = math.asin(max(-1, min(1, sun.z))); st.sun_rotation = math.pi / 2 - math.atan2(sun.y, sun.x)
+    model = {"multiple": "MULTIPLE_SCATTERING", "single": "SINGLE_SCATTERING", "nishita": "SINGLE_SCATTERING", "hosek": "HOSEK_WILKIE", "preetham": "PREETHAM"}.get(sky.get("model", ""))
+    try:
+        if model: st.sky_type = model
+        for k, a in (("air", "air_density"), ("aerosol", "aerosol_density"), ("ozone", "ozone_density"), ("altitude", "altitude"), ("turbidity", "turbidity")):
+            if k in sky: setattr(st, a, sky[k])
+        if "sun_disc" in sky: st.sun_disc = bool(sky["sun_disc"])
+    except Exception as ex: print("sky option not supported here:", ex, flush=True)
 if LOOK.get("sun_strength", 3.0) > 0 and sun.z > -0.02:
     S = bpy.data.lights.new("sun", "SUN"); S.energy = LOOK.get("sun_strength", 3.0); S.angle = math.radians(LOOK.get("sun_angle_deg", 1.0)); S.color = hexrgb(LOOK.get("sun_color", "#fff3e2"))[:3]
     so = bpy.data.objects.new("sun", S); so.rotation_euler = sun.to_track_quat("Z", "Y").to_euler(); scene.collection.objects.link(so)
 
 # ---------------------------------------------------------------- render
 scene.render.engine = "CYCLES"; cy = scene.cycles; cy.device = "CPU"; cy.samples = CFG.get("samples", 96); cy.use_denoising = True
+def pick_gpu():
+    """Use the best GPU backend Blender finds (OptiX, CUDA, HIP, oneAPI, Metal); returns its name or None for CPU."""
+    try:
+        prefs = bpy.context.preferences.addons["cycles"].preferences; kinds = [i.identifier for i in prefs.bl_rna.properties["compute_device_type"].enum_items]
+        for kind in ("OPTIX", "CUDA", "HIP", "ONEAPI", "METAL"):
+            if kind not in kinds: continue
+            prefs.compute_device_type = kind; prefs.refresh_devices(); devs = [d for d in prefs.devices if d.type == kind]
+            if devs:
+                for d in prefs.devices: d.use = d.type == kind
+                return kind
+    except Exception as ex: print("no GPU backend:", ex, flush=True)
+    return None
+want = str(CFG.get("device", "auto")).lower(); gpu = pick_gpu() if want in ("auto", "gpu") else None
+if gpu: cy.device = "GPU"
+elif want == "gpu": print("asked for a GPU but Blender found none; rendering on the CPU", flush=True)
+print("device:", ("GPU " + gpu) if gpu else "CPU", flush=True)
 try: cy.denoiser = "OPENIMAGEDENOISE"
 except Exception: pass
 cy.max_bounces = 6; cy.diffuse_bounces = 3; cy.glossy_bounces = 3; cy.transparent_max_bounces = 12; cy.transmission_bounces = 4

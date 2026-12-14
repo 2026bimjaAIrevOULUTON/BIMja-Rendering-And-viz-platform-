@@ -4,12 +4,18 @@
   "description": "BIMja Render & Viz: a creative studio for BIM models — path-traced stills, videos, 360 panoramas and interactive viewers, with Blender on your PC or in the cloud.",
   "type": "module",
   "private": true,
-  "bin": { "bimja-render": "bin/bimja-render.mjs" },
-  "engines": { "node": ">=20" },
+  "bin": {
+    "bimja-render": "bin/bimja-render.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  },
   "scripts": {
     "start": "node bin/bimja-render.mjs serve",
     "mcp": "node bin/bimja-render.mjs mcp",
-    "test": "node tests/core.mjs && node tests/device.mjs && node tests/runner.mjs && node tests/agent.mjs && node tests/mcp.mjs && node tests/navisworks.mjs && node tests/viz.mjs"
+    "test": "node tests/core.mjs && node tests/device.mjs && node tests/runner.mjs && node tests/agent.mjs && node tests/mcp.mjs && node tests/navisworks.mjs && node tests/viz.mjs && node tests/heavy-viz.mjs",
+    "setup": "node scripts/setup.mjs",
+    "import": "node bin/bimja-render.mjs import"
   },
   "optionalDependencies": {
     "@thatopen/fragments": "^3.6.2",
