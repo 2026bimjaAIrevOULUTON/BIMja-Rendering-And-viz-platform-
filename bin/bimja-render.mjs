@@ -15,6 +15,7 @@ const help = `bimja-render — BIMja Render & Viz platform
   navisworks export [--name n] [--fragments] [--materials model|presentation]   export the selection and convert it
   navisworks import <export-folder> [--out dir] [--fragments] [--materials ...]  convert an export folder to scene + jobs
   navisworks send [--project dir] [--materials ...]   send or update the selection into a viz project (keeps viz edits)
+  navisworks accept <export-folder> [--by name]      use an export that left items out, after checking its omitted list
   viz update <project> --from <export-folder|scene.json> [--fragments] [--materials ...]   create or update a viz project
   viz show <project>         what is in a viz project and its edits (materials, viewpoints, paths, section box, states)
   viz render <project> [--state name] [--quality draft|final] [--panorama]   write render jobs with the edits applied
@@ -33,6 +34,7 @@ else if (cmd === "navisworks") { const nw = await import("../src/navisworks.js")
   if (sub === "status") out(await nw.navisworksStatus()); else if (sub === "selection") out(await nw.bridgeCall("/api/selection")); else if (sub === "viewpoints") { const r = await nw.bridgeCall("/api/viewpoints"); out({ ...r, shots: nw.viewpointsToShots(r.viewpoints) }); }
   else if (sub === "export") out(await nw.exportSelection({ ...o, name: opt("--name"), out_dir: opt("--out-dir") }));
   else if (sub === "import" && rest[0] && !rest[0].startsWith("--")) out(await nw.importExport(rest[0], { ...o, out: opt("--out") }));
+  else if (sub === "accept" && rest[0] && !rest[0].startsWith("--")) out(nw.acceptExport(rest[0], { by: opt("--by", process.env.USERNAME || process.env.USER || "user"), reason: opt("--reason") }));
   else if (sub === "send") { const { TOOLS } = await import("../src/mcp.js"); out(await TOOLS.find((t) => t.name === "navisworks_send_scene").run({ project: opt("--project"), materials: o.materials })); }
   else { console.error(help); process.exit(2); } }
 else if (cmd === "viz") { const viz = await import("../src/viz.js"); const flag = (k) => rest.includes(k);

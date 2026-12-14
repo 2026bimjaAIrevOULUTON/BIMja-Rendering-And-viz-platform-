@@ -2,7 +2,9 @@
 // its IFC class, and a property set with where it came from. Reference geometry for viewing, not a design model:
 // there are no walls with layers, openings or quantities, only the shapes Navisworks showed.
 // The IFC is the input That Open Company's IfcImporter turns into Fragments (src/fragments.js).
-import { createHash } from "node:crypto";
+// Line and point items (grids, set-out lines, survey points) become thin rods and dots (src/linework.js), so they are
+// still there in the Fragments viewer instead of vanishing because they have no surface.
+import { createHash } from "node:crypto"; import { surfaceOf } from "./linework.js";
 
 const B64 = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_$";
 /** A stable 22-character IFC GlobalId from any string (the same element always gets the same id). */
@@ -37,7 +39,7 @@ export function sceneToIfc(scene, { name = scene.project || "BIMja Render model"
   const elements = []; let triangles = 0;
   for (const e of scene.elements || []) {
     const pts = [], tri = [];
-    for (const p of e.parts || []) { const o = pts.length; for (const v of p.verts) pts.push(v); for (const f of p.faces) for (let k = 1; k + 1 < f.length; k++) tri.push([f[0] + o + 1, f[k] + o + 1, f[k + 1] + o + 1]); }
+    for (const raw of e.parts || []) { const p = surfaceOf(raw); const o = pts.length; for (const v of p.verts) pts.push(v); for (const f of p.faces) for (let k = 1; k + 1 < f.length; k++) tri.push([f[0] + o + 1, f[k] + o + 1, f[k + 1] + o + 1]); }
     if (!tri.length) continue; triangles += tri.length;
     const list = add(`IFCCARTESIANPOINTLIST3D((${pts.map((v) => `(${v.map(stepNum).join(",")})`).join(",")}))`);
     const faces = add(`IFCTRIANGULATEDFACESET(${list},$,$,(${tri.map((t) => `(${t.join(",")})`).join(",")}),$)`);

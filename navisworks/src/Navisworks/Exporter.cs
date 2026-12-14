@@ -108,7 +108,11 @@ namespace BIMja.NavisworksBridge.Navisworks
             double cx = (selBox[0] + selBox[3]) / 2 * s, cy = (selBox[1] + selBox[4]) / 2 * s;
             var offset = Math.Abs(cx) > 1000 || Math.Abs(cy) > 1000 ? new[] { Math.Round(cx), Math.Round(cy), 0.0 } : new[] { 0.0, 0, 0 };
 
-            MatrixConvention? convention = null; int mismatched = 0, failed = 0; long triangles = 0; int exported = 0;
+            MatrixConvention? convention = null; int mismatched = 0, failed = 0; long triangles = 0, lines = 0, points = 0; int exported = 0;
+            long droppedTriangles = 0, droppedLines = 0, snapPoints = 0;
+            // Every item is accounted for: exported (by what it holds) or omitted (with a reason). Nothing is skipped quietly (issue #10).
+            var kinds = new Dictionary<string, object> { ["triangles_only"] = 0, ["lines_only"] = 0, ["points_only"] = 0, ["mixed"] = 0 };
+            var omissions = new OmissionList();
             var progress = NwApp.BeginProgress("BIMja: exporting the selection");
             try
             {
@@ -118,27 +122,36 @@ namespace BIMja.NavisworksBridge.Navisworks
                     {
                         if (!progress.Update((double)n / items.Count)) throw new BridgeException(409, "export cancelled in Navisworks");
                         var it = items[n];
+                        var id = it.InstanceGuid != Guid.Empty ? it.InstanceGuid.ToString() : "nw" + n;
                         try
                         {
                             var mb = new MeshBuilder(); Geometry.Collect(it, mb);
-                            if (mb.Triangles == 0) continue;
+                            snapPoints += mb.SnapPoints;
+                            if (mb.IsEmpty) { omissions.Add(id, it.DisplayName, mb.SnapPoints > 0 ? "only snap points (no visible geometry)" : "Navisworks returned no triangles, lines or points"); continue; }
                             var expected = Geometry.Box(it.BoundingBox());
                             if (convention == null && expected != null) { convention = mb.BestConvention(expected, out var err); if (err > 0.02) warnings.Add($"first item's geometry is {err:P0} off its Navisworks bounding box; check the result"); }
                             var c = convention ?? MatrixConvention.RowVector;
                             if (expected != null && MeshBuilder.BoxError(mb.WorldBox(c), expected) > 0.05) mismatched++;
-                            mb.Build(c, s, offset, out var pos, out var idx);
-                            triangles += idx.Length / 3;
+                            var built = mb.Build(c, s, offset);
+                            droppedTriangles += built.DroppedTriangles; droppedLines += built.DroppedLines;
+                            if (built.IsEmpty) { omissions.Add(id, it.DisplayName, "all its geometry was smaller than 0.01 mm after welding"); continue; }
+                            triangles += built.Triangles.Length / 3; lines += built.Lines.Length / 2; points += built.Points.Length;
                             if (triangles > o.MaxTriangles) throw new BridgeException(409, $"the selection has more than {o.MaxTriangles:N0} triangles; select less, or raise max_triangles");
-                            var id = it.InstanceGuid != Guid.Empty ? it.InstanceGuid.ToString() : "nw" + n;
                             var col = it.Geometry.ActiveColor;
-                            glb.Add(new ItemMesh { Name = it.DisplayName, Positions = pos, Indices = idx, Color = new[] { col.R, col.G, col.B }, Opacity = 1 - it.Geometry.ActiveTransparency, Extras = Extras(it, id, o.Properties) });
+                            var extras = Extras(it, id, o.Properties);
+                            extras["geometry"] = built.Kind;
+                            var added = glb.Add(new ItemMesh { Name = it.DisplayName, Positions = built.Positions, Indices = built.Triangles, LineIndices = built.Lines, PointIndices = built.Points, Color = new[] { col.R, col.G, col.B }, Opacity = 1 - it.Geometry.ActiveTransparency, Extras = extras });
+                            if (!added) { omissions.Add(id, it.DisplayName, "the GLB writer refused it (no usable vertices)"); continue; }
+                            var key = built.Kind == "mixed" ? "mixed" : built.Kind + "_only";
+                            kinds[key] = (int)kinds[key] + 1;
                             exported++;
                         }
                         catch (BridgeException) { throw; }
-                        catch (Exception e) { failed++; if (failed <= 5) warnings.Add($"{it.DisplayName}: {e.Message}"); }
+                        catch (Exception e) { failed++; omissions.Add(id, it.DisplayName, "could not be read: " + e.Message); if (failed <= 5) warnings.Add($"{it.DisplayName}: {e.Message}"); }
                     }
                     if (failed > 5) warnings.Add($"{failed} items could not be read in total");
                     if (mismatched > 0) warnings.Add($"{mismatched} items do not line up with their Navisworks bounding box; check them in the viewer");
+                    if (omissions.Count > 0) warnings.Add($"{omissions.Count} of {items.Count} items with geometry were left out; see omitted in manifest.json");
                     glb.Save(Path.Combine(dir, "model.glb"));
                 }
             }
@@ -147,18 +160,23 @@ namespace BIMja.NavisworksBridge.Navisworks
             var vps = Viewpoints(doc, s, offset);
             var manifest = new Dictionary<string, object>
             {
-                ["format"] = "bimja-navisworks-export", ["version"] = 1, ["exported"] = DateTime.UtcNow.ToString("o"),
+                ["format"] = "bimja-navisworks-export", ["version"] = 2, ["exported"] = DateTime.UtcNow.ToString("o"),
                 ["source"] = new Dictionary<string, object> { ["file"] = string.IsNullOrEmpty(doc.FileName) ? null : Path.GetFileName(doc.FileName), ["navisworks"] = NavisworksVersion, ["add_in"] = typeof(Exporter).Assembly.GetName().Version.ToString() },
                 ["document"] = new Dictionary<string, object> { ["title"] = doc.Title },
                 ["units"] = new Dictionary<string, object> { ["source"] = doc.Units.ToString(), ["to_metres"] = s },
                 ["frame"] = "model.glb is glTF (+Y up, metres). viewpoints.json and origin_offset_m use the model frame (+Z up, metres). model = glTF (x, -z, y) + origin_offset_m.",
                 ["origin_offset_m"] = offset, ["matrix_convention"] = (convention ?? MatrixConvention.RowVector).ToString(),
                 ["items"] = exported, ["triangles"] = triangles, ["include_hidden"] = o.IncludeHidden, ["properties"] = o.Properties, ["warnings"] = warnings,
+                // Completeness (issue #10): what was selected, what went in, what was left out and why. BIMja refuses an
+                // incomplete export unless someone accepts it (accepted_incomplete), so missing geometry is never silent.
+                ["selected_items"] = items.Count, ["complete"] = omissions.Count == 0, ["omitted_count"] = omissions.Count, ["omitted"] = omissions.List,
+                ["primitives"] = new Dictionary<string, object> { ["triangles"] = triangles, ["lines"] = lines, ["points"] = points, ["snap_points_ignored"] = snapPoints, ["degenerate_triangles_dropped"] = droppedTriangles, ["zero_length_lines_dropped"] = droppedLines },
+                ["item_kinds"] = kinds,
                 ["note"] = "Presentation geometry for visualisation. Not a survey or engineering output.",
             };
             File.WriteAllText(Path.Combine(dir, "manifest.json"), Json.Write(manifest, indent: true), new UTF8Encoding(false));
             File.WriteAllText(Path.Combine(dir, "viewpoints.json"), Json.Write(vps, indent: true), new UTF8Encoding(false));
-            return new Dictionary<string, object> { ["dir"] = dir, ["items"] = exported, ["triangles"] = triangles, ["viewpoints"] = ((List<object>)vps["viewpoints"]).Count, ["warnings"] = warnings };
+            return new Dictionary<string, object> { ["dir"] = dir, ["items"] = exported, ["selected_items"] = items.Count, ["complete"] = omissions.Count == 0, ["omitted_count"] = omissions.Count, ["triangles"] = triangles, ["lines"] = lines, ["points"] = points, ["viewpoints"] = ((List<object>)vps["viewpoints"]).Count, ["warnings"] = warnings };
         }
 
         public static Dictionary<string, object> Viewpoints() { var doc = Doc; return Viewpoints(doc, Scale(doc), new[] { 0.0, 0, 0 }); }

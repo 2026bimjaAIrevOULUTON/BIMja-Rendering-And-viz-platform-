@@ -234,6 +234,27 @@ export function clipFaces(verts, faces, box) {
   return { verts: out, faces: outFaces };
 }
 
+/**
+ * Cut linework to an axis-aligned box: each segment is trimmed to the box (Liang-Barsky), points outside are dropped.
+ * Returns { verts, edges, points } using only the vertices still needed.
+ */
+export function clipLinework(verts, edges = [], points = [], box) {
+  const out = [], idx = new Map(); const add = (v) => { const k = v.map((n) => n.toFixed(6)).join(","); if (!idx.has(k)) { idx.set(k, out.length); out.push(v); } return idx.get(k); };
+  const inside = (v) => v[0] >= box[0] && v[1] >= box[1] && v[2] >= box[2] && v[0] <= box[3] && v[1] <= box[4] && v[2] <= box[5];
+  const outEdges = [], outPoints = [];
+  for (const [i, j] of edges) {
+    const a = verts[i], b = verts[j]; if (!a || !b) continue; let t0 = 0, t1 = 1; const d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]]; let keep = true;
+    for (let ax = 0; ax < 3 && keep; ax++) for (const [p, q] of [[-d[ax], a[ax] - box[ax]], [d[ax], box[ax + 3] - a[ax]]]) {
+      if (p === 0) { if (q < 0) { keep = false; break; } continue; }
+      const t = q / p; if (p < 0) { if (t > t1) { keep = false; break; } if (t > t0) t0 = t; } else { if (t < t0) { keep = false; break; } if (t < t1) t1 = t; }
+    }
+    if (!keep) continue; const at = (t) => [a[0] + d[0] * t, a[1] + d[1] * t, a[2] + d[2] * t];
+    const e = [add(at(t0)), add(at(t1))]; if (e[0] !== e[1]) outEdges.push(e);
+  }
+  for (const i of points) if (verts[i] && inside(verts[i])) outPoints.push(add(verts[i]));
+  return { verts: out, edges: outEdges, points: outPoints };
+}
+
 /** The scene with viz edits applied: hidden elements removed, materials overridden, the section box cut. */
 export function applyViz(scene, viz) {
   const s = structuredClone(scene); s.materials = { ...(s.materials || {}) }; const stats = { hidden: 0, restyled: 0, cut: 0, removed_by_section: 0 };
@@ -251,7 +272,12 @@ export function applyViz(scene, viz) {
       const eb = boxOf([e]); if (!eb) continue;
       if (eb[3] < box[0] || eb[4] < box[1] || eb[5] < box[2] || eb[0] > box[3] || eb[1] > box[4] || eb[2] > box[5]) { stats.removed_by_section++; continue; }
       if (eb[0] >= box[0] && eb[1] >= box[1] && eb[2] >= box[2] && eb[3] <= box[3] && eb[4] <= box[4] && eb[5] <= box[5]) { kept.push(e); continue; }
-      e.parts = e.parts.map((p) => ({ ...p, ...clipFaces(p.verts, p.faces, box) })).filter((p) => p.faces.length);
+      // Surfaces are cut; lines are trimmed and points outside dropped, so linework is cut the same way (issue #10).
+      e.parts = e.parts.map((p) => {
+        if (!p.edges?.length && !p.points?.length) return { ...p, ...clipFaces(p.verts, p.faces, box) };
+        const f = clipFaces(p.verts, p.faces || [], box), l = clipLinework(p.verts, p.edges, p.points, box); const o = f.verts.length;
+        return { ...p, verts: [...f.verts, ...l.verts], faces: f.faces, ...(p.edges ? { edges: l.edges.map(([a, b]) => [a + o, b + o]) } : {}), ...(p.points ? { points: l.points.map((i) => i + o) } : {}) };
+      }).filter((p) => p.faces.length || p.edges?.length || p.points?.length);
       if (e.parts.length) { kept.push(e); stats.cut++; } else stats.removed_by_section++;
     }
     s.elements = kept;

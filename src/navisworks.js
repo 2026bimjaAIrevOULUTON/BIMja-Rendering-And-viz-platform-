@@ -1,7 +1,8 @@
 // Navisworks bridge, Node side. The add-in in navisworks/ runs inside Navisworks Manage or Simulate on Windows and
 // exports the current selection to a folder:
 //   model.glb        glTF 2.0 binary, metres, +Y up (the glTF frame), one node per Navisworks item with extras
-//   manifest.json    format "bimja-navisworks-export", units, origin offset, counts, warnings
+//   manifest.json    format "bimja-navisworks-export", units, origin offset, counts, warnings, and (version 2) whether the
+//                    export is complete: every selected item is either in model.glb or listed under omitted with a reason
 //   viewpoints.json  saved viewpoints (folders become walkthroughs), in the model frame: metres, z up, offset removed
 // This module talks to that add-in over 127.0.0.1, and turns an export folder into a BIMja render scene, shots and
 // render jobs, and optionally an IFC4 file and a Fragments (.frag) model for the web viewer. See docs/NAVISWORKS-BRIDGE.md.
@@ -35,14 +36,45 @@ export function classify(info = {}) {
 }
 
 // ------------------------------------------------------------------ export folder -> BIMja render scene
-/** Read an export folder: { dir, manifest, glb (path), viewpoints }. */
-export function readExport(dir) {
+/**
+ * Read an export folder: { dir, manifest, glb (path), viewpoints, completeness }.
+ * An export that left items out (manifest complete: false) is refused with code "incomplete_export" until someone looks
+ * at the omissions and accepts them (acceptExport, `bimja-render navisworks accept <dir>`), or allowIncomplete is passed.
+ * Exports from add-ins older than this check (manifest version 1) carry no completeness record: they are read as before,
+ * with a warning that nothing confirms they are complete.
+ */
+export function readExport(dir, { allowIncomplete = false } = {}) {
   dir = resolve(dir); if (!existsSync(dir) || !statSync(dir).isDirectory()) fail(`export folder not found: ${dir}`);
   const glb = join(dir, "model.glb"); if (!existsSync(glb)) fail(`no model.glb in ${dir} (export a selection from Navisworks first)`);
   const read = (f) => (existsSync(join(dir, f)) ? JSON.parse(readFileSync(join(dir, f), "utf8")) : null);
   const manifest = read("manifest.json") || { format: EXPORT_FORMAT, version: 1, note: "no manifest.json: assumed metres and no origin offset" };
   if (manifest.format && manifest.format !== EXPORT_FORMAT) fail(`manifest.json format is ${manifest.format}, expected ${EXPORT_FORMAT}`);
-  return { dir, manifest, glb, viewpoints: read("viewpoints.json")?.viewpoints || [] };
+  const completeness = exportCompleteness(manifest);
+  if (completeness.status === "incomplete" && !allowIncomplete) {
+    const first = (manifest.omitted || []).slice(0, 5).map((o) => `${o.name || o.id}: ${o.reason}`).join("; ");
+    fail(`this Navisworks export left out ${completeness.omitted} of ${completeness.selected ?? "?"} selected items (${first}${completeness.omitted > 5 ? "; ..." : ""}). ` +
+      `Nothing was changed. Check the list under omitted in ${join(dir, "manifest.json")}, then either fix the selection in Navisworks and send again, ` +
+      `or accept the export as it is with \`bimja-render navisworks accept "${dir}"\` (MCP: navisworks_accept_export).`, "incomplete_export");
+  }
+  return { dir, manifest, glb, viewpoints: read("viewpoints.json")?.viewpoints || [], completeness };
+}
+
+/** What the manifest says about completeness: { status: complete | incomplete | accepted | unknown, omitted, selected, accepted_by }. */
+export function exportCompleteness(m) {
+  if (!m || !(m.version >= 2) || m.complete === undefined) return { status: "unknown", omitted: null, selected: m?.items ?? null, note: "exported before completeness was recorded (manifest version 1): send again from the updated add-in to check that nothing was left out" };
+  const base = { omitted: m.omitted_count ?? (m.omitted || []).length, selected: m.selected_items ?? null };
+  if (m.complete) return { status: "complete", ...base };
+  if (m.accepted_incomplete) return { status: "accepted", ...base, accepted_by: m.accepted_incomplete.by, accepted_at: m.accepted_incomplete.at };
+  return { status: "incomplete", ...base };
+}
+
+/** Record that someone looked at an incomplete export's omissions and chose to use it anyway. Returns the completeness. */
+export function acceptExport(dir, { by = "user", reason } = {}) {
+  const f = join(resolve(dir), "manifest.json"); if (!existsSync(f)) fail(`no manifest.json in ${dir}`);
+  const m = JSON.parse(readFileSync(f, "utf8")); if (m.format !== EXPORT_FORMAT) fail(`${f} is not a Navisworks export manifest`);
+  const c = exportCompleteness(m); if (c.status === "complete" || c.status === "unknown") return { ...c, changed: false };
+  m.accepted_incomplete = { by: String(by).slice(0, 80), at: new Date().toISOString(), ...(reason ? { reason: String(reason).slice(0, 300) } : {}) };
+  writeFileSync(f, JSON.stringify(m, null, 2)); return { ...exportCompleteness(m), changed: true };
 }
 
 /**
@@ -50,13 +82,14 @@ export function readExport(dir) {
  * materials: "model" keeps the Navisworks colours (transparent ones render as glass);
  *            "presentation" drops them so the Blender worker picks materials from the IFC class (plaster walls, glass windows).
  */
-export function exportToScene(dir, { materials = "model", project } = {}) {
+export function exportToScene(dir, { materials = "model", project, allowIncomplete = false } = {}) {
   if (!["model", "presentation"].includes(materials)) fail("materials must be model or presentation");
-  const ex = readExport(dir); const { meshes } = readGlbMeshes(readFileSync(ex.glb)); const m = ex.manifest;
+  const ex = readExport(dir, { allowIncomplete }); const glb = readGlbMeshes(readFileSync(ex.glb)); const m = ex.manifest;
+  checkAgainstManifest(glb, m);
   const scene = { format: "bimja-render-scene", version: 1, project: project || m.document?.title || m.source?.file || "Navisworks selection", units: "m", up: "z", levels: [], materials: {}, elements: [],
-    source: { from: "navisworks", file: m.source?.file || null, exported: m.exported || null, origin_offset_m: m.origin_offset_m || [0, 0, 0], note: "Presentation geometry exported from Navisworks. Not a survey or engineering output." } };
-  const byId = new Map(); let triangles = 0; const bbox = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
-  meshes.forEach((me, i) => {
+    source: { from: "navisworks", file: m.source?.file || null, exported: m.exported || null, origin_offset_m: m.origin_offset_m || [0, 0, 0], completeness: ex.completeness.status, note: "Presentation geometry exported from Navisworks. Not a survey or engineering output." } };
+  const byId = new Map(); let triangles = 0, lines = 0, points = 0; const bbox = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
+  const add = (me, i, kind) => {
     const x = me.extras || {}; const id = String(x.id ?? `nw${me.node ?? i}`).slice(0, 80);
     let el = byId.get(id);
     if (!el) { const c = classify(x); const mid = `nw-${me.color.slice(1)}${me.opacity < 1 ? `-t${Math.round(me.opacity * 100)}` : ""}`;
@@ -65,17 +98,42 @@ export function exportToScene(dir, { materials = "model", project } = {}) {
         render_material: materials === "model" ? mid : null, ...(materials === "model" ? { color: me.color } : {}),
         category: x.category || null, source_layer: x.layer || null, source_file: x.source_file || null, parts: [], _part: c.part };
       byId.set(id, el); scene.elements.push(el); }
-    const p = me.positions, verts = new Array(p.length / 3);
-    for (let k = 0; k < verts.length; k++) { const v = [r4(p[k * 3]), r4(-p[k * 3 + 2]), r4(p[k * 3 + 1])]; verts[k] = v; for (let c = 0; c < 3; c++) { if (v[c] < bbox[c]) bbox[c] = v[c]; if (v[c] > bbox[c + 3]) bbox[c + 3] = v[c]; } }
-    const faces = []; for (let k = 0; k + 2 < me.indices.length; k += 3) faces.push([me.indices[k], me.indices[k + 1], me.indices[k + 2]]); triangles += faces.length;
-    el.parts.push({ material: materials === "presentation" ? el._part || x.material || null : x.material || el._part || null, verts, faces });
-  });
-  for (const el of scene.elements) delete el._part;
+    // Line and point parts keep only the vertices they use, so they do not carry the item's surface vertices too.
+    const p = me.positions, remap = new Map(), verts = [];
+    const vi = (k) => { let n = remap.get(k); if (n === undefined) { n = verts.length; remap.set(k, n); const v = [r4(p[k * 3]), r4(-p[k * 3 + 2]), r4(p[k * 3 + 1])]; verts.push(v);
+      for (let c = 0; c < 3; c++) { if (v[c] < bbox[c]) bbox[c] = v[c]; if (v[c] > bbox[c + 3]) bbox[c + 3] = v[c]; } } return n; };
+    const part = { material: materials === "presentation" ? el._part || x.material || null : x.material || el._part || null, verts, faces: [] };
+    const idx = me.indices;
+    if (kind === "triangles") { for (let k = 0; k < p.length / 3; k++) vi(k); // surfaces keep every vertex in order, as before
+      for (let k = 0; k + 2 < idx.length; k += 3) part.faces.push([idx[k], idx[k + 1], idx[k + 2]]); triangles += part.faces.length; }
+    else if (kind === "lines") { part.edges = []; for (let k = 0; k + 1 < idx.length; k += 2) part.edges.push([vi(idx[k]), vi(idx[k + 1])]); lines += part.edges.length; part.linework = true; }
+    else { part.points = []; for (let k = 0; k < idx.length; k++) part.points.push(vi(idx[k])); points += part.points.length; part.linework = true; }
+    el.parts.push(part);
+  };
+  // Node order keeps each item's parts together, whatever kind they are.
+  const all = [...glb.meshes.map((me) => [me, "triangles"]), ...glb.lines.map((me) => [me, "lines"]), ...glb.points.map((me) => [me, "points"])].sort((a, b) => (a[0].node ?? 0) - (b[0].node ?? 0));
+  all.forEach(([me, kind], i) => add(me, i, kind));
+  for (const el of scene.elements) { delete el._part; if (el.parts.every((p) => p.linework)) el.linework_only = true; }
   const warnings = [...(m.warnings || [])]; const span = bbox[3] - bbox[0] + bbox[4] - bbox[1];
-  if (!scene.elements.length) warnings.push("the export has no triangle geometry (was anything selected?)");
+  if (ex.completeness.status === "unknown") warnings.push(ex.completeness.note);
+  if (ex.completeness.status === "accepted") warnings.push(`${ex.completeness.omitted} selected items were left out of this export; accepted by ${ex.completeness.accepted_by} at ${ex.completeness.accepted_at}`);
+  if (lines || points) warnings.push(`${lines} line segments and ${points} points kept as linework (${scene.elements.filter((e) => e.linework_only).length} elements are linework only); renders draw them as thin rods and dots`);
+  if (!scene.elements.length) warnings.push("the export has no geometry (was anything selected?)");
   else if (span > 20000) warnings.push(`the model spans ${Math.round(span)} m: check units (manifest says ${m.units?.source || "unknown"}, scale ${m.units?.to_metres ?? "?"})`);
   else if (span < 0.05) warnings.push("the model is smaller than 5 cm: check units");
-  return { scene, triangles, bbox: scene.elements.length ? bbox.map((n) => Math.round(n * 100) / 100) : null, warnings, viewpoints: ex.viewpoints, manifest: m };
+  return { scene, triangles, lines, points, completeness: ex.completeness, bbox: scene.elements.length ? bbox.map((n) => Math.round(n * 100) / 100) : null, warnings, viewpoints: ex.viewpoints, manifest: m };
+}
+
+/**
+ * The GLB must hold what the manifest says it does. A mismatch means a damaged or mixed-up export folder (a model.glb
+ * from one send next to the manifest of another), so it is refused rather than half-imported.
+ */
+export function checkAgainstManifest(glb, m) {
+  if (!m || !(m.version >= 2)) return;
+  const want = m.primitives || {}; const got = glb.counts; const diffs = [];
+  for (const k of ["triangles", "lines", "points"]) if (want[k] != null && Number(want[k]) !== got[k]) diffs.push(`${k}: manifest ${want[k]}, model.glb ${got[k]}`);
+  if (m.items != null && Number(m.items) !== got.nodes) diffs.push(`items: manifest ${m.items}, model.glb ${got.nodes}`);
+  if (diffs.length) fail(`model.glb does not match manifest.json (${diffs.join("; ")}). The export folder is damaged or mixed up: send again from Navisworks.`, "export_mismatch");
 }
 
 // ------------------------------------------------------------------ viewpoints -> cameras, shots, jobs
@@ -140,12 +198,12 @@ export function jobsFor(sceneFile, { stills, paths }, bbox, { look = "daylight",
  * Export folder -> scene.json, jobs/*.json and (fragments: true) model.ifc + model.frag, all written next to the export
  * unless `out` is given. Returns what was written and anything to check.
  */
-export async function importExport(dir, { out, materials = "model", fragments = false, look, quality } = {}) {
-  const r = exportToScene(dir, { materials }); const outDir = resolve(out || dir); mkdirSync(join(outDir, "jobs"), { recursive: true });
+export async function importExport(dir, { out, materials = "model", fragments = false, look, quality, allowIncomplete = false } = {}) {
+  const r = exportToScene(dir, { materials, allowIncomplete }); const outDir = resolve(out || dir); mkdirSync(join(outDir, "jobs"), { recursive: true });
   const sceneFile = join(outDir, "scene.json"); writeFileSync(sceneFile, JSON.stringify(r.scene));
   const shots = viewpointsToShots(r.viewpoints); const jobs = jobsFor(sceneFile, shots, r.bbox, { look, quality }); const jobFiles = {};
   for (const [k, j] of Object.entries(jobs)) { jobFiles[k] = join(outDir, "jobs", `${k}.json`); writeFileSync(jobFiles[k], JSON.stringify(j, null, 1)); }
-  const result = { scene: sceneFile, elements: r.scene.elements.length, triangles: r.triangles, bbox: r.bbox, viewpoints: r.viewpoints.length, stills: shots.stills.length, walkthroughs: shots.paths.length,
+  const result = { scene: sceneFile, elements: r.scene.elements.length, triangles: r.triangles, lines: r.lines, points: r.points, completeness: r.completeness, bbox: r.bbox, viewpoints: r.viewpoints.length, stills: shots.stills.length, walkthroughs: shots.paths.length,
     skipped_orthographic: shots.skipped, jobs: jobFiles, warnings: r.warnings, next: "render_estimate then render_start with one of the job files (bimja-render render <job.json>)" };
   if (fragments) {
     const ifc = sceneToIfc(r.scene); result.ifc = join(outDir, "model.ifc"); writeFileSync(result.ifc, ifc.text);

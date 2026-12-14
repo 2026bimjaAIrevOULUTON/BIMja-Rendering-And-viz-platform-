@@ -7,7 +7,7 @@ using System.Net.Sockets;
 using System.Text;
 using BIMja.NavisworksBridge.Core;
 
-static class Program
+static partial class Program
 {
     static int failures;
     static void Check(bool ok, string what) { if (!ok) { failures++; Console.Error.WriteLine("FAIL " + what); } }
@@ -17,9 +17,9 @@ static class Program
     {
         var dir = args.Length > 0 ? args[0] : Path.Combine(Path.GetTempPath(), "bimja-nw-tests");
         Directory.CreateDirectory(dir);
-        JsonTests(); MatrixTests(); BuildTests(); var glb = GlbTests(dir); FileTests(dir); ProjectTests(dir); ServerTests();
+        JsonTests(); MatrixTests(); BuildTests(); LineworkTests(dir); CompletenessTests(dir); var glb = GlbTests(dir); FileTests(dir); ProjectTests(dir); ServerTests();
         if (failures > 0) { Console.Error.WriteLine($"{failures} check(s) failed"); return 1; }
-        Console.WriteLine($"navisworks core OK: json, matrices, weld, glb ({new FileInfo(glb).Length} bytes at {glb}), bridge file, project links, converter, local API");
+        Console.WriteLine($"navisworks core OK: json, matrices, weld, lines and points, completeness, glb ({new FileInfo(glb).Length} bytes at {glb}), bridge file, project links, converter, local API");
         return 0;
     }
 
@@ -87,7 +87,7 @@ static class Program
         var path = Path.Combine(dir, "test.glb");
         using (var w = new GlbWriter(dir))
         {
-            w.Add(new ItemMesh { Name = "Wall \"A\"", Positions = new float[] { 0, 0, 0, 4, 0, 0, 4, 0, 3, 0, 0, 3 }, Indices = new uint[] { 0, 1, 2, 0, 2, 3 }, Color = new[] { 0.8, 0.2, 0.2 }, Extras = new Dictionary<string, object> { ["id"] = "w1", ["category"] = "Walls" } });
+            Check(w.Add(new ItemMesh { Name = "Wall \"A\"", Positions = new float[] { 0, 0, 0, 4, 0, 0, 4, 0, 3, 0, 0, 3 }, Indices = new uint[] { 0, 1, 2, 0, 2, 3 }, Color = new[] { 0.8, 0.2, 0.2 }, Extras = new Dictionary<string, object> { ["id"] = "w1", ["category"] = "Walls" } }), "glb add wall");
             w.Add(new ItemMesh { Name = "Glass", Positions = new float[] { 0, 1, 0, 1, 1, 0, 1, 1, 1 }, Indices = new uint[] { 0, 1, 2 }, Color = new[] { 0.6, 0.8, 0.9 }, Opacity = 0.3, MaterialName = "Glazing", Extras = new Dictionary<string, object> { ["id"] = "g1", ["category"] = "Windows" } });
             Check(w.Triangles == 3 && w.Nodes == 2, "glb counts");
             w.Save(path, new Dictionary<string, object> { ["source"] = "tests" });

@@ -32,7 +32,13 @@ function creased(geom, creaseDeg = 32) {
 export function buildBimjaScene(scene, { material = (col) => new THREE.MeshStandardMaterial({ color: col, roughness: 0.72, metalness: 0 }) } = {}) {
   const root = new THREE.Group(); root.name = scene.project || "BIMja scene"; const mats = new Map();
   for (const e of scene.elements || []) for (const p of e.parts || []) {
-    const out = []; for (const f of p.faces) if (f.length >= 3) triangulate(f, p.verts, out);
+    // Navisworks linework (issue #10): line segments and points are drawn as lines and dots, not dropped.
+    if (p.edges?.length || p.points?.length) { const col = guessColour(e, p); const ud = { id: e.id, name: e.name, ifc_class: e.ifc_class, discipline: e.discipline, linework: true };
+      if (p.edges?.length) { const lp = []; for (const [a, b] of p.edges) if (p.verts[a] && p.verts[b]) lp.push(...p.verts[a], ...p.verts[b]);
+        const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.Float32BufferAttribute(lp, 3)); const l = new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color: col })); l.userData = ud; root.add(l); }
+      if (p.points?.length) { const pp = []; for (const i of p.points) if (p.verts[i]) pp.push(...p.verts[i]);
+        const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.Float32BufferAttribute(pp, 3)); const d = new THREE.Points(g, new THREE.PointsMaterial({ color: col, size: 6, sizeAttenuation: false })); d.userData = ud; root.add(d); } }
+    const out = []; for (const f of p.faces || []) if (f.length >= 3) triangulate(f, p.verts, out);
     if (!out.length) continue; const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.Float32BufferAttribute(out, 3)); creased(g);
     const col = guessColour(e, p); const glassy = /glass/i.test(p.material || e.material || ""); const k = col + (glassy ? "g" : "");
     if (!mats.has(k)) { const m = material(col); if (glassy) { m.transparent = true; m.opacity = 0.45; m.roughness = 0.08; m.metalness = 0.3; } if (/bronze|gold|brass/i.test(p.material || e.material || "")) { m.metalness = 0.85; m.roughness = 0.3; } mats.set(k, m); }

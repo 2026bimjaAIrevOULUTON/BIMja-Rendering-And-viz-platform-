@@ -224,6 +224,27 @@ def colour_role(col, mat):
         else: MATS[key] = mat_plain(key, col, 0.7, 0.0, nscale=4, namt=0.08)
     return key
 MATS["water"] = mat_plain("water", "#1d2c33", 0.02, 0.0, namt=0.0, coat=1.0)
+def linework_mesh(V, edges, points, line_r=0.01, point_r=0.025):
+    """Square rods along line segments and small octahedra at points (same shapes as src/linework.js), so lines show in renders."""
+    out_v, out_f = [], []
+    for i, j in edges:
+        if not (0 <= i < len(V) and 0 <= j < len(V)): continue
+        a, b = V[i], V[j]; d = [b[k] - a[k] for k in range(3)]; L = math.sqrt(sum(c * c for c in d))
+        if L <= 0: continue
+        d = [c / L for c in d]; ref = (0, 0, 1) if abs(d[2]) < 0.9 else (1, 0, 0)
+        u = [d[1] * ref[2] - d[2] * ref[1], d[2] * ref[0] - d[0] * ref[2], d[0] * ref[1] - d[1] * ref[0]]; ul = math.sqrt(sum(c * c for c in u)); u = [c / ul for c in u]
+        w = [d[1] * u[2] - d[2] * u[1], d[2] * u[0] - d[0] * u[2], d[0] * u[1] - d[1] * u[0]]; o = len(out_v)
+        for p in (a, b):
+            for su, sw in ((1, 1), (-1, 1), (-1, -1), (1, -1)): out_v.append([p[k] + (u[k] * su + w[k] * sw) * line_r for k in range(3)])
+        for k in range(4):
+            n = (k + 1) % 4; out_f += [[o + k, o + n, o + 4 + n], [o + k, o + 4 + n, o + 4 + k]]
+        out_f += [[o, o + 2, o + 1], [o, o + 3, o + 2], [o + 4, o + 5, o + 6], [o + 4, o + 6, o + 7]]
+    for i in points:
+        if not (0 <= i < len(V)): continue
+        c = V[i]; r = point_r; o = len(out_v)
+        out_v += [[c[0] + r, c[1], c[2]], [c[0] - r, c[1], c[2]], [c[0], c[1] + r, c[2]], [c[0], c[1] - r, c[2]], [c[0], c[1], c[2] + r], [c[0], c[1], c[2] - r]]
+        for x, y in ((0, 2), (2, 1), (1, 3), (3, 0)): out_f += [[o + x, o + y, o + 4], [o + y, o + x, o + 5]]
+    return out_v, out_f
 buckets = {}
 for e in SC["elements"]:
     if e.get("layer") in SKIP_LAYERS: continue
@@ -236,7 +257,9 @@ for e in SC["elements"]:
         else: role = None
         role = role or (PART_ROLE.get(p.get("material")) if group else None) or RENDER_ROLE.get(e.get("render_material") or "") or PART_ROLE.get(p.get("material")) or LAYER_ROLE.get(e.get("layer") or "") \
             or ("glass" if "CurtainWall" in cls or "Window" in cls else "rail" if "Railing" in cls else "band" if ("Beam" in cls or "Slab" in cls or "Roof" in cls) else "granite" if "Stair" in cls else "door" if "Door" in cls else "plaster" if "Wall" in cls else "concrete")
-        bk = buckets.setdefault(role, ([], [])); o = len(bk[0]); bk[0].extend(p["verts"]); bk[1].extend([[i + o for i in f] for f in p["faces"]])
+        bk = buckets.setdefault(role, ([], [])); o = len(bk[0]); bk[0].extend(p["verts"]); bk[1].extend([[i + o for i in f] for f in p.get("faces", [])])
+        if p.get("edges") or p.get("points"):  # Navisworks linework (grids, set-out lines, points): thin rods and dots, as src/linework.js does for IFC
+            LV, LF = linework_mesh(p["verts"], p.get("edges", []), p.get("points", [])); o = len(bk[0]); bk[0].extend(LV); bk[1].extend([[i + o for i in f] for f in LF])
 MODEL = bpy.data.collections.new("model"); scene.collection.children.link(MODEL)
 for role, (V, F) in buckets.items():
     me = bpy.data.meshes.new(role); me.from_pydata(V, [], F); me.validate(clean_customdata=False); me.update()

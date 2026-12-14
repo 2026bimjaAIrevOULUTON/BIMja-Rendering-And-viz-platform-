@@ -1,4 +1,4 @@
-// Reads an item's triangles through Navisworks' COM API (the .NET API has no triangle access):
+// Reads an item's triangles, lines and points through Navisworks' COM API (the .NET API has no triangle access):
 // ComApiBridge.ToInwOaPath(item) -> path.Fragments() -> fragment.GenerateSimplePrimitives(callback),
 // with each fragment's GetLocalToWorldMatrix(). Must run on Navisworks' main thread.
 using System;
@@ -10,7 +10,8 @@ using BIMja.NavisworksBridge.Core;
 
 namespace BIMja.NavisworksBridge.Navisworks
 {
-    /// <summary>Receives Navisworks' primitives for one fragment and passes triangles to the MeshBuilder.</summary>
+    /// <summary>Receives Navisworks' primitives for one fragment and passes triangles, lines and points to the MeshBuilder.
+    /// Snap points are only counted (they are snapping aids, not geometry).</summary>
     sealed class PrimitiveCollector : InwSimplePrimitivesCB
     {
         public MeshBuilder Target;
@@ -19,9 +20,17 @@ namespace BIMja.NavisworksBridge.Navisworks
             var a = (Array)(object)v1.coord; var b = (Array)(object)v2.coord; var c = (Array)(object)v3.coord;
             Target.Triangle(N(a, 0), N(a, 1), N(a, 2), N(b, 0), N(b, 1), N(b, 2), N(c, 0), N(c, 1), N(c, 2));
         }
-        public void Line(InwSimpleVertex v1, InwSimpleVertex v2) { }
-        public void Point(InwSimpleVertex v1) { }
-        public void SnapPoint(InwSimpleVertex v1) { }
+        public void Line(InwSimpleVertex v1, InwSimpleVertex v2)
+        {
+            var a = (Array)(object)v1.coord; var b = (Array)(object)v2.coord;
+            Target.Line(N(a, 0), N(a, 1), N(a, 2), N(b, 0), N(b, 1), N(b, 2));
+        }
+        public void Point(InwSimpleVertex v1)
+        {
+            var a = (Array)(object)v1.coord;
+            Target.Point(N(a, 0), N(a, 1), N(a, 2));
+        }
+        public void SnapPoint(InwSimpleVertex v1) => Target.SnapPoint();
 
         /// <summary>The k-th number of a COM array, whatever its lower bound (Navisworks' arrays start at 1).</summary>
         internal static double N(Array a, int k) => Convert.ToDouble(a.GetValue(a.GetLowerBound(0) + k));
@@ -29,7 +38,7 @@ namespace BIMja.NavisworksBridge.Navisworks
 
     static class Geometry
     {
-        /// <summary>Collect the triangles of one item (no children) into a MeshBuilder. Returns the number of fragments used.</summary>
+        /// <summary>Collect the triangles, lines and points of one item (no children) into a MeshBuilder. Returns the number of fragments used.</summary>
         public static int Collect(ModelItem item, MeshBuilder mb)
         {
             var path = (InwOaPath3)ComApiBridge.ToInwOaPath(item);

@@ -1,5 +1,6 @@
-// glTF 2.0 binary (GLB) writer for the export: one node per Navisworks item, one indexed triangle mesh each,
-// materials shared by colour, opacity and name. Vertex data streams to a temporary file, so a large selection
+// glTF 2.0 binary (GLB) writer for the export: one node per Navisworks item, one mesh each with up to three primitives
+// sharing one position accessor: triangles (mode 4), line segments (mode 1) and points (mode 0). Materials are shared by
+// colour, opacity and name. Vertex data streams to a temporary file, so a large selection
 // does not have to fit in memory twice. Node reads the result with src/glb.js; the layout matches writeGlb there.
 // Input positions are in the model frame (metres, z up, origin offset already removed); the GLB is +Y up as glTF requires.
 using System;
@@ -10,17 +11,21 @@ using System.Text;
 
 namespace BIMja.NavisworksBridge.Core
 {
-    /// <summary>One item's welded triangle mesh in the model frame (metres, z up).</summary>
+    /// <summary>One item's welded geometry in the model frame (metres, z up): triangles, line segments and points.</summary>
     public sealed class ItemMesh
     {
         public string Name;
         public float[] Positions;   // x, y, z per vertex
         public uint[] Indices;      // three per triangle
+        public uint[] LineIndices;  // two per line segment
+        public uint[] PointIndices; // one per point
         public double[] Color = { 0.75, 0.75, 0.75 }; // 0..1
         public double Opacity = 1;
         public string MaterialName; // optional
         public Dictionary<string, object> Extras = new Dictionary<string, object>();
         public int Triangles => Indices == null ? 0 : Indices.Length / 3;
+        public int Lines => LineIndices == null ? 0 : LineIndices.Length / 2;
+        public int Points => PointIndices == null ? 0 : PointIndices.Length;
     }
 
     public sealed class GlbWriter : IDisposable
@@ -32,6 +37,8 @@ namespace BIMja.NavisworksBridge.Core
         readonly List<object> _nodes = new List<object>(), _meshes = new List<object>(), _materials = new List<object>(), _accessors = new List<object>(), _views = new List<object>(), _rootNodes = new List<object>();
         readonly Dictionary<string, int> _materialIndex = new Dictionary<string, int>();
         public long Triangles { get; private set; }
+        public long Lines { get; private set; }
+        public long Points { get; private set; }
         public int Nodes => _nodes.Count;
 
         public GlbWriter(string tempFolder)
@@ -43,10 +50,16 @@ namespace BIMja.NavisworksBridge.Core
 
         void Align4() { while (_bin.Position % 4 != 0) _bw.Write((byte)0); }
 
-        /// <summary>Add one item. Positions are converted from z up to y up: (x, y, z) -> (x, z, -y).</summary>
-        public void Add(ItemMesh m)
+        /// <summary>
+        /// Add one item. Positions are converted from z up to y up: (x, y, z) -> (x, z, -y). Returns false (and writes
+        /// nothing) only when the item has no vertices or no triangles, lines or points; the caller reports that item.
+        /// </summary>
+        public bool Add(ItemMesh m)
         {
-            if (m.Positions == null || m.Indices == null || m.Positions.Length < 9 || m.Indices.Length < 3) return;
+            if (m.Indices != null && m.Indices.Length % 3 != 0) throw new ArgumentException($"{m.Name}: triangle indices must come in threes");
+            if (m.LineIndices != null && m.LineIndices.Length % 2 != 0) throw new ArgumentException($"{m.Name}: line indices must come in twos");
+            int tri = m.Triangles, lin = m.Lines, pts = m.Points;
+            if (m.Positions == null || m.Positions.Length < 3 || tri + lin + pts == 0) return false;
             int vertexCount = m.Positions.Length / 3;
             var min = new double[] { double.MaxValue, double.MaxValue, double.MaxValue };
             var max = new double[] { double.MinValue, double.MinValue, double.MinValue };
@@ -60,23 +73,31 @@ namespace BIMja.NavisworksBridge.Core
                 if (x > max[0]) max[0] = x; if (y > max[1]) max[1] = y; if (z > max[2]) max[2] = z;
             }
             long posLength = _bin.Position - posOffset;
-            Align4();
-            long idxOffset = _bin.Position;
-            foreach (var i in m.Indices) { if (i >= vertexCount) throw new ArgumentException($"{m.Name}: index {i} out of range"); _bw.Write(i); }
-            long idxLength = _bin.Position - idxOffset;
-
             _views.Add(View(posOffset, posLength, 34962));
             _accessors.Add(new Dictionary<string, object> { ["bufferView"] = _views.Count - 1, ["componentType"] = 5126, ["count"] = vertexCount, ["type"] = "VEC3", ["min"] = min, ["max"] = max });
-            _views.Add(View(idxOffset, idxLength, 34963));
-            _accessors.Add(new Dictionary<string, object> { ["bufferView"] = _views.Count - 1, ["componentType"] = 5125, ["count"] = m.Indices.Length, ["type"] = "SCALAR" });
+            int posAccessor = _accessors.Count - 1;
+            int material = Material(m);
 
-            var prim = new Dictionary<string, object> { ["attributes"] = new Dictionary<string, object> { ["POSITION"] = _accessors.Count - 2 }, ["indices"] = _accessors.Count - 1, ["material"] = Material(m), ["mode"] = 4 };
-            _meshes.Add(new Dictionary<string, object> { ["name"] = m.Name ?? "", ["primitives"] = new List<object> { prim } });
+            var prims = new List<object>();
+            void Primitive(uint[] idx, int mode)
+            {
+                if (idx == null || idx.Length == 0) return;
+                Align4();
+                long off = _bin.Position;
+                foreach (var i in idx) { if (i >= vertexCount) throw new ArgumentException($"{m.Name}: index {i} out of range"); _bw.Write(i); }
+                _views.Add(View(off, _bin.Position - off, 34963));
+                _accessors.Add(new Dictionary<string, object> { ["bufferView"] = _views.Count - 1, ["componentType"] = 5125, ["count"] = idx.Length, ["type"] = "SCALAR" });
+                prims.Add(new Dictionary<string, object> { ["attributes"] = new Dictionary<string, object> { ["POSITION"] = posAccessor }, ["indices"] = _accessors.Count - 1, ["material"] = material, ["mode"] = mode });
+            }
+            Primitive(m.Indices, 4); Primitive(m.LineIndices, 1); Primitive(m.PointIndices, 0);
+
+            _meshes.Add(new Dictionary<string, object> { ["name"] = m.Name ?? "", ["primitives"] = prims });
             var node = new Dictionary<string, object> { ["name"] = m.Name ?? "", ["mesh"] = _meshes.Count - 1 };
             if (m.Extras != null && m.Extras.Count > 0) node["extras"] = m.Extras;
             _nodes.Add(node);
             _rootNodes.Add(_nodes.Count - 1);
-            Triangles += m.Triangles;
+            Triangles += tri; Lines += lin; Points += pts;
+            return true;
         }
 
         static Dictionary<string, object> View(long offset, long length, int target) =>

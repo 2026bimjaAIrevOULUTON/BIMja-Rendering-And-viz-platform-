@@ -79,3 +79,4 @@ let csharp = "";
 if (process.env.BIMJA_CSHARP_GLB) { const m = readGlbMeshes(readFileSync(process.env.BIMJA_CSHARP_GLB)).meshes; assert.deepEqual(m.map((x) => [x.name, x.extras.id, x.color, x.opacity]), [['Wall "A"', "w1", "#cc3333", 1], ["Glass", "g1", "#99cce6", 0.3]]);
   assert.equal(Math.max(...m[0].positions.filter((_, i) => i % 3 === 1)), 3, "C# writer turns z-up into y-up"); csharp = ", C# GLB read"; }
 console.log(`navisworks OK: GLB round trip, ${s.elements.length} elements, ${shots.stills.length} stills + ${shots.paths.length} walkthrough, IFC, fragments: ${frag}, bridge client (${seen.length} calls)${csharp}`);
+await import("./navisworks-linework.mjs");

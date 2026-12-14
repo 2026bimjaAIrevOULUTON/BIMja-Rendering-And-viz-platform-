@@ -11,7 +11,8 @@ export function fakeExport(dir, { offset = [512340, 4123000, 0] } = {}) {
     meshes.push({ name: e.name, positions: p.verts.flatMap(([x, y, z]) => [x, z, -y]), indices: tri, color: e.color || "#b0aca4", opacity: e.ifc_class === "IfcPlate" ? 0.4 : 1,
       material: p.material || null, extras: { id: e.id, name: e.name, category: CATEGORY[e.ifc_class] || (e.discipline === "L" ? "Topography" : "Generic Models"), layer: "Level 1", source_file: "pavilion.rvt" } }); });
   writeFileSync(join(dir, "model.glb"), writeGlb(meshes, { generator: "test" }));
-  writeFileSync(join(dir, "manifest.json"), JSON.stringify({ format: "bimja-navisworks-export", version: 1, source: { file: "pavilion.nwd" }, units: { source: "Meters", to_metres: 1 }, origin_offset_m: offset, items: pav.elements.length, warnings: [] }));
+  writeFileSync(join(dir, "manifest.json"), JSON.stringify({ format: "bimja-navisworks-export", version: 2, source: { file: "pavilion.nwd" }, units: { source: "Meters", to_metres: 1 }, origin_offset_m: offset,
+    items: meshes.length, selected_items: meshes.length, complete: true, omitted_count: 0, omitted: [], primitives: { triangles: meshes.reduce((n, m) => n + m.indices.length / 3, 0), lines: 0, points: 0 }, warnings: [] }));
   const s = Math.SQRT1_2; const level = [s, 0, 0, s]; // camera turned from looking down (-Z) to looking along +Y, level
   writeFileSync(join(dir, "viewpoints.json"), JSON.stringify({ viewpoints: [
     { name: "Approach 1", path: ["Walk in"], position: [0, -30, 1.7], rotation: level, fov_v_deg: 50 },
