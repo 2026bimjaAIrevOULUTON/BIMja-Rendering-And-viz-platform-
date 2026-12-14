@@ -52,7 +52,7 @@ export function autoDressing(scene, { trees = 14, seed = 7, apron = 3, cameras =
  * Warm ceiling lights for the floors a walkthrough goes through (the worker turns them on when the look has
  * interior_lights): one soft panel per ~4.5 m of open floor, just under the ceiling. floorZ: the floor levels to light.
  */
-export function interiorLights(scene, floorZs, { spacing = 4.5, power = 160 } = {}) {
+export function interiorLights(scene, floorZs, { spacing = 4.5, power = 160, routes = [] } = {}) {
   const box = buildingBox(scene); if (!box) return [];
   const levels = (scene.levels || []).map((l) => l.z).filter(Number.isFinite).sort((a, b) => a - b); const rooms = [];
   for (const z of floorZs) { const next = levels.find((l) => l > z + 2.2); const ceil = Math.min(next ?? z + 3.2, z + 4) - 0.35;
@@ -60,6 +60,9 @@ export function interiorLights(scene, floorZs, { spacing = 4.5, power = 160 } = 
     const light = (k) => ({ at: [r3(G.x0 + ((k % G.nx) + 0.5) * G.cell), r3(G.y0 + (Math.floor(k / G.nx) + 0.5) * G.cell), r3(ceil)], power, size: 1.4, color: "#ffd9a8" });
     for (let j = Math.floor(step / 2); j < G.ny; j += step) for (let i = Math.floor(step / 2); i < G.nx; i += step) { const k = j * G.nx + i; if (G.free[k] && G.clear[k] >= 0.9) rooms.push(light(k)); }
     if (rooms.length === n0) { let best = -1; for (let k = 0; k < G.free.length; k++) if (G.free[k] && (best < 0 || G.clear[k] > G.clear[best])) best = k; if (best >= 0) rooms.push(light(best)); } } // small plans: one light in the most open spot
+  // along each walkthrough: a light over the route wherever none is within 3 m, so the walk never goes into a dark room
+  for (const r of routes) { const z = r.floor_z; const next = levels.find((l) => l > z + 2.2); const ceil = Math.min(next ?? z + 3.2, z + 4) - 0.35;
+    for (const k of r.keys || []) { const [x, y] = k.pos; if (!rooms.some((o) => Math.abs(o.at[2] - ceil) < 1 && Math.hypot(o.at[0] - x, o.at[1] - y) < 3)) rooms.push({ at: [r3(x), r3(y), r3(ceil)], power, size: 1.4, color: "#ffd9a8" }); } }
   return rooms.slice(0, 400);
 }
 

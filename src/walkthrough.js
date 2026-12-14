@@ -65,7 +65,11 @@ export function freeGrid(scene, z, { box = buildingBox(scene), cell = 0.25, cove
     if (i < nx - 1) d = Math.min(d, D[k + 1] + 1); else d = Math.min(d, 1); if (j < ny - 1) d = Math.min(d, D[k + nx] + 1); else d = Math.min(d, 1);
     if (i < nx - 1 && j < ny - 1) d = Math.min(d, D[k + nx + 1] + s2); if (i > 0 && j < ny - 1) d = Math.min(d, D[k + nx - 1] + s2); D[k] = d; }
   for (let k = 0; k < D.length; k++) D[k] *= cell;
-  return { nx, ny, x0, y0, cell, z, free, clear: D };
+  // walking distance from open air (uncovered, not inside a wall): balconies, terraces and verandas are close to it, rooms are not
+  const out = new Float32Array(nx * ny).fill(Infinity); const q = new Int32Array(nx * ny); let qh = 0, qt = 0;
+  for (let k = 0; k < out.length; k++) if (!covered[k] && !solid[k]) { out[k] = 0; q[qt++] = k; }
+  while (qh < qt) { const k = q[qh++]; const i = k % nx, j = (k / nx) | 0; for (const [a, b] of [[i + 1, j], [i - 1, j], [i, j + 1], [i, j - 1]]) { if (a < 0 || b < 0 || a >= nx || b >= ny) continue; const m = b * nx + a; if (solid[m] || out[m] !== Infinity) continue; out[m] = out[k] + cell; q[qt++] = m; } }
+  return { nx, ny, x0, y0, cell, z, free, clear: D, outdoor: out };
 }
 
 // Dijkstra over walkable cells; cost prefers the middle of a room (1 + 1.5 / clearance per metre).
@@ -81,10 +85,12 @@ function dijkstra(G, start, walk) {
 }
 
 /** An eye-level route through one floor: {keys:[{pos,target}], length_m} or null when the floor has too little open space. */
-export function interiorRoute(scene, floorZ, { box = buildingBox(scene), eye = 1.6, minClear = 0.38, maxLength = 70, keyEvery = 2.5, lookAhead = 3.5 } = {}) {
+export function interiorRoute(scene, floorZ, { box = buildingBox(scene), eye = 1.6, minClear = 0.38, maxLength = 70, keyEvery = 2.5, lookAhead = 3.5, indoor = 1.8 } = {}) {
   const G = freeGrid(scene, floorZ + eye, { box }); const { nx, ny, cell, clear } = G;
   const walk = new Uint8Array(nx * ny); let any = -1; let best = 0;
-  for (let k = 0; k < walk.length; k++) if (G.free[k] && clear[k] >= minClear) { walk[k] = 1; if (clear[k] > best) { best = clear[k]; any = k; } }
+  // rooms only: leave out balconies and other covered space within `indoor` metres' walk of open air (when the floor has rooms at all)
+  const fill = (deep) => { any = -1; best = 0; for (let k = 0; k < walk.length; k++) { walk[k] = G.free[k] && clear[k] >= minClear && G.outdoor[k] >= deep ? 1 : 0; if (walk[k] && clear[k] > best) { best = clear[k]; any = k; } } };
+  fill(indoor); if (any < 0 || walk.reduce((n, w) => n + w, 0) * cell * cell < 12) fill(0);
   if (any < 0) return null;
   let r = dijkstra(G, any, walk); let a = any; for (let k = 0; k < walk.length; k++) if (r.dist[k] < Infinity && r.dist[k] > r.dist[a]) a = k;
   r = dijkstra(G, a, walk); let b = a; for (let k = 0; k < walk.length; k++) if (r.dist[k] < Infinity && r.dist[k] > r.dist[b]) b = k;
@@ -95,7 +101,12 @@ export function interiorRoute(scene, floorZ, { box = buildingBox(scene), eye = 1
   const total = Math.min(acc[acc.length - 1], maxLength); if (total < 6) return null;
   const at = (s) => { s = Math.max(0, Math.min(acc[acc.length - 1], s)); let i = 1; while (i < acc.length - 1 && acc[i] < s) i++; const t = (s - acc[i - 1]) / Math.max(1e-9, acc[i] - acc[i - 1]); return [pts[i - 1][0] + (pts[i][0] - pts[i - 1][0]) * t, pts[i - 1][1] + (pts[i][1] - pts[i - 1][1]) * t]; };
   const z = floorZ + eye; const keys = []; const n = Math.max(2, Math.round(total / keyEvery));
-  for (let k = 0; k <= n; k++) { const s = (total * k) / n; const p = at(s); let t = at(s + lookAhead); if (Math.hypot(t[0] - p[0], t[1] - p[1]) < 0.5) { const q = at(s - lookAhead); t = [2 * p[0] - q[0], 2 * p[1] - q[1]]; }
+  // look ahead along the route, but only as far as can be seen: at a corner the camera turns before it gets there instead of facing the wall
+  const seen = (p, t) => { const d = Math.hypot(t[0] - p[0], t[1] - p[1]); const m = Math.max(1, Math.ceil(d / (cell * 0.5)));
+    for (let k = 1; k <= m; k++) { const x = p[0] + ((t[0] - p[0]) * k) / m, y = p[1] + ((t[1] - p[1]) * k) / m; const i = Math.floor((x - G.x0) / cell), j = Math.floor((y - G.y0) / cell); if (i < 0 || j < 0 || i >= nx || j >= ny || !G.free[j * nx + i]) return false; } return true; };
+  const ahead = (s, p) => { for (let L = lookAhead; L >= 1; L -= 0.5) { const t = at(s + L); if (Math.hypot(t[0] - p[0], t[1] - p[1]) >= 0.8 && seen(p, t)) return t; } return null; };
+  for (let k = 0; k <= n; k++) { const s = (total * k) / n; const p = at(s); let t = ahead(s, p); if (!t) { const q = at(s - lookAhead); t = Math.hypot(q[0] - p[0], q[1] - p[1]) > 0.5 ? [2 * p[0] - q[0], 2 * p[1] - q[1]] : at(s + lookAhead); }
+    if (Math.hypot(t[0] - p[0], t[1] - p[1]) < 2) { const dx = t[0] - p[0], dy = t[1] - p[1], l = Math.hypot(dx, dy) || 1; t = [p[0] + (dx / l) * 2, p[1] + (dy / l) * 2]; } // a steady aim distance
     keys.push({ pos: v3([p[0], p[1], z]), target: v3([t[0], t[1], z - 0.15]), fov: 62 }); }
   return { keys, length_m: r3(total), walkable_m2: r3(walk.reduce((s, w) => s + w, 0) * cell * cell), floor_z: r3(floorZ) };
 }
@@ -139,9 +150,11 @@ export function autoWalkthrough(scene, { interiorFloors = 1, speed = 1.1 } = {})
   paths["Approach"] = { keys: apKeys, duration: r3(Math.max(8, (start - end) / 2.2)), ease: "smooth", source: "auto" };
   viewpoints["Entrance"] = { pos: v3([...front(end + 12, R * 0.5).slice(0, 2), g + Math.max(5.5, H * 0.28)]), target: v3([c[0], c[1], g + H * 0.38]), fov: 50, source: "auto" };
   // interiors: the floors with the most open space first
-  const tried = []; for (const fl of floors(scene, box)) { const r = interiorRoute(scene, fl.z, { box }); if (r) tried.push({ fl, r }); else notes.push(`${fl.name}: not enough open space for an interior walk`); }
+  const tried = []; for (const fl of floors(scene, box)) { const wide = interiorRoute(scene, fl.z, { box, minClear: 0.9 }); const r = wide && wide.length_m >= 12 ? wide : interiorRoute(scene, fl.z, { box }); if (r) tried.push({ fl, r }); /* the main hall first: a route that stays 0.9 m from walls does not squeeze through doors into dark small rooms */ else notes.push(`${fl.name}: not enough open space for an interior walk`); }
   const score = (t) => t.r.walkable_m2 * (t.fl.z >= g - 0.5 ? 1 : 0.4); tried.sort((a, b) => score(b) - score(a)); // basements last
-  for (const { fl, r } of tried.slice(0, interiorFloors)) { const name = `Interior ${fl.name}`.replace(/[^\w .()-]+/g, "-").slice(0, 56);
+  const same = (a, b) => a.keys.length === b.keys.length && a.keys.every((k, i) => Math.hypot(k.pos[0] - b.keys[i].pos[0], k.pos[1] - b.keys[i].pos[1]) < 0.5); // typical floors: walk one of them
+  const pick = []; for (const t of tried) if (pick.length < interiorFloors && !pick.some((p) => same(p.r, t.r))) pick.push(t);
+  for (const { fl, r } of pick) { const name = `Interior ${fl.name}`.replace(/[^\w .()-]+/g, "-").slice(0, 56);
     paths[name] = { keys: r.keys, duration: r3(Math.max(6, r.length_m / speed)), ease: "linear", source: "auto", length_m: r.length_m, floor_z: r.floor_z };
     viewpoints[`${name} view`] = { ...r.keys[Math.floor(r.keys.length / 3)], source: "auto" }; }
   return { viewpoints, paths, ground_z: r3(g), front: f, box: v3(box), notes };

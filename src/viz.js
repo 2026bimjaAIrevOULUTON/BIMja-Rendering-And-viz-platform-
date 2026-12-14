@@ -136,7 +136,7 @@ export async function updateProject(dir, from, { name, materials = "model", frag
     const w = autoWalkthrough(scene, { interiorFloors: 2 });
     for (const [k, v] of Object.entries(w.viewpoints)) if (!viz.viewpoints[k]) viz.viewpoints[k] = v;
     for (const [k, v] of Object.entries(w.paths)) if (!viz.paths[k]) viz.paths[k] = v;
-    if (!viz.dressing || viz.dressing.source === "auto") { const cams = [...Object.values(viz.viewpoints), ...Object.values(viz.paths).filter((p) => p.floor_z === undefined).flatMap((p) => p.keys.filter((k) => k && k.pos))].filter((v) => v.pos && v.target); viz.dressing = autoDressing(scene, { cameras: cams }); const fz = Object.values(w.paths).map((p) => p.floor_z).filter(Number.isFinite); if (fz.length) viz.dressing.rooms = interiorLights(scene, fz); }
+    if (!viz.dressing || viz.dressing.source === "auto") { const cams = [...Object.values(viz.viewpoints), ...Object.values(viz.paths).filter((p) => p.floor_z === undefined).flatMap((p) => p.keys.filter((k) => k && k.pos))].filter((v) => v.pos && v.target); viz.dressing = autoDressing(scene, { cameras: cams }); const fz = Object.values(w.paths).map((p) => p.floor_z).filter(Number.isFinite); if (fz.length) viz.dressing.rooms = interiorLights(scene, fz, { routes: Object.values(w.paths).filter((p) => p.floor_z !== undefined) }); }
     if (!viz.hide || viz.hide.source === "auto") { const h = autoHide(scene); delete h.count; viz.hide = { ...h, source: "auto" }; }
     result.auto = { viewpoints: Object.keys(w.viewpoints), paths: Object.fromEntries(Object.entries(w.paths).map(([k, v]) => [k, `${v.duration} s`])), notes: w.notes };
   }
