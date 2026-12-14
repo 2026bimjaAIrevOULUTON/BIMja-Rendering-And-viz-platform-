@@ -179,4 +179,10 @@ This is version 0.1.
 
 ## Licence
 
-BIMja Render is proprietary software. All rights reserved; see [LICENSE](LICENSE). The Blender worker in `blender/` is GPL-3.0-or-later. Blender is a separate GPL program from the Blender Foundation.
+Unless noted below, the BIMja-owned source code and accompanying documentation in the default branch are under the [MIT License](LICENSE). You can use, modify and redistribute that code, including in commercial products, as long as you retain the copyright and license notices. A proposed change on a review branch does not change the terms on the default branch.
+
+- The separate Blender worker in `blender/` remains GPL-3.0-or-later; see [blender/COPYING](blender/COPYING). Blender itself is a separate GPL program.
+- Third-party components and assets keep their own terms. The MIT grant does not include BIMja names, logos or trademarks, or bundled media and model assets unless they are explicitly marked as reusable.
+- This applies only to this BIMja Render repository, not to the separate BIMja Platform.
+
+To contribute, see [CONTRIBUTING.md](CONTRIBUTING.md).
