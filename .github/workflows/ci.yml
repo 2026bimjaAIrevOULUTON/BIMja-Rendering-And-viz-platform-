@@ -18,3 +18,22 @@ jobs:
         run: |
           for f in studio/*.js studio/lib/*.js; do node --check "$f"; done
           python3 -m py_compile blender/cycles_render.py blender/polyhaven.py
+  navisworks:
+    # The Navisworks bridge: Fragments conversion with the optional packages installed, the add-in's core tests (C#,
+    # no Navisworks needed), Node reading the GLB the add-in writes, and a compile check of the add-in against stand-ins
+    # for the Autodesk API (navisworks/check). Navisworks itself only runs on Windows with a licence, so not here.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - run: npm install --no-save --no-package-lock
+      - run: dotnet run --project navisworks/tests -- "$RUNNER_TEMP/nw"
+      - run: BIMJA_REQUIRE_FRAGMENTS=1 BIMJA_CSHARP_GLB="$RUNNER_TEMP/nw/test.glb" node tests/navisworks.mjs
+      - run: node tests/viz.mjs
+      - name: Compile check of the add-in (stand-ins for the Autodesk API; the result is not usable in Navisworks)
+        run: dotnet build navisworks/src/BIMja.NavisworksBridge.csproj -p:NavisworksStubs=true

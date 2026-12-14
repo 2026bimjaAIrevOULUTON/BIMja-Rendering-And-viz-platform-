@@ -4,3 +4,5 @@ assets/
 out/
 *.log
 .DS_Store
+navisworks/**/bin/
+navisworks/**/obj/
