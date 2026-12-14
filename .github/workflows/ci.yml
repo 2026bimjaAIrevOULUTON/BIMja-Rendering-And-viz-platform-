@@ -36,4 +36,10 @@ jobs:
       - run: BIMJA_REQUIRE_FRAGMENTS=1 BIMJA_CSHARP_GLB="$RUNNER_TEMP/nw/test.glb" node tests/navisworks.mjs
       - run: node tests/viz.mjs
       - name: Compile check of the add-in (stand-ins for the Autodesk API; the result is not usable in Navisworks)
-        run: dotnet build navisworks/src/BIMja.NavisworksBridge.csproj -p:NavisworksStubs=true
+        run: dotnet build navisworks/src/BIMja.NavisworksBridge.csproj -p:NavisworksStubs=true -o navisworks/src/bin/Release/net48
+      - name: Install script dry run (copies the compile-check DLL into a temporary plug-ins folder)
+        shell: pwsh
+        run: |
+          ./navisworks/install.ps1 -SkipBuild -PluginsRoot "$env:RUNNER_TEMP/plugins"
+          if (-not (Test-Path "$env:RUNNER_TEMP/plugins/BIMja.NavisworksBridge/BIMja.NavisworksBridge.dll")) { throw "not installed" }
+          ./navisworks/install.ps1 -Uninstall -PluginsRoot "$env:RUNNER_TEMP/plugins"

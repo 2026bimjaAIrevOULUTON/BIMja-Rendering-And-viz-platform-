@@ -49,13 +49,26 @@ namespace BIMja.NavisworksBridge.Core
             foreach (var dir in (env("PATH") ?? "").Split(Path.PathSeparator).Where(d => d.Length > 0))
                 foreach (var name in new[] { "bimja-render.cmd", "bimja-render" })
                 {
-                    var f = Path.Combine(dir.Trim('"'), name);
+                    string f;
+                    try { f = Path.Combine(dir.Trim('"'), name); } catch (ArgumentException) { break; } // a PATH entry with characters Windows paths can't hold
                     if (exists(f)) return (f, "");
                 }
             return (null, null);
         }
 
-        public static string Quote(string s) => "\"" + (s ?? "").Replace("\"", "\\\"") + "\"";
+        /// <summary>One command-line argument in quotes, as Windows programs read it back: backslashes before a quote, or at
+        /// the end (a drive root like D:\), are doubled so they are not taken as escaping the closing quote.</summary>
+        public static string Quote(string s)
+        {
+            var sb = new StringBuilder("\""); var slashes = 0;
+            foreach (var ch in s ?? "")
+            {
+                if (ch == '\\') { slashes++; continue; }
+                if (ch == '"') { sb.Append('\\', slashes * 2 + 1).Append('"'); slashes = 0; continue; }
+                sb.Append('\\', slashes).Append(ch); slashes = 0;
+            }
+            return sb.Append('\\', slashes * 2).Append('"').ToString();
+        }
 
         /// <summary>The arguments for `viz update`: project folder, the send's source folder, Fragments on.</summary>
         public static string UpdateArguments(string prefix, string project, string source, string materials = "model") =>
