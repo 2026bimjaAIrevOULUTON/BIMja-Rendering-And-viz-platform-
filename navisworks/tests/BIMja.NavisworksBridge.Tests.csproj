@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Tests for the parts of the add-in that do not need Navisworks (GLB writer, mesh welding, matrices, local API, JSON).
+       Runs on any OS:  dotnet run with the project navisworks/tests and a folder for the test GLB -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <LangVersion>9.0</LangVersion>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="..\src\Core\*.cs" />
+  </ItemGroup>
+</Project>

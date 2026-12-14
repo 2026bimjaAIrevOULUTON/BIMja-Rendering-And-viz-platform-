@@ -137,6 +137,43 @@ Tools:
 - **Before a render:** `render_estimate`, `render_frames_preview`, `render_hardware`, `render_route` (browser, this PC or cloud, and why)
 - **Rendering:** `render_start`, `render_status`, `render_wait`, `render_cancel`
 - **Cloud:** `render_cloud_start`, `render_cloud_status`
+- **Navisworks:** `navisworks_status`, `navisworks_selection`, `navisworks_viewpoints`, `navisworks_send_scene`, `navisworks_export_selection`, `navisworks_import`
+- **Viz projects:** `viz_project_update`, `viz_project`, `viz_find_elements`, `viz_set_material`, `viz_set_visibility`, `viz_set_viewpoint`, `viz_set_path`, `viz_set_section_box`, `viz_view_state`, `viz_render_jobs`
+
+### Any agent, with or without MCP
+
+BIMja Render is open source, and the tools don't depend on one AI product. Claude, Codex, Cursor, Gemini, Grok or any other agent that can run commands can use it:
+
+1. Clone this repository and run `npm test`.
+2. If the agent supports MCP, register `node <repo>/bin/bimja-render.mjs mcp`.
+3. If it doesn't, call the same tools from a shell:
+
+```bash
+node bin/bimja-render.mjs tool list
+node bin/bimja-render.mjs tool viz_project '{"project":"C:/Users/me/Documents/BIMja/projects/Tower"}'
+node bin/bimja-render.mjs tool viz_set_material @args.json
+```
+
+Each call prints JSON. Errors say which argument was wrong.
+
+## From Navisworks to walkthroughs
+
+The Navisworks add-in in [`navisworks/`](navisworks/) adds two buttons to Navisworks Manage and Simulate:
+
+- **BIMja: Connect** links the open model to a project folder and copies the agent setup.
+- **BIMja: Send / Update scene** sends the selected items. BIMja Render turns them into a scene, IFC and That Open Company **Fragments** for fast web viewing. Sending again updates the geometry and keeps all viz edits.
+
+Then ask your agent for the visualisation in plain words: change materials, add viewpoints and camera angles, draw walkthrough paths, cut a section box, save view states. It writes Blender jobs for stills, walkthrough videos and panoramas.
+
+```bash
+bimja-render navisworks send                 # same as the Send button
+bimja-render viz show <project>
+bimja-render viz render <project> --state "Cut view" --quality draft
+```
+
+Open `studio/fragments.html` to look at `model.frag` with its viewpoints, paths and section box in the browser.
+
+The format choice (why not DWFx or Datasmith), the API, security, and Windows build and install steps are in [docs/NAVISWORKS-BRIDGE.md](docs/NAVISWORKS-BRIDGE.md).
 
 ## Hosted studio
 
@@ -166,6 +203,11 @@ Browser renders work in the hosted studio. For Blender renders, the hosted studi
 | `src/mcp.js` | MCP server (stdio) |
 | `src/cloud.js`, `.github/workflows/cloud-render.yml` | Cloud Blender |
 | `blender/` | Cycles worker and Poly Haven fetcher (GPL-3.0-or-later) |
+| `src/navisworks.js` | Talks to the Navisworks add-in; turns its export into a scene, IFC and Fragments |
+| `src/viz.js` | Viz projects: selectors, material presets, viewpoints, paths, section box, view states, render jobs |
+| `src/glb.js`, `src/ifc.js`, `src/fragments.js` | GLB reader and writer, IFC4 writer, Fragments conversion (optional packages) |
+| `navisworks/` | Navisworks add-in (C#, .NET Framework 4.8) and its tests |
+| `studio/fragments.html` | Web viewer for Fragments with viewpoints, paths and the section box |
 | `skills/bimja-render/` | Skill for Claude and other agents |
 
 ## Status and limits
@@ -175,13 +217,15 @@ This is version 0.1.
 - **Interactive output** is a standalone HTML viewer. A packaged desktop app (.exe) is planned, wrapping the same viewer.
 - **Browser renders** are realtime rasterised previews.
 - **Path tracing** happens in Blender. On a 2-core CPU, a 1280 × 720 draft frame takes about 15–20 s. A GPU is typically 5–20 times faster.
+- **Navisworks add-in** is built and tested without Navisworks. It has not yet been run inside Navisworks; see [what has been tested](docs/NAVISWORKS-BRIDGE.md#what-has-and-has-not-been-tested).
 - **Renders** show the model with presentation dressing (sky, sun, ground). They are not survey or engineering outputs.
 
 ## Licence
 
 Unless noted below, the BIMja-owned source code and accompanying documentation in the default branch are under the [MIT License](LICENSE). You can use, modify and redistribute that code, including in commercial products, as long as you retain the copyright and license notices. A proposed change on a review branch does not change the terms on the default branch.
 
-- The separate Blender worker in `blender/` remains GPL-3.0-or-later; see [blender/COPYING](blender/COPYING). Blender itself is a separate GPL program.
+- The separate Blender worker in `blender/` remains GPL-3.0-or-later; see [blender/COPYING](blender/COPYING). Blender itself is a separate GPL program. Final renders are made with [Blender](https://www.blender.org/) and its Cycles engine.
+- The Navisworks add-in builds against Autodesk's Navisworks API DLLs from your own Navisworks install. They are not part of this repository, and their use follows Autodesk's terms.
 - Third-party components and assets keep their own terms. The MIT grant does not include BIMja names, logos or trademarks, or bundled media and model assets unless they are explicitly marked as reusable.
 - This applies only to this BIMja Render repository, not to the separate BIMja Platform.
 

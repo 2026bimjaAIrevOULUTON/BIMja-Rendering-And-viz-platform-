@@ -1,0 +1,194 @@
+# Navisworks bridge and viz tools
+
+This note covers how a model goes from Navisworks into BIMja Render, how AI agents then drive the visualisation (materials, viewpoints, walkthrough paths, section boxes, view states), and how the result is rendered by Blender.
+
+Status: version 0.1, built and tested without Navisworks (see [What has and has not been tested](#what-has-and-has-not-been-tested)).
+
+## The flow
+
+```
+Navisworks Manage / Simulate                     BIMja Render (Node, this repo)                    Outputs
+┌────────────────────────────┐   127.0.0.1    ┌──────────────────────────────────────────┐
+│ BIMja: Connect             │   + token      │ viz project folder                       │
+│ BIMja: Send / Update scene ├──────────────► │  source/ model.glb + manifest + views    │ ──► studio/fragments.html (web, Fragments)
+│ local API for agents       │                │  scene.json  model.ifc  model.frag       │ ──► Blender (Cycles): stills, walkthrough
+└────────────────────────────┘                │  viz.json  ◄── MCP tools from any agent  │     MP4s, 360° panoramas
+                                              │  renders/<state>/scene.json + jobs       │
+                                              └──────────────────────────────────────────┘
+```
+
+1. **Connect.** In Navisworks, *Add-ins → BIMja: Connect* links the open model to a project folder and copies the MCP setup for agents to the clipboard.
+2. **Send / Update.** Select items, then *BIMja: Send / Update scene*. The add-in writes the selection to `<project>/source/`. BIMja Render converts it to `scene.json`, `model.ifc` and `model.frag`. Sending again replaces the geometry and keeps every viz edit.
+3. **Viz.** An agent (Claude, Codex, Cursor, Gemini, Grok or any MCP client) edits `viz.json` with the `viz_*` tools: materials, visibility, viewpoints and camera angles, walkthrough paths, a section box, and named view states.
+4. **Look.** `studio/fragments.html` opens `model.frag` and `viz.json` in the browser: viewpoints, path playback and the section box.
+5. **Render.** `viz_render_jobs` applies the edits to the scene and writes Blender jobs (stills, one walkthrough video per path, a panorama). Blender renders them on this PC, or in the cloud when the user asks.
+
+## Which export format, and why
+
+Navisworks can save NWD, NWC, DWF/DWFx, FBX and a few others. It has no native IFC exporter. The add-in reads geometry through the Navisworks API instead and writes its own small set of files.
+
+| Format | Verdict | Why |
+|---|---|---|
+| **glTF binary (GLB)** written by the add-in | **Used** | One mesh per selected item, with the item's id, name, category, colour and transparency. Small, fast, open, and read in Node without extra packages. |
+| **IFC4** made in Node from the GLB | **Used, as a step** | Lets the That Open Company tools import the model. The IFC holds tessellated geometry (`IfcTriangulatedFaceSet`) and the element class guessed from category and name, not the original authoring data. |
+| **Fragments (.frag)** made from the IFC | **Used for the web viewer** | That Open Company's format loads heavy models fast in the browser. Made with `@thatopen/fragments` `IfcImporter` in Node (optional install). |
+| **DWFx** | Not used | A published-sheet and markup format. It is a zipped XPS package with a proprietary 3D stream, and no open reader returns element geometry with ids. |
+| **Datasmith** | Not used | The Navisworks Datasmith exporter is an Unreal plug-in. Its `.udatasmith` files are read only by Unreal and Twinmotion, not by the web or Blender without Epic's SDK. |
+| **FBX** | Not used | Needs Autodesk's FBX SDK to read reliably, and loses per-item ids in many cases. |
+| **NWD / NWC** | Not used | Proprietary, readable only through Autodesk software. |
+
+### Coordinate frames
+
+- **Navisworks model frame:** z-up, in model units. The add-in converts to metres.
+- **GLB:** y-up metres, as glTF requires. The add-in rotates z-up to y-up, and moves the model near the origin to keep 32-bit precision. The offset it removed is in `manifest.json` (`offset_m`).
+- **scene.json, IFC, Fragments, viz.json:** z-up metres, near the origin. Viewpoints from Navisworks are stored in this frame.
+- **Browser viewer:** three.js is y-up, so the viewer maps `(x, y, z)` to `(x, z, -y)`.
+
+## The viz project folder
+
+```
+<project>/
+  bimja-project.json     name, created, last update
+  source/                the last send from Navisworks: model.glb, manifest.json, viewpoints.json
+  scene.json             BIMja scene (elements with ids, IFC class, category, material, mesh parts)
+  model.ifc              IFC4, tessellated
+  model.frag             Fragments for the web viewer (when @thatopen/fragments is installed)
+  viz.json               every agent edit; survives model updates
+  renders/<state>/       scene.json with the edits applied, and jobs/*.json for Blender
+  renders/out/           finished renders
+```
+
+### viz.json
+
+```json
+{
+  "format": "bimja-viz", "version": 1,
+  "materials":  [{ "select": { "ifc_class": "IfcColumn" }, "material": "black metal" }],
+  "visibility": [{ "select": { "category": "Furniture" }, "visible": false }],
+  "viewpoints": { "Entrance": { "pos": [12, -18, 1.6], "target": [0, 0, 2], "fov": 50, "source": "agent" } },
+  "paths":      { "Arrival walk": { "keys": [{ "pos": [...], "target": [...] }], "duration": 22.9, "ease": "smooth", "source": "agent" } },
+  "section_box": { "min": [-20, -20, -1], "max": [20, 2, 30] },
+  "view_states": { "Cut view": { "materials": [...], "visibility": [...], "section_box": {...}, "viewpoint": "Entrance", "look": "clear-noon" } },
+  "look": "clear-noon"
+}
+```
+
+- In `materials` and `visibility`, later rules win.
+- Viewpoints and paths that came from Navisworks carry `"source": "navisworks"` and are refreshed on every send. Ones an agent made carry `"source": "agent"` and are kept.
+- Saved Navisworks viewpoints become viewpoints with the same names. A viewpoint folder with two or more viewpoints becomes a walkthrough path.
+
+### Selecting elements
+
+Every tool that changes elements takes a `select` object. All keys must match; a list matches any of its values.
+
+| Key | Matches |
+|---|---|
+| `ids` | element ids (from `viz_find_elements`) |
+| `ifc_class` | `IfcWall`, `wall`, `["IfcColumn","IfcBeam"]` (the `Ifc` prefix and case are optional) |
+| `category`, `discipline`, `layer`, `material` | the values shown by `viz_project` |
+| `name` | substring, or `"/regex/flags"` |
+| `all` | `true` for every element |
+
+## Tools for agents
+
+These are MCP tools in `src/mcp.js`. Agents without MCP can call the same tools from a shell: `node bin/bimja-render.mjs tool <name> '<json>'`.
+
+| Tool | What it does |
+|---|---|
+| `navisworks_status` | Is Navisworks running with the add-in, which model is open, which project is linked |
+| `navisworks_selection` | What is selected in Navisworks now |
+| `navisworks_viewpoints` | Saved viewpoints and folders |
+| `navisworks_send_scene` | Send or update the selection into the linked project (same as the Send button) |
+| `navisworks_export_selection`, `navisworks_import` | Lower level: export to a folder, convert a folder |
+| `viz_project_update` | Create or update a project from an export folder or a scene.json (no Navisworks needed) |
+| `viz_project` | What is in a project: element counts by class and category, materials, viewpoints, paths, states |
+| `viz_find_elements` | Elements matching a `select`, with ids and names |
+| `viz_set_material` | Apply a material preset (`glass`, `concrete`, `timber`, `black metal`, `clay model`…) or clear overrides |
+| `viz_set_visibility` | Hide or show elements |
+| `viz_set_viewpoint` | Add or change a viewpoint: exact `pos`/`target`/`fov`, start `from` another viewpoint, `look_at` a selection (`frame: true` backs off until it fits), `orbit` (yaw, pitch, distance) around the target, or set the eye `height` |
+| `viz_set_path` | Walkthrough path through `keys` (viewpoint names or `{pos, target, fov}` points), at a walking `speed` or a set `duration` |
+| `viz_set_section_box` | Box by `min`/`max`, or `around` a selection with padding; `clear` to remove |
+| `viz_view_state` | `save`, `apply` or `remove` a named state (materials + visibility + section box + viewpoint + path + look), or set the `look` |
+| `viz_render_jobs` | Write Blender jobs for a state or the current edits: stills per viewpoint, a video per path, a panorama; `start: true` renders on this PC |
+
+A typical session:
+
+```
+navisworks_send_scene {}                                   → project updated: 214 elements, 6 viewpoints
+viz_set_material { project, select:{ifc_class:"IfcColumn"}, material:"black metal" }
+viz_set_viewpoint { project, name:"Corner", look_at:{ all:true }, frame:true, orbit:{ yaw_deg:35, pitch_deg:12 } }
+viz_set_path { project, name:"Arrival", keys:["Gate","Corner","Entrance"], speed:1.4 }
+viz_set_section_box { project, around:{ category:"Roofs" }, padding:0.5 }
+viz_view_state { project, action:"save", name:"Cut view" }
+viz_render_jobs { project, state:"Cut view", quality:"draft" }   → render_estimate, then render_start
+```
+
+## The add-in
+
+Source: `navisworks/src/` (C#, .NET Framework 4.8, x64). It is MIT, like the rest of the repo outside `blender/`.
+
+- **BIMja: Connect** starts the local API, asks for a project folder (default `Documents\BIMja\projects\<model name>`), remembers it for this model in `%LOCALAPPDATA%\BIMja\navisworks-projects.json`, and copies the project path and an `mcpServers` snippet to the clipboard.
+- **BIMja: Send / Update scene** exports the selection to `<project>\source\`. If it finds the BIMja Render command line (`BIMJA_RENDER_CLI`, or `bimja-render` on PATH after `npm link`), it runs `viz update` itself and shows a summary. If not, it says to ask the agent to run `viz_project_update`.
+- **The local API** starts with Navisworks and stops when it closes.
+
+| Endpoint | Does |
+|---|---|
+| `GET /api/health` | Version, Navisworks product, open document. No token needed, and nothing private is returned. |
+| `GET /api/selection` | Selected items: count, names, categories, bounding box |
+| `GET /api/viewpoints` | Saved viewpoints and folders, in the model frame |
+| `GET /api/project` | The project folder linked to the open model |
+| `POST /api/export` | Export the selection. Body: `name`, `out_dir` or `dir` (an exact project `source` folder), `include_hidden`, `properties`, `max_triangles` |
+
+### Security
+
+- Listens on `127.0.0.1` only, port 7790 or one of the next ten.
+- Every call except health needs the token. The token is new each time Navisworks starts and is written, with the URL, to `%LOCALAPPDATA%\BIMja\navisworks-bridge.json`, which only this Windows user can read. The file is removed when Navisworks closes.
+- Requests with an `Origin` header (a web page) get 403, and so do requests whose `Host` is not localhost (blocks DNS rebinding).
+- Bodies over 1 MB are refused.
+- `dir` must be an absolute path. The add-in refuses to write into a folder that already holds other files, unless it is a previous BIMja export or the `source` folder of a BIMja project.
+- Nothing leaves the PC. Cloud renders happen only when the user starts one, and they need the scene at a URL the GitHub runner can reach.
+
+## Build, install and test on Windows
+
+You need Navisworks Manage or Simulate 2025 (other recent versions should work; set the folder), the .NET SDK 8 or later (it builds .NET Framework 4.8 projects), Node 20+, and Blender 4.2+ for renders.
+
+1. **Build the add-in.**
+   ```powershell
+   cd navisworks\src
+   dotnet build -c Release -p:NavisworksDir="C:\Program Files\Autodesk\Navisworks Manage 2025"
+   ```
+   The Autodesk DLLs are referenced from your Navisworks folder and are not copied into the output.
+2. **Install it.** Close Navisworks. Copy `bin\Release\net48\BIMja.NavisworksBridge.dll` into a folder with the same name as the DLL under the Navisworks `Plugins` folder:
+   `C:\Program Files\Autodesk\Navisworks Manage 2025\Plugins\BIMja.NavisworksBridge\BIMja.NavisworksBridge.dll`
+   (needs admin). This follows Autodesk's plug-in folder layout but has not been tried on a real machine yet. If the buttons don't appear under *Add-ins*, check that the folder and DLL names match exactly and that Windows hasn't blocked the DLL (right-click → Properties → Unblock).
+3. **Set up BIMja Render.** In this repo: `npm install` (optional; adds Fragments, three and web-ifc for `model.frag`) and `npm link` so the add-in finds `bimja-render`. Or set `BIMJA_RENDER_CLI` to `<repo>\bin\bimja-render.mjs`.
+4. **Test.**
+   1. Open a model in Navisworks. *Add-ins → BIMja: Connect*, pick a folder.
+   2. Select a few items, then *BIMja: Send / Update scene*. You should see a summary with element and triangle counts.
+   3. `node bin/bimja-render.mjs viz show <project>` lists the elements and viewpoints.
+   4. Open `studio/fragments.html` from `node bin/bimja-render.mjs serve` and load `<project>\model.frag` and `viz.json`.
+   5. `node bin/bimja-render.mjs viz render <project> --quality draft`, then render one job with `node bin/bimja-render.mjs render <job>`.
+5. **Agents.** Paste the clipboard snippet from Connect into your agent's MCP config, or point the agent at this repo (see [AGENTS.md](../AGENTS.md)).
+
+## What has and has not been tested
+
+Tested in CI and on Linux:
+
+- The add-in's non-Autodesk code (JSON, matrix handling, mesh welding, GLB writer, file rules, the local API and its security checks) runs in `navisworks/tests` with .NET 8.
+- The whole add-in compiles against stand-in Autodesk types (`navisworks/check/`, compile check only).
+- A GLB written by the C# code is read correctly by Node.
+- Navisworks-style exports convert to scene, IFC and Fragments; viz edits apply; render jobs pass the job checks.
+- Blender rendered a viz state with a section box and material overrides, and a walkthrough MP4 from converted viewpoints.
+
+Not tested yet:
+
+- Navisworks itself: the API calls, the transform convention of real models, the ribbon buttons, the clipboard and dialogs, and the Plugins folder path.
+- `studio/fragments.html` in a browser.
+- Very large models. The add-in caps triangles per export (`max_triangles`) and reports when it stops.
+
+## Licences and third-party terms
+
+- This repository is MIT, except `blender/`, which is GPL-3.0-or-later. Blender is a separate GPL program run as its own process. Credit: renders are made with [Blender](https://www.blender.org/) and its Cycles engine.
+- The add-in compiles against Autodesk's Navisworks API DLLs from your own Navisworks install. They are not included in this repository or in the build output, and their use is subject to Autodesk's licence terms for Navisworks and its API.
+- Optional packages: `@thatopen/fragments` (MIT), `three` (MIT), `web-ifc` (MPL-2.0). The web viewer loads them from the jsDelivr CDN.
+- Renders show a model with presentation dressing. They are not survey or engineering outputs.

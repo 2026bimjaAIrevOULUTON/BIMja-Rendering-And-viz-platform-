@@ -16,6 +16,7 @@ Repository: https://github.com/2026bimjaAIrevOULUTON/BIMja-Rendering-And-viz-pla
 6. **Where to render.** `render_route {job, device}` applies the same rule as the studio (studio/lib/device.js): browser, Blender on this PC, or cloud, with the reason. `render_hardware` shows this PC's cores, GPUs and running jobs.
 7. **Estimate first.** `render_estimate` gives frames and CPU minutes; tell the user before anything over ~10 minutes, and offer draft or cloud.
 8. **Render and check.** `render_start` → `render_wait`; open the first image yourself before sending. Video: check a few frames.
+9. **From Navisworks.** `navisworks_status` → `navisworks_send_scene` (the user selects items first; the project is the one linked by *BIMja: Connect*). Then `viz_project` to see classes and categories, and edit with `viz_set_material`, `viz_set_visibility`, `viz_set_viewpoint`, `viz_set_path`, `viz_set_section_box`; save looks with `viz_view_state`. `viz_render_jobs {project, state}` writes the Blender jobs; estimate and render them as above. Details: docs/NAVISWORKS-BRIDGE.md.
 
 ## Practice
 - Delivery-focused captions only; no hype words on screen.

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// bimja-render: serve | mcp | engines | render <job.json> | estimate <job.json> | shots <scene.json> | cloud <job.json>
+// bimja-render: serve | mcp | engines | render <job.json> | estimate <job.json> | shots <scene.json> | cloud <job.json> | navisworks ... | viz ... | tool <name> <json>
 import { readFileSync, writeFileSync } from "node:fs";
 const [cmd, arg, ...rest] = process.argv.slice(2); const opt = (k, d) => { const i = rest.indexOf(k); return i >= 0 ? rest[i + 1] : d; };
 const json = (p) => JSON.parse(readFileSync(p, "utf8")); const out = (o) => console.log(JSON.stringify(o, null, 1));
@@ -10,7 +10,15 @@ const help = `bimja-render — BIMja Render & Viz platform
   shots <scene.json>         suggested shots for a scene
   estimate <job.json>        frames and CPU time
   render <job.json> [--out renders]   render with Blender on this PC and wait
-  cloud <job.json> [--repo owner/repo]   render with Blender on a GitHub-hosted runner`;
+  cloud <job.json> [--repo owner/repo]   render with Blender on a GitHub-hosted runner
+  navisworks status | selection | viewpoints        talk to the BIMja add-in running inside Navisworks
+  navisworks export [--name n] [--fragments] [--materials model|presentation]   export the selection and convert it
+  navisworks import <export-folder> [--out dir] [--fragments] [--materials ...]  convert an export folder to scene + jobs
+  navisworks send [--project dir] [--materials ...]   send or update the selection into a viz project (keeps viz edits)
+  viz update <project> --from <export-folder|scene.json> [--fragments] [--materials ...]   create or update a viz project
+  viz show <project>         what is in a viz project and its edits (materials, viewpoints, paths, section box, states)
+  viz render <project> [--state name] [--quality draft|final] [--panorama]   write render jobs with the edits applied
+  tool list | tool <name> '<json arguments>' | tool <name> @args.json   call any MCP tool from a shell (agents without MCP)`;
 if (!cmd || cmd === "help" || cmd === "--help") { console.log(help); process.exit(0); }
 if (cmd === "serve") { const { createAgent } = await import("../src/agent.js"); const a = createAgent({ port: +(opt("--port", arg === "--port" ? rest[0] : 7788)) }); const link = await a.listen();
   console.log(`BIMja Render studio: ${link}\n(the token in the link protects the API; it changes every start unless BIMJA_RENDER_TOKEN is set)`); }
@@ -20,5 +28,22 @@ else if (cmd === "shots") { const { sceneBBox } = await import("../src/mcp.js");
 else if (cmd === "estimate") { const { estimate } = await import("../src/job.js"); out(estimate(json(arg))); }
 else if (cmd === "render") { const { startJob, waitJob } = await import("../src/blender.js"); const r = startJob(json(arg), { outRoot: opt("--out", "renders") });
   console.error(`job ${r.id} -> ${r.dir}`); const t = setInterval(() => process.stderr.write(`\r${r.status} ${r.done}/${r.total}   `), 2000); const f = await waitJob(r.id); clearInterval(t); console.error(""); out(f); process.exit(f.status === "done" ? 0 : 1); }
+else if (cmd === "navisworks") { const nw = await import("../src/navisworks.js"); const flag = (k) => rest.includes(k) || arg === k; const sub = arg;
+  const o = { materials: opt("--materials", "model"), fragments: flag("--fragments") };
+  if (sub === "status") out(await nw.navisworksStatus()); else if (sub === "selection") out(await nw.bridgeCall("/api/selection")); else if (sub === "viewpoints") { const r = await nw.bridgeCall("/api/viewpoints"); out({ ...r, shots: nw.viewpointsToShots(r.viewpoints) }); }
+  else if (sub === "export") out(await nw.exportSelection({ ...o, name: opt("--name"), out_dir: opt("--out-dir") }));
+  else if (sub === "import" && rest[0] && !rest[0].startsWith("--")) out(await nw.importExport(rest[0], { ...o, out: opt("--out") }));
+  else if (sub === "send") { const { TOOLS } = await import("../src/mcp.js"); out(await TOOLS.find((t) => t.name === "navisworks_send_scene").run({ project: opt("--project"), materials: o.materials })); }
+  else { console.error(help); process.exit(2); } }
+else if (cmd === "viz") { const viz = await import("../src/viz.js"); const flag = (k) => rest.includes(k);
+  if (arg === "update" && rest[0]) out(await viz.updateProject(rest[0], opt("--from"), { materials: opt("--materials", "model"), fragments: flag("--fragments"), name: opt("--name") }));
+  else if (arg === "show" && rest[0]) out(viz.projectSummary(rest[0]));
+  else if (arg === "render" && rest[0]) out(viz.renderJobs(rest[0], { state: opt("--state"), quality: opt("--quality", "draft"), look: opt("--look"), panorama: flag("--panorama") || undefined }));
+  else { console.error(help); process.exit(2); } }
+else if (cmd === "tool") { const { TOOLS } = await import("../src/mcp.js");
+  if (!arg || arg === "list") out(TOOLS.map((t) => ({ name: t.name, description: t.description, arguments: t.inputSchema })));
+  else { const t = TOOLS.find((x) => x.name === arg); if (!t) { console.error(`unknown tool ${arg}; bimja-render tool list`); process.exit(2); }
+    const a = rest[0] ? (rest[0].startsWith("@") ? json(rest[0].slice(1)) : JSON.parse(rest[0])) : {};
+    try { out(await t.run(a)); } catch (e) { console.error(`${e.code === "bad_arg" ? "Invalid argument" : "Error"}: ${e.message}`); process.exit(1); } } }
 else if (cmd === "cloud") { const { cloudStart } = await import("../src/cloud.js"); out(cloudStart(json(arg), { repo: opt("--repo") })); }
 else { console.error(help); process.exit(2); }
