@@ -229,10 +229,11 @@ def colour_role(col, mat):
 MATS["water"] = mat_plain("water", "#1d2c33", 0.02, 0.0, namt=0.0, coat=1.0)
 buckets = {}
 HIDE = CFG.get("hide", {}); HIDE_CLS = set(HIDE.get("classes", [])); HIDE_RE = re.compile(HIDE["name_regex"], re.I) if HIDE.get("name_regex") else None
+HIDE_IDS = set(HIDE.get("ids", []))  # e.g. doors a sketched walkthrough passes through
 hidden = 0
 for e in SC["elements"]:
     if e.get("layer") in SKIP_LAYERS: continue
-    if (e.get("ifc_class") in HIDE_CLS) or (HIDE_RE and HIDE_RE.search(e.get("name") or "")): hidden += 1; continue
+    if (e.get("ifc_class") in HIDE_CLS) or (e.get("id") in HIDE_IDS) or (HIDE_RE and HIDE_RE.search(e.get("name") or "")): hidden += 1; continue
     group = len(e["parts"]) > 1
     for p in e["parts"]:
         cls = e.get("ifc_class") or ""

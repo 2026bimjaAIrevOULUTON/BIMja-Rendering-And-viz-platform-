@@ -11,7 +11,7 @@
 //   <project>/renders/<state>/     the scene with the edits applied, and the render jobs made from it
 //
 // Every function here is plain data in, plain data out, so the MCP tools, the CLI and tests share it. MIT licence.
-import { traceSketch, timeKeys } from "./sketch.js"; import { planSvg } from "./plan.js";
+import { cameraAt } from "../studio/lib/shots.js"; import { traceSketch, timeKeys, doorsOnPath } from "./sketch.js"; import { planSvg } from "./plan.js";
 import { readFileSync, writeFileSync, existsSync, mkdirSync, copyFileSync, rmSync } from "node:fs"; import { join, resolve, dirname } from "node:path";
 import { readExport, importExport, viewpointCamera } from "./navisworks.js"; import { checkJob, estimate, LOOKS } from "./job.js";
 import { ifcToScene } from "./ifc-import.js"; import { fragmentsAvailable, ifcToFragments } from "./fragments.js";
@@ -232,7 +232,8 @@ export function setSketchPath(viz, scene, { name, save = true, ...opts } = {}) {
   checkName(name, "path"); const r = traceSketch(scene, opts, viz.viewpoints);
   if (r.duration > 600) fail(`this sketch makes a ${r.duration} s walk; the limit is 600 s (raise speed or shorten the line)`);
   const sketch = Object.fromEntries(Object.entries(opts).filter(([k, v]) => v !== undefined && SKETCH_KEYS.includes(k)));
-  const path = { keys: r.keys, duration: r.duration, ease: "smooth", source: "sketch", sketch, length_m: r.report.length_m, ...(opts.mode !== "fly" && r.report.indoors_share > 0.6 ? { floor_z: r.report.floor_z } : {}) };
+  const doors = opts.mode === "fly" ? [] : doorsOnPath(scene, r.keys, r.duration, cameraAt); if (doors.length) r.report.doors_left_out = doors.length;
+  const path = { keys: r.keys, duration: r.duration, ease: "smooth", source: "sketch", sketch, length_m: r.report.length_m, ...(opts.mode !== "fly" && r.report.indoors_share > 0.6 ? { floor_z: r.report.floor_z } : {}), ...(doors.length ? { open_doors: doors } : {}) };
   if (save) viz.paths[name] = path;
   return { name, saved: !!save, duration: r.duration, length_m: r.report.length_m, keys: r.keys.length, report: r.report, plan: r.plan, path };
 }
@@ -335,7 +336,8 @@ export function renderJobs(dir, { state, viewpoints, paths: pathNames, panorama,
   const lookFor = (v) => (v?.floor_z !== undefined && typeof L === "string" && LOOKS[L] ? { base: L, exposure: (LOOKS[L].exposure || 0) + 1.3 } : L);
   const stills = (key, names) => { if (names.length) jobs[key] = { name: `${shotName(P.project.name)}-${key}`, scene: sceneFile, look: lookFor(viz.viewpoints[names[0]]), ...extra, output: { kind: "stills", width: width || 1920, height: height || 1080, quality }, shots: names.map((n) => ({ kind: "still", name: shotName(n), ...pick(viz.viewpoints[n]) })) }; };
   stills("stills", vpNames.filter((n) => viz.viewpoints[n].floor_z === undefined)); stills("stills-interior", vpNames.filter((n) => viz.viewpoints[n].floor_z !== undefined));
-  for (const n of pNames) { const p = viz.paths[n]; jobs[`walk-${shotName(n)}`] = { name: `${shotName(P.project.name)}-${shotName(n)}`, scene: sceneFile, look: lookFor(p), ...extra, output: { kind: "video", width: width || 1280, height: height || 720, fps, quality }, shots: [{ kind: "path", name: shotName(n), duration: p.duration, ease: p.ease || "smooth", keys: p.keys }] }; }
+  for (const n of pNames) { const p = viz.paths[n]; const doors = p.open_doors?.length ? { hide: { ...(extra.hide || {}), ids: [...(extra.hide?.ids || []), ...p.open_doors] } } : {};
+    jobs[`walk-${shotName(n)}`] = { name: `${shotName(P.project.name)}-${shotName(n)}`, scene: sceneFile, look: lookFor(p), ...extra, ...doors, output: { kind: "video", width: width || 1280, height: height || 720, fps, quality }, shots: [{ kind: "path", name: shotName(n), duration: p.duration, ease: p.ease || "smooth", keys: p.keys }] }; }
   if (panorama) { const v = viz.viewpoints[typeof panorama === "string" ? panorama : vpNames[0]] || fail("panorama needs a viewpoint"); jobs.panorama = { name: `${shotName(P.project.name)}-panorama`, scene: sceneFile, look: L, ...extra, output: { kind: "panorama", width: 4096, height: 2048, quality }, shots: [{ kind: "panorama", name: "panorama", pos: v.pos }] }; }
   if (!Object.keys(jobs).length) fail("no viewpoints or paths to render: add one with viz_set_viewpoint or viz_set_path");
   const files = {}, frames = {};

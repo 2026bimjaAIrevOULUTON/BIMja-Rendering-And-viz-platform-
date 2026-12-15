@@ -96,6 +96,19 @@ const nearestIndex = (pts, p) => { let b = 0, bd = Infinity; pts.forEach((q, i) 
 const unit = (v) => { const l = Math.hypot(...v) || 1; return v.map((x) => x / l); };
 const angleBetween = (a, b) => { const [x, y] = [unit([a[0], a[1]]), unit([b[0], b[1]])]; return Math.acos(Math.max(-1, Math.min(1, x[0] * y[0] + x[1] * y[1]))); };
 
+/**
+ * Doors the camera passes through on a timed path (IFC GlobalIds): renders and the viewer leave these out while the
+ * walkthrough plays, so a closed door leaf does not fill the screen. Samples the camera every 0.1 s.
+ */
+export function doorsOnPath(scene, keys, duration, cameraAt) {
+  const doors = scene.elements.filter((e) => /Door/.test(e.ifc_class || "")).map((e) => { const b = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
+    for (const p of e.parts) for (const v of p.verts) for (let c = 0; c < 3; c++) { b[c] = Math.min(b[c], v[c]); b[c + 3] = Math.max(b[c + 3], v[c]); } return { id: e.id, b }; });
+  if (!doors.length) return []; const shot = { kind: "path", duration, keys }; const hit = new Set(); const m = 0.35;
+  for (let t = 0; t <= duration; t += 0.1) { const p = cameraAt(shot, t).pos;
+    for (const d of doors) if (!hit.has(d.id) && p[0] > d.b[0] - m && p[0] < d.b[3] + m && p[1] > d.b[1] - m && p[1] < d.b[4] + m && p[2] > d.b[2] - 0.2 && p[2] < d.b[5] + 0.5) hit.add(d.id); }
+  return [...hit];
+}
+
 // ---------------------------------------------------------------- timing (shared with viz_set_path's pace option)
 /**
  * Give keys their times: t = when the camera reaches the key, hold = seconds it stays. Each stretch takes its length at
@@ -201,11 +214,22 @@ export function traceSketch(scene, opts = {}, viewpoints = {}) {
 
   // 3. keys every key_spacing metres, with each stop as a key of its own
   const cuts = [0, ...[...pinned.keys()].filter((k) => k > 0 && k < plan.length - 1).sort((a, b) => a - b), plan.length - 1];
-  const pos = []; const stopAt = new Map();
-  for (let c = 0; c < cuts.length - 1; c++) { const leg = plan.slice(cuts[c], cuts[c + 1] + 1); const pts = leg.length > 1 && lengthOf(leg) > 0.01 ? resample(leg, Number(D.key_spacing)) : [leg[0]];
-    if (c === 0) { if (pinned.has(0)) stopAt.set(0, pinned.get(0)); pos.push(pts[0]); }
-    pos.push(...pts.slice(1)); if (pinned.has(cuts[c + 1])) stopAt.set(pos.length - 1, pinned.get(cuts[c + 1])); }
+  const pos = []; const arcs = []; let stopAt = new Map(); const planAcc = [0]; for (let i = 1; i < plan.length; i++) planAcc.push(planAcc[i - 1] + len3(plan[i - 1], plan[i]));
+  for (let c = 0; c < cuts.length - 1; c++) { const leg = plan.slice(cuts[c], cuts[c + 1] + 1); const L = lengthOf(leg); const pts = leg.length > 1 && L > 0.01 ? resample(leg, Number(D.key_spacing)) : [leg[0]];
+    const arcOf = (j) => planAcc[cuts[c]] + (pts.length > 1 ? (L * j) / (pts.length - 1) : 0);
+    if (c === 0) { if (pinned.has(0)) stopAt.set(0, pinned.get(0)); pos.push(pts[0]); arcs.push(arcOf(0)); }
+    pts.slice(1).forEach((p, j) => { pos.push(p); arcs.push(arcOf(j + 1)); }); if (pinned.has(cuts[c + 1])) stopAt.set(pos.length - 1, pinned.get(cuts[c + 1])); }
   if (pos.length < 2) fail("the traced path is too short; draw a longer line");
+  if (W) { // the camera follows a curve through the keys: where that curve cuts a corner into a wall, add a key from the line there
+    const onPlan = (sArc) => { let i = 1; while (i < planAcc.length - 1 && planAcc[i] < sArc) i++; const t = (sArc - planAcc[i - 1]) / Math.max(1e-9, planAcc[i] - planAcc[i - 1]); return plan[i - 1].map((v, c) => v + (plan[i][c] - v) * t); };
+    const cr = (a, b, c, d, u) => 0.5 * (2 * b + (-a + c) * u + (2 * a - 5 * b + 4 * c - d) * u * u + (-a + 3 * b - 3 * c + d) * u * u * u);
+    const minClear = Math.min(0.2, Number(D.clearance) * 0.5);
+    for (let it = 0; it < 5; it++) { const ins = [];
+      for (let i = 0; i < pos.length - 1; i++) { const [p0, p1, p2, p3] = [pos[Math.max(0, i - 1)], pos[i], pos[i + 1], pos[Math.min(pos.length - 1, i + 2)]];
+        for (let u = 0.1; u < 1; u += 0.1) { const k = W.idx([cr(p0[0], p1[0], p2[0], p3[0], u), cr(p0[1], p1[1], p2[1], p3[1], u)]); if (k < 0 || !W.walk[k] || W.clear[k] < minClear) { if (arcs[i + 1] - arcs[i] > 0.3) ins.push(i); break; } } }
+      if (!ins.length) break;
+      for (const i of ins.reverse()) { const sArc = (arcs[i] + arcs[i + 1]) / 2; pos.splice(i + 1, 0, onPlan(sArc)); arcs.splice(i + 1, 0, sArc); stopAt = new Map([...stopAt].map(([k, v]) => [k > i ? k + 1 : k, v])); }
+      report.corner_keys = (report.corner_keys || 0) + ins.length; } }
   const along = [0]; for (let i = 1; i < pos.length; i++) along.push(along[i - 1] + dist2(pos[i - 1], pos[i]));
   const zOf = (i) => (mode === "fly" ? pos[i][2] : camZ);
 

@@ -6,7 +6,7 @@
 //   scene: "path/or/url/to/scene.json" (BIMja render scene: `node skills/bimja/scripts/render_scene.mjs` in BIMja),
 //   look: "golden" | "daylight" | "showcase" | "overcast" | "night" | {base?, sun_az_deg, sun_el_deg, sun_strength, sun_color, sky:{hdri, sun_u, strength, tint}, exposure, agx_look},
 //   dressing: {ground_z, ground_rect, surfaces, context, trees, proc_trees, cypress, lights, rooms}   (presentation only, never model data)
-//   hide: {classes, name_regex}   elements left out of the picture, device: "auto" | "cpu" | "gpu" (auto uses a GPU when Blender finds one)
+//   hide: {classes, name_regex, ids}   elements left out of the picture, device: "auto" | "cpu" | "gpu" (auto uses a GPU when Blender finds one)
 //   output: {kind: "stills"|"video"|"panorama", width, height, fps, samples, quality: "draft"|"final"},
 //   shots: [...]  (studio/lib/shots.js)
 // }

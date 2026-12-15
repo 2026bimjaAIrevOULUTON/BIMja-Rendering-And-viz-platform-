@@ -25,9 +25,14 @@ Walk mode (default), at eye height (1.6 m) on the chosen floor:
    routed over the floor as close to your line as the walls allow, so a line drawn through a wall finds the nearest
    door or opening instead of zig-zagging. Loops where two stretches meet are cut out.
 3. Grid steps are straightened and the line is smoothed while it keeps 0.45 m from walls.
-4. Camera keys every 1.5 m. The camera looks ahead along the route (4 m, only as far as it can see) and slightly down;
+4. Camera keys every 1.5 m. The camera moves on a smooth curve through the keys; where that curve would cut a corner
+   into a wall, an extra key is added from the traced line (reported as `corner_keys`). The camera looks ahead along the route (4 m, only as far as it can see) and slightly down;
    near a stop it turns towards the stop's view.
 5. Timing: 1.2 m/s, slower where the view turns faster than 40 degrees per second, easing into and out of every stop.
+
+Doors the walk passes through are noted on the path (`open_doors`). The Blender render of that walkthrough leaves
+them out, and so does the viewer while the walkthrough plays, so the camera never ends up inside a door leaf. Other
+shots keep the doors.
 
 Fly mode is a drone line at a height above the floor (5 m/s, looking down 18 degrees), with no wall checks.
 

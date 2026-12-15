@@ -136,9 +136,11 @@ function stepMove(dt) {
 }
 
 // ---------------------------------------------------------------- viewpoints and walkthroughs (the Blender engine's own camera maths)
-let walkPath = null;
-function playPath(name, p) { walkPath = { shot: { kind: "path", duration: p.duration, ease: p.ease || "smooth", keys: p.keys }, start: performance.now() }; info(`Playing ${name} (${p.duration} s): the same camera the Blender render uses.`); }
-function stepWalk(now) { if (!walkPath) return false; const t = (now - walkPath.start) / 1000; const c = cameraAt(walkPath.shot, t); aim(c); if (t >= walkPath.shot.duration) walkPath = null; return true; }
+let walkPath = null; let doorsOut = null; // doors a sketched walk passes through are left out while it plays, as in the render
+async function doorsVisible(ids, on) { try { const loc = (await model.getLocalIdsByGuids(ids)).filter((n) => n !== null); if (loc.length) { await model.setVisible(loc, on); await fragments.update(true); } } catch (e) { console.warn("doors:", e); } }
+function playPath(name, p) { walkPath = { shot: { kind: "path", duration: p.duration, ease: p.ease || "smooth", keys: p.keys }, start: performance.now() }; info(`Playing ${name} (${p.duration} s): the same camera the Blender render uses.`);
+  if (doorsOut) { doorsVisible(doorsOut, true); doorsOut = null; } if (p.open_doors?.length && model?.getLocalIdsByGuids) { doorsOut = p.open_doors; doorsVisible(doorsOut, false); } }
+function stepWalk(now) { if (!walkPath) { if (doorsOut) { doorsVisible(doorsOut, true); doorsOut = null; } return false; } const t = (now - walkPath.start) / 1000; const c = cameraAt(walkPath.shot, t); aim(c); if (t >= walkPath.shot.duration) walkPath = null; return true; }
 function showViews() {
   const box = $("views"); box.textContent = ""; if (!viz) return;
   const btn = (label, fn) => { const b = document.createElement("button"); b.className = "btn quiet"; b.textContent = label; b.onclick = fn; box.append(b); };

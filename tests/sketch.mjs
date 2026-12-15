@@ -10,7 +10,7 @@ let n = 0; const box = (cls, name, x0, y0, z0, x1, y1, z1) => ({ id: `E${String(
 const scene = { format: "bimja-render-scene", version: 1, units: "m", up: "z", name: "Two rooms", levels: [{ id: "L0", name: "Ground floor", elevation: 0 }, { id: "L1", name: "Roof", elevation: 3000 }],
   elements: [box("IfcSlab", "floor", 0, 0, -0.2, 12, 8, 0), box("IfcRoof", "roof", 0, 0, 3, 12, 8, 3.2),
     box("IfcWall", "south", 0, 0, 0, 12, 0.2, 3), box("IfcWall", "north", 0, 7.8, 0, 12, 8, 3), box("IfcWall", "west", 0, 0, 0, 0.2, 8, 3), box("IfcWall", "east", 11.8, 0, 0, 12, 8, 3),
-    box("IfcWall", "middle a", 5.9, 0, 0, 6.1, 3, 3), box("IfcWall", "middle b", 5.9, 4.2, 0, 6.1, 8, 3)] }; // door 3.0 to 4.2 m
+    box("IfcWall", "middle a", 5.9, 0, 0, 6.1, 3, 3), box("IfcWall", "middle b", 5.9, 4.2, 0, 6.1, 8, 3), box("IfcDoor", "door leaf", 5.96, 3.05, 0, 6.04, 4.15, 2.1)] }; // door 3.0 to 4.2 m
 const doorY = [3, 4.2]; const crossesWall = (a, b) => { if ((a[0] - 6) * (b[0] - 6) > 0) return false; const t = (6 - a[0]) / (b[0] - a[0] || 1e-9); const y = a[1] + (b[1] - a[1]) * t; return y < doorY[0] || y > doorY[1]; };
 
 // 1. timing: holds, easing and turn-limited stretches
@@ -59,7 +59,10 @@ const pp = viz.loadProject(project).viz.paths.Paced; checkShot({ kind: "path", .
 const pre = await tool("viz_sketch_path", { project, name: "Through the door", points: [[2, 6], [10, 6]], save: false }); assert.equal(pre.saved, false); assert.ok(!viz.loadProject(project).viz.paths["Through the door"]);
 const saved = await tool("viz_sketch_path", { project, name: "Through the door", points: [[2, 6], [10, 6]], stops: ["Studio"] }); assert.ok(saved.saved && !saved.path, "keys stay in viz.json");
 const sp = viz.loadProject(project).viz.paths["Through the door"]; assert.equal(sp.source, "sketch"); assert.deepEqual(sp.sketch.points, [[2, 6], [10, 6]]); assert.equal(sp.floor_z, 0);
-const jobs = viz.renderJobs(project, { quality: "draft" }); assert.ok(Object.keys(jobs.jobs).some((k) => /Through/.test(k)), JSON.stringify(Object.keys(jobs.jobs)));
+const doorId = scene.elements.find((e) => e.ifc_class === "IfcDoor").id; assert.deepEqual(sp.open_doors, [doorId], "the door the walk passes through is noted");
+const ps = { kind: "path", duration: sp.duration, keys: sp.keys }; for (let t = 0.05; t <= sp.duration; t += 0.05) assert.ok(!crossesWall(cameraAt(ps, t - 0.05).pos, cameraAt(ps, t).pos), `the camera curve stays out of the wall at ${t.toFixed(2)} s`);
+const jobs = viz.renderJobs(project, { quality: "draft" }); const J = Object.fromEntries(Object.entries(jobs.jobs).map(([k, f]) => [k, JSON.parse(readFileSync(f, "utf8"))])); const wk = Object.keys(J).find((k) => /Through/.test(k)); assert.ok(wk, JSON.stringify(Object.keys(J)));
+assert.ok(J[wk].hide?.ids?.includes(doorId), "and left out of that walkthrough's render"); assert.ok(!Object.entries(J).filter(([k]) => k !== wk).some(([, j]) => j.hide?.ids?.includes(doorId)), "but not out of other shots");
 const moved = structuredClone(scene); moved.elements.find((e) => e.name === "middle b").parts[0].verts.forEach((v) => { if (v[1] === 4.2) v[1] = 5; }); // door now 3.0 to 5.0
 writeFileSync(join(dir, "rooms2.json"), JSON.stringify(moved)); const up = await viz.updateProject(project, join(dir, "rooms2.json"), { fragments: false, auto: false });
 assert.ok(up.sketches_retraced?.["Through the door"], JSON.stringify(up)); assert.ok(viz.loadProject(project).viz.paths.Paced, "agent paths are kept");
