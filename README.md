@@ -138,6 +138,7 @@ Tools:
 - **Rendering:** `render_start`, `render_status`, `render_wait`, `render_cancel`
 - **Cloud:** `render_cloud_start`, `render_cloud_status`
 - **Navisworks:** `navisworks_status`, `navisworks_selection`, `navisworks_viewpoints`, `navisworks_send_scene`, `navisworks_export_selection`, `navisworks_import`
+- **Navisworks' own renderer:** `navisworks_render_still`, `navisworks_render_video`, `navisworks_render_wait`, `navisworks_render_status`, `navisworks_render_cancel`, `navisworks_render_learn`, `navisworks_render_options` ([docs/NAVISWORKS-RENDER.md](docs/NAVISWORKS-RENDER.md))
 - **Viz projects:** `viz_project_update`, `viz_project`, `viz_find_elements`, `viz_set_material`, `viz_set_visibility`, `viz_set_viewpoint`, `viz_set_path`, `viz_set_section_box`, `viz_view_state`, `viz_render_jobs`
 
 ### Any agent, with or without MCP
@@ -175,7 +176,7 @@ bimja-render viz render <project> --state "Cut view" --quality draft
 
 Open `studio/fragments.html` to look at `model.frag` with its viewpoints, paths and section box in the browser.
 
-The format choice (why not DWFx or Datasmith), the API, security, and Windows build and install steps are in [docs/NAVISWORKS-BRIDGE.md](docs/NAVISWORKS-BRIDGE.md).
+The format choice (why not DWFx or Datasmith), the API, security, and Windows build and install steps are in [docs/NAVISWORKS-BRIDGE.md](docs/NAVISWORKS-BRIDGE.md). To have Navisworks itself render stills and walkthroughs with Autodesk Rendering, see [docs/NAVISWORKS-RENDER.md](docs/NAVISWORKS-RENDER.md).
 
 ## Hosted studio
 
