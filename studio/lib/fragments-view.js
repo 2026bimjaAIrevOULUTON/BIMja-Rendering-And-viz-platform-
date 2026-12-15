@@ -2,10 +2,11 @@
 // opens and moves smoothly in the browser. On top: a physical sky and sun with shadows, image-based light, ambient
 // occlusion and AgX tone mapping (Enscape / Twinmotion-style real-time look), the same presentation dressing the
 // Blender engine uses (ground, paving, trees, context massing), orbit / fly / walk navigation, the project's viewpoints
-// and walkthroughs, and recording: a camera path saved back to the project for a full Blender render, or a video file.
+// and walkthroughs, recording (a camera path saved back to the project for a full Blender render, or a video file),
+// sketch mode (draw a walkthrough over the floor plan), saving viewpoints and applying materials by clicking elements.
 //
 // Data comes from the PC agent (`bimja-render serve`, projects under ./projects or BIMJA_PROJECTS) or from files you
-// open. Loaded only by fragments.html (three r187). Browser-only, so not covered by `npm test`; see docs/REALTIME.md.
+// open. Loaded only by fragments.html (three r187). Browser-only, so not covered by `npm test`; see README (Heavy models) and docs/SKETCH-WALKTHROUGHS.md.
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { Sky } from "three/addons/objects/Sky.js";
@@ -179,8 +180,8 @@ function download(blob, name) { const a = document.createElement("a"); a.href = 
 async function listProjects() { if (!agent) return; try { const { projects } = await (await api("/projects")).json(); const sel = $("project");
     for (const p of projects.filter((p) => p.fragments)) { const o = document.createElement("option"); o.value = p.id; o.textContent = `${p.name} (${p.elements} elements)`; sel.append(o); }
     const want = new URLSearchParams(location.search).get("project"); if (want && projects.some((p) => p.id === want)) { sel.value = want; openProject(want); } } catch (e) { info(e.message); } }
-async function openProject(id) { projectId = id; try { const v = await (await api(`/projects/${encodeURIComponent(id)}/viz.json`)).json(); viz = v;
-    const buf = await (await api(`/projects/${encodeURIComponent(id)}/model.frag`)).arrayBuffer(); await openFrag(buf, id); useViz(v); } catch (e) { info(`Could not open ${id}: ${e.message}`); } }
+async function openProject(id) { projectId = id; sk.summary = null; $("skLevel").textContent = ""; try { const v = await (await api(`/projects/${encodeURIComponent(id)}/viz.json`)).json(); viz = v;
+    const buf = await (await api(`/projects/${encodeURIComponent(id)}/model.frag`)).arrayBuffer(); await openFrag(buf, id); useViz(v); await fillPresets(); await showMaterials(); } catch (e) { info(`Could not open ${id}: ${e.message}`); } }
 $("project").onchange = (e) => e.target.value && openProject(e.target.value);
 $("frag").onchange = async (e) => { const f = e.target.files[0]; if (!f) return; projectId = null; try { await openFrag(await f.arrayBuffer(), f.name); } catch (err) { info(`Could not open ${f.name}: ${err.message}`); } e.target.value = ""; };
 $("viz").onchange = async (e) => { const f = e.target.files[0]; if (!f) return; try { useViz(JSON.parse(await f.text())); info(`${Object.keys(viz.viewpoints || {}).length} viewpoints, ${Object.keys(viz.paths || {}).length} walkthroughs.`); } catch (err) { info(`Could not read ${f.name}: ${err.message}`); } e.target.value = ""; };
@@ -188,6 +189,94 @@ $("ifc").onchange = async (e) => { const f = e.target.files[0]; if (!f) return; 
   try { info(`Importing ${f.name} on this PC (geometry, Fragments, walkthroughs)...`); const t = performance.now(); const r = await (await api(`/projects/${encodeURIComponent(id)}/ifc?name=${encodeURIComponent(f.name.replace(/\.ifc$/i, ""))}`, { method: "POST", body: f })).json();
     info(`Imported in ${((performance.now() - t) / 1000).toFixed(1)} s: ${r.elements} elements, ${r.triangles} triangles, ${r.paths} walkthroughs.`); await openProject(id); } catch (err) { info(`Import failed: ${err.message}`); } e.target.value = ""; };
 $("mode").onchange = (e) => setMode(e.target.value); $("sun").oninput = (e) => setSun(Number(e.target.value)); $("quality").onchange = (e) => setQuality(e.target.value); $("cut").onchange = applySection;
+
+// ---------------------------------------------------------------- sketch mode: draw a walkthrough over the floor plan
+// The plan comes from the agent (GET plan.svg, cut at eye height); the line you draw goes to POST sketch, which traces it
+// into a timed camera path (src/sketch.js): the same tracing agents get through viz_sketch_path.
+const SVGNS = "http://www.w3.org/2000/svg"; const enc = encodeURIComponent;
+const sk = { pts: [], stops: [], traced: null, map: null, layer: null, down: false, summary: null };
+async function projectSummary() { if (!sk.summary && projectId) sk.summary = await (await api(`/projects/${enc(projectId)}/summary`)).json(); return sk.summary; }
+async function openSketch() {
+  if (!projectId || !agent) { info("Sketch mode needs a project on this PC: run `bimja-render serve`, open its link and pick a project."); return; }
+  $("sketch").hidden = false; const lv = $("skLevel");
+  if (!lv.options.length) { const s = await projectSummary(); for (const l of s.levels || []) { const o = document.createElement("option"); o.value = l.name; o.textContent = `${l.name}${typeof l.z === "number" ? ` (${l.z.toFixed(2)} m)` : ""}`; lv.append(o); }
+    if (!lv.options.length) lv.append(new Option("Ground floor", "")); }
+  await loadPlan();
+}
+async function loadPlan() {
+  try { const text = await (await api(`/projects/${enc(projectId)}/plan.svg?level=${enc($("skLevel").value)}`)).text();
+    const host = $("skPlan"); host.innerHTML = text; const svg = host.querySelector("svg"); const n = (k) => Number(svg.dataset[k]);
+    sk.map = { x0: n("x0"), ytop: n("ytop"), s: n("scale"), pad: n("pad"), svg }; sk.layer = document.createElementNS(SVGNS, "g"); svg.append(sk.layer); drawSketch();
+  } catch (e) { info(`Could not draw the plan: ${e.message}`); }
+}
+const toPx = ([x, y]) => [sk.map.pad + (x - sk.map.x0) * sk.map.s, sk.map.pad + (sk.map.ytop - y) * sk.map.s];
+function toM(e) { const { svg } = sk.map; const p = svg.createSVGPoint(); p.x = e.clientX; p.y = e.clientY; const q = p.matrixTransform(svg.getScreenCTM().inverse());
+  return [sk.map.x0 + (q.x - sk.map.pad) / sk.map.s, sk.map.ytop - (q.y - sk.map.pad) / sk.map.s].map((v) => Math.round(v * 100) / 100); }
+function el(tag, attrs, parent = sk.layer) { const e = document.createElementNS(SVGNS, tag); for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v); parent.append(e); return e; }
+function drawSketch() {
+  if (!sk.layer) return; sk.layer.textContent = ""; const line = (pts, attrs) => pts.length > 1 && el("polyline", { points: pts.map((p) => toPx(p).join(",")).join(" "), fill: "none", ...attrs });
+  line(sk.pts, { stroke: "#111", "stroke-width": 2, "stroke-dasharray": "6 4" });
+  if (sk.traced) line(sk.traced, { stroke: "#0a6cff", "stroke-width": 3.5, "stroke-linejoin": "round", opacity: 0.85 });
+  for (const s of sk.stops) { const [x, y] = toPx(s.at); el("circle", { cx: x, cy: y, r: 8, fill: "#fff", stroke: "#0a6cff", "stroke-width": 3 }); const t = el("text", { x: x + 11, y: y + 4, fill: "#0a6cff", "font-size": 12 }); t.textContent = `${s.viewpoint || "stop"} ${s.hold} s`; }
+  if (sk.pts.length) { const [x, y] = toPx(sk.pts[0]); el("circle", { cx: x, cy: y, r: 5, fill: "#111" }); }
+}
+$("skPlan").addEventListener("pointerdown", (e) => { if (!sk.map || e.button !== 0) return; const p = toM(e); sk.traced = null;
+  if (e.shiftKey) { // a stop: on a viewpoint arrow it is that viewpoint, elsewhere a point on the route
+    const near = Object.entries(viz?.viewpoints || {}).map(([n, v]) => ({ n, v, d: Math.hypot(v.pos[0] - p[0], v.pos[1] - p[1]) })).sort((a, b) => a.d - b.d)[0];
+    const hold = Number($("skHold").value) || 0; sk.stops.push(near && near.d < 1 ? { viewpoint: near.n, at: near.v.pos.slice(0, 2), hold } : { at: p, hold });
+    if (!sk.pts.length || Math.hypot(...sk.pts.at(-1).map((v, i) => v - p[i])) > 0.3) sk.pts.push(p); drawSketch(); return; }
+  sk.down = true; $("skPlan").setPointerCapture(e.pointerId); sk.pts.push(p); drawSketch(); });
+$("skPlan").addEventListener("pointermove", (e) => { if (!sk.down) return; const p = toM(e); const l = sk.pts.at(-1); if (Math.hypot(p[0] - l[0], p[1] - l[1]) >= 0.5) { sk.pts.push(p); drawSketch(); } });
+$("skPlan").addEventListener("pointerup", () => { sk.down = false; });
+function sketchBody(save) {
+  const speed = Number($("skSpeed").value); const name = ($("skName").value || "Sketched walk").trim().replace(/[^\w .()-]+/g, "-").slice(0, 60);
+  return { name, save, mode: $("skMode").value, level: $("skLevel").value || undefined, ...(speed > 0 ? { speed } : {}), points: sk.pts,
+    stops: sk.stops.map((s) => (s.viewpoint ? { viewpoint: s.viewpoint, hold: s.hold } : { at: s.at, hold: s.hold })) };
+}
+async function trace(save) {
+  if (sk.pts.length < 2 && sk.stops.length < 2) { info("Draw a route with two or more points first (or Shift-click two or more stops)."); return; }
+  try { const r = await (await api(`/projects/${enc(projectId)}/sketch`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(sketchBody(save)) })).json();
+    sk.traced = r.plan; drawSketch(); const w = r.report.warnings.length ? ` ${r.report.warnings.join(" ")}` : "";
+    info(`${r.name}: ${r.length_m} m, ${r.duration} s at ${r.report.average_speed} m/s, ${r.report.stops.length} stop(s), ${r.report.rerouted} stretch(es) routed round walls.${w}`);
+    if (save) { viz = await (await api(`/projects/${enc(projectId)}/viz.json`)).json(); showViews(); $("sketch").hidden = true; playPath(r.name, viz.paths[r.name]); }
+  } catch (e) { info(`Could not trace the sketch: ${e.message}`); }
+}
+$("sketchBtn").onclick = openSketch; $("skClose").onclick = () => { $("sketch").hidden = true; };
+$("skLevel").onchange = () => { sk.traced = null; loadPlan(); }; $("skPreview").onclick = () => trace(false); $("skSave").onclick = () => trace(true);
+$("skUndo").onclick = () => { const p = sk.pts.pop(); if (p) sk.stops = sk.stops.filter((s) => Math.hypot(s.at[0] - p[0], s.at[1] - p[1]) > 0.3); sk.traced = null; drawSketch(); };
+$("skClear").onclick = () => { sk.pts = []; sk.stops = []; sk.traced = null; drawSketch(); };
+
+// ---------------------------------------------------------------- viewpoints and materials from the viewer
+$("saveView").onclick = async () => {
+  const dir = camera.getWorldDirection(new THREE.Vector3()); const v = { pos: fromThree(camera.position), target: fromThree(camera.position.clone().addScaledVector(dir, 10)), fov: Math.round(camera.fov) };
+  const name = (prompt("Name for this viewpoint", `View ${Object.keys(viz?.viewpoints || {}).length + 1}`) || "").trim().replace(/[^\w .()-]+/g, "-").slice(0, 60); if (!name) return;
+  if (!projectId || !agent) { download(new Blob([JSON.stringify({ name, ...v }, null, 1)], { type: "application/json" }), `${name}.viewpoint.json`); return; }
+  try { await api(`/projects/${enc(projectId)}/viewpoints`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name, ...v }) });
+    viz = await (await api(`/projects/${enc(projectId)}/viz.json`)).json(); showViews(); info(`Saved viewpoint "${name}". It renders as a still with viz_render_jobs, and can be a stop in a sketched walkthrough.`); } catch (e) { info(`Could not save the viewpoint: ${e.message}`); }
+};
+async function fillPresets() { const sel = $("paint"); while (sel.options.length > 1) sel.remove(1); if (!projectId) return;
+  try { const s = await projectSummary(); for (const p of s.presets || []) sel.append(new Option(p, p)); sel.append(new Option("Remove material change", "-")); } catch {} }
+async function showMaterials() { // live preview of material rules made by id (in the viewer or by agents); other rules show in renders
+  if (!model?.getLocalIdsByGuids || !viz?.materials?.length) return;
+  for (const r of viz.materials) { const ids = r.select?.ids; if (!ids?.length || !r.material?.color) continue;
+    try { const local = (await model.getLocalIdsByGuids(ids)).filter((n) => n !== null); if (!local.length) continue; await model.setColor(local, new THREE.Color(r.material.color));
+      if (r.material.opacity < 1) await model.setOpacity(local, r.material.opacity); } catch (e) { console.warn("material preview:", e); } }
+  await fragments?.update(true); dirty();
+}
+let pick = null;
+canvas.addEventListener("pointerdown", (e) => { pick = [e.clientX, e.clientY]; }, true);
+canvas.addEventListener("pointerup", async (e) => {
+  const m = $("paint").value; if (!m || !pick || Math.hypot(e.clientX - pick[0], e.clientY - pick[1]) > 4 || !model) return;
+  if (!projectId || !agent) { info("Applying materials needs a project on this PC (bimja-render serve)."); return; }
+  try { const hit = await model.raycast({ camera, mouse: new THREE.Vector2(e.clientX, e.clientY), dom: canvas }); if (!hit) { info("Nothing under the pointer."); return; }
+    const [guid] = await model.getGuidsByLocalIds([hit.localId]); if (!guid) { info("This element has no IFC GlobalId, so it cannot take a material rule."); return; }
+    const body = m === "-" ? { select: { ids: [guid] }, clear: true } : { select: { ids: [guid] }, material: m };
+    const r = await (await api(`/projects/${enc(projectId)}/materials`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })).json();
+    if (m === "-") { await model.resetColor([hit.localId]); await model.resetOpacity?.([hit.localId]); info("Material change removed from that element."); }
+    else { await model.setColor([hit.localId], new THREE.Color(r.material.color)); if (r.material.opacity < 1) await model.setOpacity([hit.localId], r.material.opacity); info(`${m} applied to that element (${r.rules} material rule(s) in the project). Renders use it.`); }
+    viz = await (await api(`/projects/${enc(projectId)}/viz.json`)).json(); await fragments.update(true); dirty();
+  } catch (err) { info(`Could not apply the material: ${err.message}`); }
+});
 
 // ---------------------------------------------------------------- loop: render on change only, and measure
 let needs = true, forceFrames = false; function dirty() { needs = true; }

@@ -4,7 +4,7 @@
 import http from "node:http"; import { readFileSync, existsSync, statSync, createReadStream, mkdirSync, writeFileSync, readdirSync } from "node:fs";
 import { join, resolve, dirname, extname, normalize, sep } from "node:path"; import { fileURLToPath } from "node:url"; import { randomBytes, timingSafeEqual } from "node:crypto";
 import { detectEngines } from "./engines.js"; import { detectHardware } from "./hardware.js"; import { startJob, jobs, publicJob, cancelJob } from "./blender.js"; import { estimate, checkJob } from "./job.js";
-import { updateProject, projectSummary, editViz, setPath, renderJobs } from "./viz.js";
+import { updateProject, projectSummary, editViz, setPath, renderJobs, sketchProject, planProject, setViewpoint, setMaterial, clearMaterials, select } from "./viz.js";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), ".."); const STUDIO = join(ROOT, "studio");
 const PKG = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8"));
@@ -12,6 +12,7 @@ const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", "
 const ALLOWED_ORIGINS = [/^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/, /^https:\/\/2026bimjaairevouluton\.github\.io$/i, ...(process.env.BIMJA_RENDER_ORIGINS || "").split(",").filter(Boolean).map((o) => new RegExp(`^${o.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`))];
 
 const PROJECT = /^[\w][\w.-]{0,63}$/;
+const bad = (m) => { throw Object.assign(new Error(m), { code: "bad_arg" }); };
 const runningJobs = () => [...jobs.values()].filter((r) => ["starting", "rendering", "encoding"].includes(r.status)).length;
 
 export function createAgent({ port = 7788, host = "127.0.0.1", token = process.env.BIMJA_RENDER_TOKEN || randomBytes(18).toString("base64url"), outRoot = join(ROOT, "renders"), projectsRoot = process.env.BIMJA_PROJECTS || join(ROOT, "projects") } = {}) {
@@ -55,6 +56,16 @@ export function createAgent({ port = 7788, host = "127.0.0.1", token = process.e
       m = p.match(/^\/api\/projects\/([\w.-]+)\/paths$/); if (m && req.method === "POST") { // a walkthrough recorded in the viewer becomes a viz path Blender can render
         if (!PROJECT.test(m[1])) return send(res, 400, { error: "bad project id" }); const b = JSON.parse((await readBody(req, 4 * 1024 * 1024)).toString("utf8"));
         const out = editViz(join(projectsRoot, m[1]), (v) => { const r = setPath(v, b); v.paths[b.name].source = "viewer"; return r; }); return send(res, 200, out); }
+      m = p.match(/^\/api\/projects\/([\w.-]+)\/summary$/); if (m) return PROJECT.test(m[1]) ? send(res, 200, projectSummary(join(projectsRoot, m[1]))) : send(res, 400, { error: "bad project id" });
+      // sketch mode, viewpoints and materials from the viewer (the same edits the agent tools make)
+      m = p.match(/^\/api\/projects\/([\w.-]+)\/plan\.svg$/); if (m) { if (!PROJECT.test(m[1])) return send(res, 400, { error: "bad project id" }); const q = url.searchParams; const num = (k) => (q.get(k) === null || q.get(k) === "" ? undefined : Number(q.get(k)));
+        const r = planProject(join(projectsRoot, m[1]), { level: q.get("level") || undefined, floor_z: num("floor_z"), eye_height: num("eye_height"), paths: q.get("paths") ? q.get("paths").split("|") : undefined });
+        const body = Buffer.from(r.svg); res.writeHead(200, { "Content-Type": "image/svg+xml", "Content-Length": body.length, "Cache-Control": "no-store" }); return res.end(body); }
+      m = p.match(/^\/api\/projects\/([\w.-]+)\/(sketch|viewpoints|materials)$/); if (m && req.method === "POST") { if (!PROJECT.test(m[1])) return send(res, 400, { error: "bad project id" });
+        const dir = join(projectsRoot, m[1]); const b = JSON.parse((await readBody(req, 1024 * 1024)).toString("utf8") || "{}");
+        if (m[2] === "sketch") return send(res, 200, sketchProject(dir, b));
+        if (m[2] === "viewpoints") return send(res, 200, editViz(dir, (v, scene) => setViewpoint(v, scene, b)));
+        return send(res, 200, editViz(dir, (v, scene) => (b.clear ? { removed_rules: clearMaterials(v, b.select) } : { material: setMaterial(v, b.select && typeof b.select === "object" ? b.select : bad("select is required, e.g. {ids: [...]}"), b.material ?? bad("material is required")), elements: select(scene, b.select).length, rules: v.materials.length }))); }
       m = p.match(/^\/api\/projects\/([\w.-]+)\/render-jobs$/); if (m && req.method === "POST") { if (!PROJECT.test(m[1])) return send(res, 400, { error: "bad project id" });
         const b = JSON.parse((await readBody(req, 1024 * 1024)).toString("utf8") || "{}"); return send(res, 200, renderJobs(join(projectsRoot, m[1]), b)); }
       m = p.match(/^\/api\/files\/([\w.-]+)\/(.+)$/); if (m) { const r = jobs.get(m[1]); const f = r && fileUnder(r.dir, decodeURIComponent(m[2]));

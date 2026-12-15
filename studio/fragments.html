@@ -17,6 +17,11 @@
   #hud { position: fixed; right: 12px; bottom: 12px; z-index: 2; margin: 0; font: 12px/1.45 ui-monospace, Menlo, Consolas, monospace; background: rgba(15, 20, 28, .72); color: #e8edf3; padding: 8px 10px; border-radius: 8px; min-width: 220px; white-space: pre; }
   #help { position: fixed; right: 12px; top: 64px; z-index: 2; font-size: 12px; background: rgba(255, 255, 255, .9); padding: 8px 10px; border-radius: 8px; max-width: 260px; }
   .rec { background: #c62828 !important; color: #fff !important; }
+  #sketch { position: fixed; left: 12px; top: 64px; bottom: 64px; width: min(760px, calc(100vw - 24px)); z-index: 3; background: #fff; border-radius: 10px; box-shadow: 0 8px 30px rgba(0, 0, 0, .25); display: flex; flex-direction: column; }
+  #sketch .row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 8px 10px; border-bottom: 1px solid #e3e7ec; font-size: 13px; }
+  #sketch .row input[type=number] { width: 64px; } #sketch .row input[type=text] { width: 150px; }
+  #skPlan { flex: 1; overflow: auto; cursor: crosshair; touch-action: none; } #skPlan svg { display: block; }
+  #skNote { margin: 0; padding: 6px 10px; font-size: 12px; color: #4a5560; border-top: 1px solid #e3e7ec; }
 </style>
 </head>
 <body>
@@ -30,13 +35,28 @@
   <label class="hint" title="Time of day">Sun <input type="range" id="sun" min="6" max="19" step="0.25" value="10.5"></label>
   <select id="quality" title="Look"><option value="high">High (shadows + AO)</option><option value="medium">Medium (shadows)</option><option value="fast">Fast (heavy models)</option></select>
   <label class="hint"><input type="checkbox" id="cut" checked> Section box</label>
+  <button class="btn quiet" id="sketchBtn" title="Draw a walkthrough over the floor plan; BIMja traces it into a smooth camera path">Sketch path</button>
+  <button class="btn quiet" id="saveView" title="Save this camera as a named viewpoint (rendered as a still)">Save view</button>
+  <select id="paint" title="Pick a material, then click elements in the model to apply it"><option value="">Apply material...</option></select>
   <button class="btn quiet" id="recPath" title="Record the camera as a walkthrough path for Blender">Record path</button>
   <button class="btn quiet" id="recVideo" title="Record what you see as a video file">Record video</button>
   <button class="btn quiet" id="shot">Screenshot</button>
   <a class="btn quiet" href="./">Studio</a>
   <p class="hint" id="info">Pick a project, or open a model.frag with its viz.json.</p>
 </div>
-<div id="help">Fly / walk: <b>W A S D</b> move, <b>Q E</b> down / up, <b>Shift</b> faster, drag to look. Orbit: drag to turn, right-drag to pan, scroll to zoom. <b>H</b> hides this.</div>
+<div id="help">Apply material: pick one in the list, then click elements. Fly / walk: <b>W A S D</b> move, <b>Q E</b> down / up, <b>Shift</b> faster, drag to look. Orbit: drag to turn, right-drag to pan, scroll to zoom. <b>H</b> hides this.</div>
+<div id="sketch" hidden>
+  <div class="row"><strong>Sketch a walkthrough</strong>
+    <label>Floor <select id="skLevel"></select></label>
+    <label>Mode <select id="skMode"><option value="walk">Walk (eye height)</option><option value="fly">Fly (drone)</option></select></label>
+    <label>Speed <input type="number" id="skSpeed" min="0.2" max="40" step="0.1" placeholder="auto"> m/s</label>
+    <label>Hold at stops <input type="number" id="skHold" min="0" max="60" step="0.5" value="3"> s</label></div>
+  <div class="row"><input type="text" id="skName" value="Sketched walk" title="Name of the walkthrough">
+    <button class="btn quiet" id="skUndo">Undo</button><button class="btn quiet" id="skClear">Clear</button>
+    <button class="btn quiet" id="skPreview">Trace</button><button class="btn" id="skSave">Save and play</button><button class="btn quiet" id="skClose">Close</button></div>
+  <div id="skPlan"></div>
+  <p id="skNote">Drag or click on the plan to draw the route. Shift-click adds a stop where the camera slows, holds and moves on (on a viewpoint arrow it uses that view). Trace shows the camera path; walls are avoided and doors found for you.</p>
+</div>
 <div id="views"></div>
 <pre id="hud">no model</pre>
 <canvas id="view"></canvas>

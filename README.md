@@ -121,6 +121,8 @@ The import works out the presentation for you from the model: Hero, Aerial and E
 
 In the viewer (`fragments.html`): **Orbit / Fly / Walk** (W A S D to move, Q E up and down, Shift faster, drag to look), the time-of-day slider moves the sun and sky, **Record path** saves a camera move back to the project as a walkthrough Blender can render, and **Record video** saves what you see as a video file. The HUD shows frame rate, draw calls and triangles.
 
+**Sketch path** opens the floor plan: draw a rough route (Shift-click for stops where the camera slows, holds and moves on) and BIMja traces it into a smooth walkthrough that keeps clear of walls, finds the doors, looks ahead and slows through turns. **Save view** saves the camera as a viewpoint, and **Apply material** paints a preset onto the elements you click. Agents do the same with `viz_plan` and `viz_sketch_path`. Details: [docs/SKETCH-WALKTHROUGHS.md](docs/SKETCH-WALKTHROUGHS.md).
+
 ### Command line
 
 ```bash
@@ -224,9 +226,10 @@ Browser renders work in the hosted studio. For Blender renders, the hosted studi
 | `src/viz.js` | Viz projects: selectors, material presets, viewpoints, paths, section box, view states, render jobs |
 | `src/glb.js`, `src/ifc.js`, `src/fragments.js` | GLB reader and writer, IFC4 writer, Fragments conversion (optional packages) |
 | `navisworks/` | Navisworks add-in (C#, .NET Framework 4.8) and its tests |
-| `studio/fragments.html`, `studio/lib/fragments-view.js` | Real-time viewer for Fragments: sky and sun shadows, AO, dressing, orbit / fly / walk, viewpoints and paths, section box, path and video recording |
+| `studio/fragments.html`, `studio/lib/fragments-view.js` | Real-time viewer for Fragments: sky and sun shadows, AO, dressing, orbit / fly / walk, viewpoints and paths, section box, path and video recording, sketch mode, save viewpoint, click to apply materials |
 | `src/ifc-import.js` | IFC2x3 / IFC4 to render scene (web-ifc): geometry, materials, storeys, GlobalIds |
 | `src/walkthrough.js`, `src/dressing.js` | Auto viewpoints and walkthroughs (free-space grid, eye-height routes), trees, paving, context massing, interior lights, hide list |
+| `src/sketch.js`, `src/plan.js` | Sketched walkthroughs (trace a drawn route round walls and through doors, stops, pacing) and the floor plan drawing |
 | `scripts/setup.mjs` | Installs and checks the stack before building (`npm run setup`) |
 | `skills/bimja-render/` | Skill for Claude and other agents |
 
@@ -236,7 +239,7 @@ This is version 0.1.
 
 - **Interactive output** is a standalone HTML viewer. A packaged desktop app (.exe) is planned, wrapping the same viewer.
 - **Browser renders** are realtime rasterised previews.
-- **Path tracing** happens in Blender. On a 2-core CPU, a 1280 × 720 draft frame takes about 15–20 s; on a 4-core cloud CPU a 960 × 540 draft frame of a 1,250-element building takes about 14 s. A GPU is typically 5–20 times faster, and the worker uses one (OptiX, CUDA, HIP, oneAPI or Metal) when Blender finds it.
+- **Path tracing** happens in Blender. On a 2-core CPU, a 1280 × 720 draft frame takes about 15–20 s; on a 4-core cloud CPU a 960 × 540 draft frame of a mid-size building takes about 15 s. A GPU is typically 5–20 times faster, and the worker uses one (OptiX, CUDA, HIP, oneAPI or Metal) when Blender finds it.
 - **Look compared with Lumion, Twinmotion and Enscape**: the Cycles output is physically lit and comparable in light quality, but the scene dressing is procedural (simple trees, white massing, no people, cars or furniture libraries) and materials come from the model's own colours plus presets. Asset libraries are the main gap.
 - **Real-time viewer** has not yet been measured on a desktop GPU; its frame rate depends on the PC.
 - **Navisworks add-in** is built and tested without Navisworks. It has not yet been run inside Navisworks; see [what has been tested](docs/NAVISWORKS-BRIDGE.md#what-has-and-has-not-been-tested).

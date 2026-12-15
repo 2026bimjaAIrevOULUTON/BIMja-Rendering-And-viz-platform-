@@ -11,7 +11,8 @@
 //   <project>/renders/<state>/     the scene with the edits applied, and the render jobs made from it
 //
 // Every function here is plain data in, plain data out, so the MCP tools, the CLI and tests share it. MIT licence.
-import { readFileSync, writeFileSync, existsSync, mkdirSync, copyFileSync, rmSync } from "node:fs"; import { join, resolve } from "node:path";
+import { traceSketch, timeKeys } from "./sketch.js"; import { planSvg } from "./plan.js";
+import { readFileSync, writeFileSync, existsSync, mkdirSync, copyFileSync, rmSync } from "node:fs"; import { join, resolve, dirname } from "node:path";
 import { readExport, importExport, viewpointCamera } from "./navisworks.js"; import { checkJob, estimate, LOOKS } from "./job.js";
 import { ifcToScene } from "./ifc-import.js"; import { fragmentsAvailable, ifcToFragments } from "./fragments.js";
 import { autoWalkthrough } from "./walkthrough.js"; import { autoDressing, autoHide, interiorLights } from "./dressing.js";
@@ -140,6 +141,9 @@ export async function updateProject(dir, from, { name, materials = "model", frag
     if (!viz.hide || viz.hide.source === "auto") { const h = autoHide(scene); delete h.count; viz.hide = { ...h, source: "auto" }; }
     result.auto = { viewpoints: Object.keys(w.viewpoints), paths: Object.fromEntries(Object.entries(w.paths).map(([k, v]) => [k, `${v.duration} s`])), notes: w.notes };
   }
+  // sketched walkthroughs follow the model: traced again on the new geometry (the old path stays if the sketch no longer traces)
+  const retraced = {}; for (const [k, v] of Object.entries(viz.paths)) if (v.source === "sketch" && v.sketch) { try { retraced[k] = setSketchPath(viz, scene, { name: k, ...v.sketch }).duration; } catch (e) { retraced[k] = `kept the old path: ${e.message}`; } }
+  if (Object.keys(retraced).length) result.sketches_retraced = retraced;
   const change = before ? { added: now.filter((id) => !before.has(id)).length, removed: [...before].filter((id) => !nowSet.has(id)).length, kept: now.filter((id) => before.has(id)).length } : { added: now.length, removed: 0, kept: 0 };
   const project = existsSync(p.project) ? JSON.parse(readFileSync(p.project, "utf8")) : { format: PROJECT_FORMAT, version: 1, name: name || scene.project?.name || "model", created_at: new Date().toISOString(), updates: [] };
   if (name) project.name = name;
@@ -148,7 +152,7 @@ export async function updateProject(dir, from, { name, materials = "model", frag
   const missing = viz.materials.concat(viz.visibility).filter((r) => r.select?.ids && !r.select.ids.some((id) => nowSet.has(String(id)))).length;
   const warnings = [...(result.warnings || [])]; if (missing) warnings.push(`${missing} viz rule(s) name element ids that are no longer in the model`);
   return { project: p.dir, update: before ? "updated" : "created", ...change, elements: now.length, triangles: result.triangles, fragments: result.fragments || null, ifc: result.ifc || null,
-    viewpoints: Object.keys(viz.viewpoints).length, paths: Object.keys(viz.paths).length, auto: result.auto || null, warnings, kept_edits: "materials, visibility, section box, view states and agent viewpoints in viz.json" };
+    viewpoints: Object.keys(viz.viewpoints).length, paths: Object.keys(viz.paths).length, auto: result.auto || null, sketches_retraced: result.sketches_retraced || null, warnings, kept_edits: "materials, visibility, section box, view states and agent viewpoints in viz.json" };
 }
 
 // ---------------------------------------------------------------- edits (all change a viz object in place)
@@ -193,16 +197,46 @@ export function setViewpoint(viz, scene, { name, pos, target, fov, from, look_at
   viz.viewpoints[name] = { pos: v3(P), target: v3(T), fov: r3(F), source: "agent" }; return { name, ...viz.viewpoints[name] };
 }
 
-/** A walkthrough path through viewpoint names and/or cameras {pos, target, fov}. Duration comes from speed (m/s) unless given. */
-export function setPath(viz, { name, keys, speed = 1.4, duration, ease = "smooth" } = {}) {
+/**
+ * A walkthrough path through viewpoint names and/or cameras {pos, target, fov}. Duration comes from speed (m/s) unless
+ * given. A key can also be {viewpoint: name, hold: s} or carry hold: s; with any hold, or pace: true, the keys are timed
+ * (steady speed, slower through turns at turn_rate degrees/s, pauses on the holds) instead of spread evenly.
+ */
+export function setPath(viz, { name, keys, speed = 1.4, duration, ease = "smooth", pace, turn_rate = 40 } = {}) {
   checkName(name, "path"); if (!Array.isArray(keys) || keys.length < 2) fail("a path needs two or more keys (viewpoint names or {pos, target, fov})");
-  const cams = keys.map((k, i) => (typeof k === "string" ? viz.viewpoints[k] || fail(`key ${i}: no viewpoint ${k}`) : { pos: vec(k.pos, `key ${i} pos`), target: vec(k.target, `key ${i} target`), fov: k.fov ?? 50 }));
+  const holds = keys.map((k, i) => { const h = k && typeof k === "object" ? k.hold : undefined; if (h !== undefined && !(Number(h) >= 0 && Number(h) <= 120)) fail(`key ${i}: hold is seconds (0 to 120)`); return Number(h) || 0; });
+  const named = (k) => (typeof k === "string" ? k : k && typeof k === "object" && typeof k.viewpoint === "string" ? k.viewpoint : null);
+  const cams = keys.map((k, i) => (named(k) ? viz.viewpoints[named(k)] || fail(`key ${i}: no viewpoint ${named(k)}`) : { pos: vec(k?.pos, `key ${i} pos`), target: vec(k?.target, `key ${i} target`), fov: k.fov ?? 50 }));
   let dist = 0; for (let i = 1; i < cams.length; i++) dist += Math.hypot(...[0, 1, 2].map((c) => cams[i].pos[c] - cams[i - 1].pos[c]));
+  const from = keys.map(named).filter(Boolean);
+  if (pace || holds.some((h) => h > 0)) { // timed keys: the flow between viewpoints
+    let T = timeKeys(cams, { speed, turn_rate, holds });
+    if (duration !== undefined) { if (!(duration > 0 && duration <= 600)) fail("duration must be 0 to 600 seconds"); const hold = holds.reduce((a, b) => a + b, 0); const move = T.duration - hold; if (duration <= hold + 0.5) fail(`duration must be longer than the holds (${hold} s)`);
+      const k = (duration - hold) / move; let t = 0, prev = 0; T = { duration: r3(duration), keys: T.keys.map((key, i) => { if (i) t += (key.t - prev) * k; prev = key.t + (key.hold || 0); const out = { ...key, t: r3(t) }; t += key.hold || 0; return out; }) }; }
+    if (T.duration > 600) fail(`this pace makes a ${T.duration} s walk; the limit is 600 s (raise speed or give duration)`);
+    viz.paths[name] = { keys: T.keys, duration: T.duration, ease, from_viewpoints: from, source: "agent" };
+    return { name, duration: T.duration, length_m: r3(dist), keys: cams.length, timed: true, holds: holds.filter((h) => h > 0).length };
+  }
   const d = duration ?? Math.round(Math.min(600, Math.max(dist / speed, 2 * (cams.length - 1), 3)) * 10) / 10;
   if (!(d > 0 && d <= 600)) fail("duration must be 0 to 600 seconds");
-  viz.paths[name] = { keys: cams.map((c) => ({ pos: v3(c.pos), target: v3(c.target), fov: r3(c.fov) })), duration: d, ease, from_viewpoints: keys.filter((k) => typeof k === "string"), source: "agent" };
+  viz.paths[name] = { keys: cams.map((c) => ({ pos: v3(c.pos), target: v3(c.target), fov: r3(c.fov) })), duration: d, ease, from_viewpoints: from, source: "agent" };
   return { name, duration: d, length_m: r3(dist), keys: cams.length };
 }
+
+/**
+ * A walkthrough from a sketch: a rough line over the plan (and/or stops at viewpoints) traced into a camera path that
+ * keeps clear of walls, goes through doors, glides, looks ahead and pauses at the stops (src/sketch.js). The sketch is
+ * kept with the path, so the path is traced again when the model is updated. save: false only traces (a preview).
+ */
+export function setSketchPath(viz, scene, { name, save = true, ...opts } = {}) {
+  checkName(name, "path"); const r = traceSketch(scene, opts, viz.viewpoints);
+  if (r.duration > 600) fail(`this sketch makes a ${r.duration} s walk; the limit is 600 s (raise speed or shorten the line)`);
+  const sketch = Object.fromEntries(Object.entries(opts).filter(([k, v]) => v !== undefined && SKETCH_KEYS.includes(k)));
+  const path = { keys: r.keys, duration: r.duration, ease: "smooth", source: "sketch", sketch, length_m: r.report.length_m, ...(opts.mode !== "fly" && r.report.indoors_share > 0.6 ? { floor_z: r.report.floor_z } : {}) };
+  if (save) viz.paths[name] = path;
+  return { name, saved: !!save, duration: r.duration, length_m: r.report.length_m, keys: r.keys.length, report: r.report, plan: r.plan, path };
+}
+const SKETCH_KEYS = ["points", "mode", "level", "floor_z", "eye_height", "height", "speed", "turn_rate", "key_spacing", "look_ahead", "pitch_deg", "fov", "clearance", "smoothing", "stops", "look_at"];
 
 /** Section box: {min, max}, or around a selection with padding (m), or {clear:true}. */
 export function setSectionBox(viz, scene, { min, max, around, padding = 0.5, clear } = {}) {
@@ -318,5 +352,21 @@ export function projectSummary(dir) {
   return { project: P.paths.dir, name: P.project.name, elements: P.scene.elements.length, bbox: b && v3(b), by_class: by("ifc_class"), by_category: by("category"), by_discipline: by("discipline"),
     last_update: (P.project.updates || []).slice(-1)[0] || null, fragments: existsSync(join(P.paths.dir, "model.frag")) ? join(P.paths.dir, "model.frag") : null,
     viz: { materials: P.viz.materials, visibility: P.viz.visibility, section_box: P.viz.section_box, look: P.viz.look, viewpoints: Object.keys(P.viz.viewpoints), paths: Object.fromEntries(Object.entries(P.viz.paths).map(([k, v]) => [k, { duration: v.duration, keys: v.keys.length, source: v.source }])), view_states: Object.keys(P.viz.view_states) },
-    presets: Object.keys(MATERIAL_PRESETS) };
+    levels: (P.scene.levels || []).map((l) => ({ name: l.name || l.id, z: l.z ?? (typeof l.elevation === "number" ? l.elevation / 1000 : null) })), presets: Object.keys(MATERIAL_PRESETS) };
+}
+
+/**
+ * Trace a sketch in a project (see src/sketch.js). save: false only previews it (nothing is written). The answer leaves
+ * the camera keys out (they are in viz.json once saved) and keeps the traced plan line for drawing.
+ */
+export function sketchProject(dir, args = {}) {
+  const P = loadProject(dir); const r = setSketchPath(P.viz, P.scene, args); if (r.saved) saveViz(P.paths.dir, P.viz);
+  const { path, ...out } = r; return out;
+}
+
+/** Plan drawing (SVG) of one floor of a project, with its viewpoints and paths; written to out when given. */
+export function planProject(dir, { out, ...opts } = {}) {
+  const P = loadProject(dir); const r = planSvg(P.scene, P.viz, opts);
+  if (out) { mkdirSync(dirname(resolve(out)), { recursive: true }); writeFileSync(out, r.svg); const { svg, ...rest } = r; return { file: out, ...rest }; }
+  return r;
 }

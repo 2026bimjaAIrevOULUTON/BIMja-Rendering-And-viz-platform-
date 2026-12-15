@@ -4,7 +4,9 @@
 //
 // shot kinds
 //   still     {kind:"still", name, pos:[x,y,z], target:[x,y,z], fov?:40}
-//   path      {kind:"path", name, duration:s, keys:[{pos, target, fov?}, ...], ease?:"smooth"|"linear"}  (Catmull-Rom through keys)
+//   path      {kind:"path", name, duration:s, keys:[{pos, target, fov?, t?, hold?}, ...], ease?:"smooth"|"linear"}  (Catmull-Rom through keys)
+//             keys spread evenly over the duration; or timed: every key has t (seconds it is reached) and hold (seconds it
+//             stays), so a walk keeps a steady pace, slows into a stop, pauses at a viewpoint and moves on
 //   orbit     {kind:"orbit", name, duration:s, center:[x,y,z], radius, height, from_deg, to_deg, fov?, radius_to?, height_to?}
 //   panorama  {kind:"panorama", name, pos:[x,y,z], look_deg?:90}  (360 x 180 equirectangular at pos)
 
@@ -28,15 +30,33 @@ export function checkShot(s, i = 0) {
   if (s.kind === "still") { if (!isV3(s.pos) || !isV3(s.target)) bad("still needs pos and target [x, y, z]"); }
   if (s.kind === "panorama") { if (!isV3(s.pos)) bad("panorama needs pos [x, y, z]"); }
   if (s.kind === "path" || s.kind === "orbit") { if (!(s.duration > 0 && s.duration <= 600)) bad("duration in seconds (0-600]"); }
-  if (s.kind === "path") { if (!Array.isArray(s.keys) || s.keys.length < 2) bad("path needs at least 2 keys"); s.keys.forEach((k, j) => { if (!isV3(k.pos) || !isV3(k.target)) bad(`keys[${j}] needs pos and target`); }); }
+  if (s.kind === "path") { if (!Array.isArray(s.keys) || s.keys.length < 2) bad("path needs at least 2 keys"); s.keys.forEach((k, j) => { if (!isV3(k.pos) || !isV3(k.target)) bad(`keys[${j}] needs pos and target`); if (k.hold != null && !(k.hold >= 0)) bad(`keys[${j}].hold is seconds (0 or more)`); });
+    if (s.keys.some((k) => k.t != null)) { if (!timed(s)) bad("timed path: every key needs t (seconds), starting at 0 and rising"); const k = s.keys[s.keys.length - 1]; if (k.t + (k.hold || 0) > s.duration + 0.01) bad("timed path: the last key's t + hold is past the duration"); } }
   if (s.kind === "orbit") { if (!isV3(s.center) || !(s.radius > 0) || !Number.isFinite(s.height) || !Number.isFinite(s.from_deg) || !Number.isFinite(s.to_deg)) bad("orbit needs center, radius, height, from_deg, to_deg"); }
   return s;
+}
+
+/** True when a path's keys carry their own times (t, hold). */
+export function timed(s) { const K = s.keys || []; return K.length > 1 && K.every((k) => Number.isFinite(k.t)) && K[0].t >= 0 && K.every((k, i) => i === 0 || k.t > K[i - 1].t + (K[i - 1].hold || 0) - 1e-9); }
+// From rest: u^2 (2 - u) leaves a stop slowly and joins the steady pace (slope 1); into rest is its mirror.
+const easeFrom = (u) => u * u * (2 - u), easeInto = (u) => 1 - easeFrom(1 - u);
+function timedAt(s, t) {
+  const K = s.keys, n = K.length, fov = (k) => k.fov ?? s.fov ?? 40; const hold = (i) => K[i].hold || 0; const lin = s.ease === "linear";
+  if (t <= K[0].t + hold(0)) return { pos: K[0].pos.slice(), target: K[0].target.slice(), fov: fov(K[0]) };
+  let i = 0; while (i < n - 1 && t >= K[i + 1].t) i++;
+  if (i === n - 1 || t <= K[i].t + hold(i)) return { pos: K[i].pos.slice(), target: K[i].target.slice(), fov: fov(K[i]) };
+  const a = K[i].t + hold(i), b = K[i + 1].t; let u = (t - a) / Math.max(1e-9, b - a);
+  const stopA = hold(i) > 0 || (i === 0 && !lin), stopB = hold(i + 1) > 0 || (i + 1 === n - 1 && !lin);
+  u = stopA && stopB ? smooth(u) : stopA ? easeFrom(u) : stopB ? easeInto(u) : u;
+  const seg = (pts) => { const P = (k) => pts[Math.max(0, Math.min(n - 1, k))]; return [0, 1, 2].map((c) => cr(P(i - 1)[c], P(i)[c], P(i + 1)[c], P(i + 2)[c], u)); };
+  return { pos: seg(K.map((k) => k.pos)), target: seg(K.map((k) => k.target)), fov: lerp(fov(K[i]), fov(K[i + 1]), u) };
 }
 
 /** Camera at time t (seconds) in a moving shot, or the shot's single camera. */
 export function cameraAt(s, t = 0) {
   if (s.kind === "still") return { pos: s.pos, target: s.target, fov: s.fov ?? 40 };
   if (s.kind === "panorama") { const a = ((s.look_deg ?? 90) * Math.PI) / 180; return { pos: s.pos, target: [s.pos[0] + Math.cos(a), s.pos[1] + Math.sin(a), s.pos[2]], fov: 90, panorama: true }; }
+  if (s.kind === "path" && timed(s)) return timedAt(s, Math.min(s.duration, Math.max(0, t)));
   const raw = Math.min(1, Math.max(0, t / s.duration)); const u = s.ease === "linear" ? raw : smooth(raw);
   if (s.kind === "orbit") {
     const a = (lerp(s.from_deg, s.to_deg, u) * Math.PI) / 180, r = lerp(s.radius, s.radius_to ?? s.radius, u), h = lerp(s.height, s.height_to ?? s.height, u);
