@@ -17,9 +17,9 @@ static class Program
     {
         var dir = args.Length > 0 ? args[0] : Path.Combine(Path.GetTempPath(), "bimja-nw-tests");
         Directory.CreateDirectory(dir);
-        JsonTests(); MatrixTests(); BuildTests(); var glb = GlbTests(dir); FileTests(dir); ProjectTests(dir); ServerTests();
+        JsonTests(); MatrixTests(); BuildTests(); var glb = GlbTests(dir); FileTests(dir); ProjectTests(dir); ServerTests(); failures += RenderTests.Run(dir);
         if (failures > 0) { Console.Error.WriteLine($"{failures} check(s) failed"); return 1; }
-        Console.WriteLine($"navisworks core OK: json, matrices, weld, glb ({new FileInfo(glb).Length} bytes at {glb}), bridge file, project links, converter, local API");
+        Console.WriteLine($"navisworks core OK: json, matrices, weld, glb ({new FileInfo(glb).Length} bytes at {glb}), bridge file, project links, converter, local API, render jobs");
         return 0;
     }
 

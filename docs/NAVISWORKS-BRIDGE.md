@@ -129,6 +129,7 @@ Source: `navisworks/src/` (C#, .NET Framework 4.8, x64). It is MIT, like the res
 
 - **BIMja: Connect** starts the local API, asks for a project folder (default `Documents\BIMja\projects\<model name>`), remembers it for this model in `%LOCALAPPDATA%\BIMja\navisworks-projects.json`, and copies the project path and an `mcpServers` snippet to the clipboard.
 - **BIMja: Send / Update scene** exports the selection to `<project>\source\`. If it finds the BIMja Render command line (`BIMJA_RENDER_CLI`, or `bimja-render` on PATH after `npm link`), it runs `viz update` itself and shows a summary. If not, it says to ask the agent to run `viz_project_update`.
+- **BIMja: Render view** renders the view on screen with Navisworks' own renderer. Rendering is covered in [NAVISWORKS-RENDER.md](NAVISWORKS-RENDER.md), with its `/api/render` endpoints.
 - **The local API** starts with Navisworks and stops when it closes.
 
 | Endpoint | Does |

@@ -4,7 +4,7 @@ import { createInterface } from "node:readline"; import { readFileSync, writeFil
 import { detectEngines } from "./engines.js"; import { startJob, jobs, publicJob, cancelJob, waitJob } from "./blender.js"; import { checkJob, estimate, LOOKS } from "./job.js";
 import { autoShots, viewsFor } from "../studio/lib/shots.js"; import { chooseRenderTarget, RULES, ROUTING } from "../studio/lib/device.js"; import { detectHardware } from "./hardware.js"; import { cloudStart, cloudStatus } from "./cloud.js";
 import { navisworksStatus, bridgeCall, viewpointsToShots, exportSelection, importExport } from "./navisworks.js";
-import * as viz from "./viz.js";
+import * as viz from "./viz.js"; import { NAVISWORKS_RENDER_TOOLS } from "./navisworks-render.js";
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), ".."); const PKG = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8"));
 
 export function sceneBBox(file) { const s = JSON.parse(readFileSync(file, "utf8")); const b = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
@@ -61,6 +61,7 @@ export const TOOLS = [
     run: (a) => viz.editViz(a.project, (v) => a.action === "save" ? viz.saveViewState(v, a) : a.action === "apply" ? (viz.applyViewState(v, a.name), { applied: a.name }) : a.action === "remove" ? viz.removeNamed(v, a.kind || "view_state", a.name) : a.action === "look" ? (LOOKS[a.look] ? (v.look = a.look, { look: a.look }) : fail(`look must be one of ${Object.keys(LOOKS).join(", ")}`)) : fail("action must be save, apply, remove or look")) },
   { name: "viz_render_jobs", description: "Apply the viz edits (or a saved view state) to the model and write ready-to-run render jobs: stills of the viewpoints, one video per walkthrough path, an optional 360 panorama. start: true also starts them with Blender on this PC (local only; for the cloud use render_cloud_start after asking the person).", inputSchema: { type: "object", properties: { project: PROJECT, state: { type: "string" }, viewpoints: { type: "array", items: { type: "string" } }, paths: { type: "array", items: { type: "string" } }, panorama: { description: "true, or a viewpoint name" }, look: { type: "string", enum: Object.keys(LOOKS) }, quality: { type: "string", enum: ["draft", "final"] }, width: { type: "number" }, height: { type: "number" }, start: { type: "boolean" } }, required: ["project"] },
     run: (a) => { const r = viz.renderJobs(a.project, a); if (a.start) r.started = Object.fromEntries(Object.entries(r.jobs).map(([k, f]) => [k, publicJob(startJob(JSON.parse(readFileSync(f, "utf8")), { outRoot: join(a.project, "renders", "out") }))])); return r; } },
+  ...NAVISWORKS_RENDER_TOOLS, // Navisworks' own renderer: src/navisworks-render.js
 ];
 
 const runningJobs = () => [...jobs.values()].filter((r) => ["starting", "rendering", "encoding"].includes(r.status)).length;

@@ -17,8 +17,8 @@ namespace Autodesk.Navisworks.Api
         public static Progress BeginProgress(string title) => new Progress();
         public static void EndProgress() { }
     }
-    public sealed class Point3D { public double X, Y, Z; }
-    public sealed class Rotation3D { public double A, B, C, D; }
+    public sealed class Point3D { public double X, Y, Z; public Point3D() { } public Point3D(double x, double y, double z) { X = x; Y = y; Z = z; } }
+    public sealed class Rotation3D { public double A, B, C, D; public Rotation3D() { } public Rotation3D(double a, double b, double c, double d) { A = a; B = b; C = c; D = d; } }
     public sealed class BoundingBox3D { public bool IsEmpty => true; public Point3D Min = new Point3D(), Max = new Point3D(); }
     public sealed class Color { public double R, G, B; }
     public sealed class ModelGeometry { public Color ActiveColor = new Color(); public double ActiveTransparency; }
@@ -56,12 +56,14 @@ namespace Autodesk.Navisworks.Api
     {
         public ViewpointProjection Projection; public Point3D Position = new Point3D(); public Rotation3D Rotation = new Rotation3D();
         public double HeightField, FocalDistance; public bool HasFocalDistance;
+        public Viewpoint CreateCopy() => new Viewpoint();
     }
-    public sealed class ViewpointHolder { public Viewpoint Value = new Viewpoint(); }
+    public sealed class ViewpointHolder { public Viewpoint Value = new Viewpoint(); public Viewpoint CreateCopy() => new Viewpoint(); public void CopyFrom(Viewpoint v) { } }
     public class SavedItem { public string DisplayName = ""; }
     public sealed class SavedViewpoint : SavedItem { public Viewpoint Viewpoint = new Viewpoint(); }
-    public sealed class GroupItem : SavedItem { public IEnumerable<SavedItem> Children = new SavedItem[0]; }
-    public sealed class SavedViewpoints { public GroupItem RootItem = new GroupItem(); }
+    public class GroupItem : SavedItem { public IEnumerable<SavedItem> Children = new SavedItem[0]; }
+    public sealed class SavedViewpointAnimation : GroupItem { }
+    public sealed class SavedViewpoints { public GroupItem RootItem = new GroupItem(); public SavedItem CurrentSavedViewpoint { get; set; } }
     public sealed class Document
     {
         public string FileName = "", Title = "";
@@ -106,7 +108,35 @@ namespace Autodesk.Navisworks.Api.Interop.ComApi
     public interface InwOaPath3 : InwOaPath { IEnumerable Fragments(); }
 }
 
+namespace Autodesk.Navisworks.Api.Interop.ComApi
+{
+    // Exporter options, saved views and the state object (Navisworks' COM API, used by Renderer.cs).
+    public enum nwEObjectType { eObjectType_nwOaProperty }
+    public enum nwEExportStatus { eExport_OK, eExport_CANCELLED, eExport_FAILED, eExport_UNIMPLEMENTED }
+    public enum nwESavedViewType { eSavedViewType_View, eSavedViewType_Anim, eSavedViewType_Folder, eSavedViewType_Cut }
+    public interface InwOaProperty { string name { get; set; } string UserName { get; } object value { get; set; } }
+    public interface InwOaPropertyColl : IEnumerable { void Add(object item); }
+    public interface InwOaPropertyVec { InwOaPropertyColl Properties(); }
+    public interface InwOpSavedView { string name { get; } nwESavedViewType Type { get; } }
+    public interface InwOpAnimView : InwOpSavedView { }
+    public interface InwOpFolderView : InwOpSavedView { object SavedViews(); }
+    public interface InwOpState10
+    {
+        InwOaPropertyVec GetIOPluginOptions(string name);
+        nwEExportStatus DriveIOPlugin(string name, string filename, InwOaPropertyVec options);
+        InwOaPropertyVec get_PluginOptions(string name);
+        void set_PluginOptions(string name, InwOaPropertyVec options);
+        object ObjectFactory(nwEObjectType type, object a, object b);
+        InwOpAnimView CurrentAnimation { get; set; }
+        object SavedViews();
+    }
+}
+
 namespace Autodesk.Navisworks.Api.ComApi
 {
-    public static class ComApiBridge { public static Autodesk.Navisworks.Api.Interop.ComApi.InwOaPath ToInwOaPath(Autodesk.Navisworks.Api.ModelItem item) => null; }
+    public static class ComApiBridge
+    {
+        public static Autodesk.Navisworks.Api.Interop.ComApi.InwOaPath ToInwOaPath(Autodesk.Navisworks.Api.ModelItem item) => null;
+        public static Autodesk.Navisworks.Api.Interop.ComApi.InwOpState10 State => null;
+    }
 }
