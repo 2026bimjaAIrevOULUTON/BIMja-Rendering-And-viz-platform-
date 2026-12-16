@@ -4,8 +4,9 @@
 // job = {
 //   version: 1, name,
 //   scene: "path/or/url/to/scene.json" (BIMja render scene: `node skills/bimja/scripts/render_scene.mjs` in BIMja),
-//   look: "golden" | "daylight" | "overcast" | "night" | {sun_az_deg, sun_el_deg, sun_strength, sun_color, sky:{hdri, sun_u, strength, tint}, exposure, agx_look},
-//   dressing: {ground_z, ground_rect, surfaces, context, trees, cypress, lights, rooms}   (presentation only, never model data)
+//   look: "golden" | "daylight" | "showcase" | "overcast" | "night" | {base?, sun_az_deg, sun_el_deg, sun_strength, sun_color, sky:{hdri, sun_u, strength, tint}, exposure, agx_look},
+//   dressing: {ground_z, ground_rect, surfaces, context, trees, proc_trees, cypress, lights, rooms}   (presentation only, never model data)
+//   hide: {classes, name_regex, ids}   elements left out of the picture, device: "auto" | "cpu" | "gpu" (auto uses a GPU when Blender finds one)
 //   output: {kind: "stills"|"video"|"panorama", width, height, fps, samples, quality: "draft"|"final"},
 //   shots: [...]  (studio/lib/shots.js)
 // }
@@ -19,12 +20,14 @@ export const LOOKS = {
   golden: { sun_az_deg: 245, sun_el_deg: 9, sun_strength: 3.2, sun_color: "#ff9f5a", sky: { strength: 0.35 }, exposure: 0.2, agx_look: "AgX - Punchy" },
   daylight: { sun_az_deg: 200, sun_el_deg: 42, sun_strength: 1.8, sun_color: "#fff3e2", sky: { strength: 0.42 }, exposure: 0, agx_look: "AgX - Medium High Contrast" },
   overcast: { sun_az_deg: 180, sun_el_deg: 55, sun_strength: 0.25, sun_color: "#eef2f6", sky: { strength: 0.9 }, exposure: 0.35, agx_look: "AgX - Base Contrast" },
+  // Lumion / Twinmotion style presentation daylight: clear physical sky, crisp sun, warm highlights, a little extra contrast
+  showcase: { sun_az_deg: 135, sun_el_deg: 34, sun_strength: 4.2, sun_color: "#fff0dc", sun_angle_deg: 0.6, sky: { model: "multiple", strength: 0.32, air: 1.0, aerosol: 0.6, ozone: 1.0, sun_disc: false }, exposure: -0.35, agx_look: "AgX - Punchy", interior_lights: 1 },
   night: { sun_az_deg: 300, sun_el_deg: -8, sun_strength: 0, sky: { strength: 0.02 }, exposure: 1.2, agx_look: "AgX - Medium High Contrast", facade_lights: 1, interior_lights: 1 },
 };
 const fail = (m) => { throw Object.assign(new Error(m), { code: "bad_arg" }); };
 
 export function resolveLook(look) {
-  const L = typeof look === "string" ? LOOKS[look] || fail(`look must be one of ${Object.keys(LOOKS).join(", ")} or an object`) : { ...LOOKS.daylight, ...(look || {}) };
+  const L = typeof look === "string" ? LOOKS[look] || fail(`look must be one of ${Object.keys(LOOKS).join(", ")} or an object`) : { ...(LOOKS[look?.base] || LOOKS.daylight), ...(look || {}) }; // {base: "showcase", exposure: 1} tweaks a named look
   const out = { ...L, sky: { ...(L.sky || {}) } };
   if (!out.sun) out.sun = sunVector(L.sun_az_deg ?? 200, L.sun_el_deg ?? 40);
   return out;
@@ -58,7 +61,8 @@ export function blenderConfig(job, { sceneFile, outDir, assetsDir }) {
   if (o.kind === "stills") views = views.filter((v) => v.frame === 0).map((v) => ({ ...v, name: v.shot }));
   const look = { ...job.look }; if (look.sky?.hdri && assetsDir && !/^\/|^[A-Za-z]:/.test(look.sky.hdri)) look.sky = { ...look.sky, hdri: `${assetsDir}/${look.sky.hdri}` };
   return { scene: sceneFile, out_dir: outDir, views, width: o.width, height: o.height, samples: o.samples, fast: q.fast, adaptive_threshold: q.adaptive_threshold, skip_existing: true,
-    look, dressing: { ...(job.dressing || {}), assets_dir: assetsDir || "assets" }, materials: job.materials || {}, seed: job.seed ?? 7 };
+    look, dressing: { ...(job.dressing || {}), assets_dir: assetsDir || "assets" }, materials: job.materials || {}, seed: job.seed ?? 7,
+    device: job.device || "auto", ...(job.hide ? { hide: job.hide } : {}) };
 }
 
 /** Rough cost so people know what they are starting: frames and CPU minutes at ~1.5 s per megapixel-sample-step. */

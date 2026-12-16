@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// bimja-render: serve | mcp | engines | render <job.json> | estimate <job.json> | shots <scene.json> | cloud <job.json> | navisworks ... | viz ... | tool <name> <json>
-import { readFileSync, writeFileSync } from "node:fs";
+// bimja-render: setup | import <model.ifc> | serve | mcp | engines | render <job.json> | estimate <job.json> | shots <scene.json> | cloud <job.json> | navisworks ... | viz ... | tool <name> <json>
+import { readFileSync, writeFileSync } from "node:fs"; import { join } from "node:path";
 const [cmd, arg, ...rest] = process.argv.slice(2); const opt = (k, d) => { const i = rest.indexOf(k); return i >= 0 ? rest[i + 1] : d; };
 const json = (p) => JSON.parse(readFileSync(p, "utf8")); const out = (o) => console.log(JSON.stringify(o, null, 1));
 const help = `bimja-render — BIMja Render & Viz platform
@@ -15,9 +15,13 @@ const help = `bimja-render — BIMja Render & Viz platform
   navisworks export [--name n] [--fragments] [--materials model|presentation]   export the selection and convert it
   navisworks import <export-folder> [--out dir] [--fragments] [--materials ...]  convert an export folder to scene + jobs
   navisworks send [--project dir] [--materials ...]   send or update the selection into a viz project (keeps viz edits)
-  viz update <project> --from <export-folder|scene.json> [--fragments] [--materials ...]   create or update a viz project
+  setup [--check] [--no-blender]   install and check the stack (npm packages, Blender bpy, FFmpeg); agents run this before building
+  import <model.ifc> [--project dir] [--name n] [--no-fragments] [--no-auto]   IFC -> viz project: scene, Fragments, auto walkthroughs, dressing
+  viz update <project> --from <model.ifc|export-folder|scene.json> [--fragments|--no-fragments] [--materials ...]   create or update a viz project
   viz show <project>         what is in a viz project and its edits (materials, viewpoints, paths, section box, states)
   viz render <project> [--state name] [--quality draft|final] [--panorama]   write render jobs with the edits applied
+  viz plan <project> [--level name] [--out plan.svg]   plan drawing of a floor with a metre grid, viewpoints and paths
+  viz sketch <project> '{"name":"Walk","points":[[x,y],...],"stops":[...]}' | @sketch.json   trace a sketched walkthrough
   tool list | tool <name> '<json arguments>' | tool <name> @args.json   call any MCP tool from a shell (agents without MCP)`;
 if (!cmd || cmd === "help" || cmd === "--help") { console.log(help); process.exit(0); }
 if (cmd === "serve") { const { createAgent } = await import("../src/agent.js"); const a = createAgent({ port: +(opt("--port", arg === "--port" ? rest[0] : 7788)) }); const link = await a.listen();
@@ -36,10 +40,16 @@ else if (cmd === "navisworks") { const nw = await import("../src/navisworks.js")
   else if (sub === "send") { const { TOOLS } = await import("../src/mcp.js"); out(await TOOLS.find((t) => t.name === "navisworks_send_scene").run({ project: opt("--project"), materials: o.materials })); }
   else { console.error(help); process.exit(2); } }
 else if (cmd === "viz") { const viz = await import("../src/viz.js"); const flag = (k) => rest.includes(k);
-  if (arg === "update" && rest[0]) out(await viz.updateProject(rest[0], opt("--from"), { materials: opt("--materials", "model"), fragments: flag("--fragments"), name: opt("--name") }));
+  if (arg === "update" && rest[0]) out(await viz.updateProject(rest[0], opt("--from"), { materials: opt("--materials", "model"), fragments: flag("--fragments") ? true : flag("--no-fragments") ? false : undefined, name: opt("--name") }));
   else if (arg === "show" && rest[0]) out(viz.projectSummary(rest[0]));
+  else if (arg === "plan" && rest[0]) out(viz.planProject(rest[0], { level: opt("--level"), out: opt("--out", join(rest[0], "plans", `${String(opt("--level") || "ground").replace(/[^\w.-]+/g, "-")}.svg`)) }));
+  else if (arg === "sketch" && rest[0] && rest[1]) out(viz.sketchProject(rest[0], rest[1].startsWith("@") ? json(rest[1].slice(1)) : JSON.parse(rest[1])));
   else if (arg === "render" && rest[0]) out(viz.renderJobs(rest[0], { state: opt("--state"), quality: opt("--quality", "draft"), look: opt("--look"), panorama: flag("--panorama") || undefined }));
   else { console.error(help); process.exit(2); } }
+else if (cmd === "setup") { const { setup } = await import("../scripts/setup.mjs"); process.exit(await setup({ check: process.argv.includes("--check"), blender: !process.argv.includes("--no-blender") })); }
+else if (cmd === "import" && arg) { const viz = await import("../src/viz.js"); const { basename } = await import("node:path"); const flag = (k) => rest.includes(k);
+  const dir = opt("--project", join(process.env.BIMJA_PROJECTS || "projects", basename(arg).replace(/\.ifc$/i, "").replace(/[^\w.-]+/g, "-")));
+  out(await viz.updateProject(dir, arg, { name: opt("--name"), fragments: flag("--no-fragments") ? false : undefined, auto: flag("--no-auto") ? false : undefined, materials: opt("--materials", "model") })); }
 else if (cmd === "tool") { const { TOOLS } = await import("../src/mcp.js");
   if (!arg || arg === "list") out(TOOLS.map((t) => ({ name: t.name, description: t.description, arguments: t.inputSchema })));
   else { const t = TOOLS.find((x) => x.name === arg); if (!t) { console.error(`unknown tool ${arg}; bimja-render tool list`); process.exit(2); }

@@ -1,18 +1,21 @@
 // The PC agent: serves the web studio and a small render API on 127.0.0.1 only, protected by a token.
 // `bimja-render serve` prints  http://127.0.0.1:7788/#token=...  — open it and the studio is connected to Blender here.
 // The hosted studio (GitHub Pages) can also connect to this agent: paste the agent URL and token in Engines.
-import http from "node:http"; import { readFileSync, existsSync, statSync, createReadStream, mkdirSync, writeFileSync } from "node:fs";
+import http from "node:http"; import { readFileSync, existsSync, statSync, createReadStream, mkdirSync, writeFileSync, readdirSync } from "node:fs";
 import { join, resolve, dirname, extname, normalize, sep } from "node:path"; import { fileURLToPath } from "node:url"; import { randomBytes, timingSafeEqual } from "node:crypto";
 import { detectEngines } from "./engines.js"; import { detectHardware } from "./hardware.js"; import { startJob, jobs, publicJob, cancelJob } from "./blender.js"; import { estimate, checkJob } from "./job.js";
+import { updateProject, projectSummary, editViz, setPath, renderJobs, sketchProject, planProject, setViewpoint, setMaterial, clearMaterials, select } from "./viz.js";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), ".."); const STUDIO = join(ROOT, "studio");
 const PKG = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8"));
-const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".json": "application/json", ".png": "image/png", ".jpg": "image/jpeg", ".mp4": "video/mp4", ".webm": "video/webm", ".svg": "image/svg+xml", ".glb": "model/gltf-binary", ".hdr": "application/octet-stream" };
+const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".json": "application/json", ".png": "image/png", ".jpg": "image/jpeg", ".mp4": "video/mp4", ".webm": "video/webm", ".svg": "image/svg+xml", ".glb": "model/gltf-binary", ".frag": "application/octet-stream", ".hdr": "application/octet-stream" };
 const ALLOWED_ORIGINS = [/^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/, /^https:\/\/2026bimjaairevouluton\.github\.io$/i, ...(process.env.BIMJA_RENDER_ORIGINS || "").split(",").filter(Boolean).map((o) => new RegExp(`^${o.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`))];
 
+const PROJECT = /^[\w][\w.-]{0,63}$/;
+const bad = (m) => { throw Object.assign(new Error(m), { code: "bad_arg" }); };
 const runningJobs = () => [...jobs.values()].filter((r) => ["starting", "rendering", "encoding"].includes(r.status)).length;
 
-export function createAgent({ port = 7788, host = "127.0.0.1", token = process.env.BIMJA_RENDER_TOKEN || randomBytes(18).toString("base64url"), outRoot = join(ROOT, "renders") } = {}) {
+export function createAgent({ port = 7788, host = "127.0.0.1", token = process.env.BIMJA_RENDER_TOKEN || randomBytes(18).toString("base64url"), outRoot = join(ROOT, "renders"), projectsRoot = process.env.BIMJA_PROJECTS || join(ROOT, "projects") } = {}) {
   if (!["127.0.0.1", "::1", "localhost"].includes(host) && !process.env.BIMJA_RENDER_ALLOW_REMOTE) throw new Error("The agent only listens on this PC (127.0.0.1). Use an SSH tunnel for remote access.");
   const scenes = join(outRoot, "_scenes"); mkdirSync(scenes, { recursive: true });
   const tok = Buffer.from(token);
@@ -42,6 +45,29 @@ export function createAgent({ port = 7788, host = "127.0.0.1", token = process.e
       if (p === "/api/jobs") return send(res, 200, { jobs: [...jobs.values()].map(publicJob).reverse() });
       let m = p.match(/^\/api\/jobs\/([\w.-]+)$/); if (m) { const r = jobs.get(m[1]); return r ? send(res, 200, publicJob(r)) : send(res, 404, { error: "no such job" }); }
       m = p.match(/^\/api\/jobs\/([\w.-]+)\/cancel$/); if (m && req.method === "POST") { const r = cancelJob(m[1]); return r ? send(res, 200, r) : send(res, 404, { error: "no such job" }); }
+      // viz projects under projectsRoot: the real-time viewer loads model.frag + viz.json from here and saves recorded walkthroughs back
+      if (p === "/api/projects") { mkdirSync(projectsRoot, { recursive: true }); const list = readdirSync(projectsRoot).filter((n) => PROJECT.test(n) && existsSync(join(projectsRoot, n, "scene.json")));
+        return send(res, 200, { root: projectsRoot, projects: list.map((n) => { try { const s = projectSummary(join(projectsRoot, n)); return { id: n, name: s.name, elements: s.elements, fragments: !!s.fragments, viewpoints: s.viz.viewpoints.length, paths: Object.keys(s.viz.paths).length }; } catch (e) { return { id: n, error: e.message }; } }) }); }
+      m = p.match(/^\/api\/projects\/([\w.-]+)\/ifc$/); if (m && req.method === "POST") { // upload an IFC: scene.json, model.frag, auto walkthroughs
+        if (!PROJECT.test(m[1])) return send(res, 400, { error: "project id: letters, digits, . _ -" }); const dir = join(projectsRoot, m[1]); mkdirSync(join(dir, "source"), { recursive: true });
+        const f = join(dir, "source", "upload.ifc"); writeFileSync(f, await readBody(req)); return send(res, 200, await updateProject(dir, f, { name: url.searchParams.get("name") || m[1] })); }
+      m = p.match(/^\/api\/projects\/([\w.-]+)\/(model\.frag|viz\.json|scene\.json|bimja-project\.json|fragments\/index\.json|fragments\/part-\d{3,5}\.frag)$/); if (m) { const f = PROJECT.test(m[1]) && join(projectsRoot, m[1], m[2]);
+        if (!f || !existsSync(f)) return send(res, 404, { error: "no such project file" }); res.writeHead(200, { "Content-Type": TYPES[extname(f)] || "application/octet-stream", "Content-Length": statSync(f).size, "Cache-Control": "no-store" }); return createReadStream(f).pipe(res); }
+      m = p.match(/^\/api\/projects\/([\w.-]+)\/paths$/); if (m && req.method === "POST") { // a walkthrough recorded in the viewer becomes a viz path Blender can render
+        if (!PROJECT.test(m[1])) return send(res, 400, { error: "bad project id" }); const b = JSON.parse((await readBody(req, 4 * 1024 * 1024)).toString("utf8"));
+        const out = editViz(join(projectsRoot, m[1]), (v) => { const r = setPath(v, b); v.paths[b.name].source = "viewer"; return r; }); return send(res, 200, out); }
+      m = p.match(/^\/api\/projects\/([\w.-]+)\/summary$/); if (m) return PROJECT.test(m[1]) ? send(res, 200, projectSummary(join(projectsRoot, m[1]))) : send(res, 400, { error: "bad project id" });
+      // sketch mode, viewpoints and materials from the viewer (the same edits the agent tools make)
+      m = p.match(/^\/api\/projects\/([\w.-]+)\/plan\.svg$/); if (m) { if (!PROJECT.test(m[1])) return send(res, 400, { error: "bad project id" }); const q = url.searchParams; const num = (k) => (q.get(k) === null || q.get(k) === "" ? undefined : Number(q.get(k)));
+        const r = planProject(join(projectsRoot, m[1]), { level: q.get("level") || undefined, floor_z: num("floor_z"), eye_height: num("eye_height"), paths: q.get("paths") ? q.get("paths").split("|") : undefined });
+        const body = Buffer.from(r.svg); res.writeHead(200, { "Content-Type": "image/svg+xml", "Content-Length": body.length, "Cache-Control": "no-store" }); return res.end(body); }
+      m = p.match(/^\/api\/projects\/([\w.-]+)\/(sketch|viewpoints|materials)$/); if (m && req.method === "POST") { if (!PROJECT.test(m[1])) return send(res, 400, { error: "bad project id" });
+        const dir = join(projectsRoot, m[1]); const b = JSON.parse((await readBody(req, 1024 * 1024)).toString("utf8") || "{}");
+        if (m[2] === "sketch") return send(res, 200, sketchProject(dir, b));
+        if (m[2] === "viewpoints") return send(res, 200, editViz(dir, (v, scene) => setViewpoint(v, scene, b)));
+        return send(res, 200, editViz(dir, (v, scene) => (b.clear ? { removed_rules: clearMaterials(v, b.select) } : { material: setMaterial(v, b.select && typeof b.select === "object" ? b.select : bad("select is required, e.g. {ids: [...]}"), b.material ?? bad("material is required")), elements: select(scene, b.select).length, rules: v.materials.length }))); }
+      m = p.match(/^\/api\/projects\/([\w.-]+)\/render-jobs$/); if (m && req.method === "POST") { if (!PROJECT.test(m[1])) return send(res, 400, { error: "bad project id" });
+        const b = JSON.parse((await readBody(req, 1024 * 1024)).toString("utf8") || "{}"); return send(res, 200, renderJobs(join(projectsRoot, m[1]), b)); }
       m = p.match(/^\/api\/files\/([\w.-]+)\/(.+)$/); if (m) { const r = jobs.get(m[1]); const f = r && fileUnder(r.dir, decodeURIComponent(m[2]));
         if (!f || !existsSync(f)) return send(res, 404, { error: "no such file" }); res.writeHead(200, { "Content-Type": TYPES[extname(f)] || "application/octet-stream", "Content-Length": statSync(f).size }); return createReadStream(f).pipe(res); }
       return send(res, 404, { error: "unknown endpoint" });

@@ -18,7 +18,7 @@ namespace BIMja.NavisworksBridge.Navisworks
         public string ExactDir;          // or: write straight into this folder (a BIMja project's source folder), replacing the last send
         public bool IncludeHidden;       // export hidden items too
         public string Properties = "basic"; // none | basic | all
-        public long MaxTriangles = 30000000;
+        public long MaxTriangles = 150000000; // heavy exports stream through the converter in Fragments parts; a GLB still stops at 4 GB
     }
 
     public static class Exporter

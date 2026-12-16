@@ -3,28 +3,62 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>BIMja Render: Fragments viewer</title>
-<meta name="description" content="Open a model.frag sent from Navisworks (That Open Company Fragments) with its viz edits: viewpoints, walkthrough paths and section box.">
+<title>BIMja Render: real-time viewer</title>
+<meta name="description" content="Fly and walk through heavy BIM models in real time (That Open Company Fragments), with sky, sun shadows and ambient occlusion. Record a walkthrough and send it to the Blender engine for a full-quality render.">
 <link rel="stylesheet" href="studio.css">
 <!-- Fragments 3.x needs three r182 or newer; this page has its own three, so the main studio is not affected. -->
 <script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.187.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.187.0/examples/jsm/","three/examples/jsm/":"https://cdn.jsdelivr.net/npm/three@0.187.0/examples/jsm/",
  "@thatopen/fragments/":"https://cdn.jsdelivr.net/npm/@thatopen/fragments@3.6.2/dist/","web-ifc":"https://cdn.jsdelivr.net/npm/web-ifc@0.0.81/web-ifc-api.js"}}</script>
 <style>
-  body { margin: 0; overflow: hidden; } #view { position: fixed; inset: 0; }
+  body { margin: 0; overflow: hidden; background: #cfd8e3; } #view { position: fixed; inset: 0; width: 100%; height: 100%; touch-action: none; }
   .bar { position: fixed; left: 12px; top: 12px; right: 12px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; z-index: 2; }
-  .bar .hint { margin: 0; } #views { position: fixed; left: 12px; bottom: 12px; right: 12px; display: flex; flex-wrap: wrap; gap: 6px; z-index: 2; }
+  .bar .hint { margin: 0; } .bar select, .bar input[type=range] { max-width: 160px; }
+  #views { position: fixed; left: 12px; bottom: 12px; right: 260px; display: flex; flex-wrap: wrap; gap: 6px; z-index: 2; }
+  #hud { position: fixed; right: 12px; bottom: 12px; z-index: 2; margin: 0; font: 12px/1.45 ui-monospace, Menlo, Consolas, monospace; background: rgba(15, 20, 28, .72); color: #e8edf3; padding: 8px 10px; border-radius: 8px; min-width: 220px; white-space: pre; }
+  #help { position: fixed; right: 12px; top: 64px; z-index: 2; font-size: 12px; background: rgba(255, 255, 255, .9); padding: 8px 10px; border-radius: 8px; max-width: 260px; }
+  .rec { background: #c62828 !important; color: #fff !important; }
+  #sketch { position: fixed; left: 12px; top: 64px; bottom: 64px; width: min(760px, calc(100vw - 24px)); z-index: 3; background: #fff; border-radius: 10px; box-shadow: 0 8px 30px rgba(0, 0, 0, .25); display: flex; flex-direction: column; }
+  #sketch .row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 8px 10px; border-bottom: 1px solid #e3e7ec; font-size: 13px; }
+  #sketch .row input[type=number] { width: 64px; } #sketch .row input[type=text] { width: 150px; }
+  #skPlan { flex: 1; overflow: auto; cursor: crosshair; touch-action: none; } #skPlan svg { display: block; }
+  #skNote { margin: 0; padding: 6px 10px; font-size: 12px; color: #4a5560; border-top: 1px solid #e3e7ec; }
 </style>
 </head>
 <body>
 <div class="bar">
-  <strong>BIMja</strong> Fragments viewer
-  <label class="btn file">Open model.frag<input type="file" id="frag" accept=".frag" hidden></label>
+  <strong>BIMja</strong> real-time
+  <select id="project" title="Projects on this PC (served by bimja-render serve)"><option value="">Project on this PC...</option></select>
+  <label class="btn file">Open .frag<input type="file" id="frag" accept=".frag" hidden></label>
   <label class="btn file quiet">Add viz.json<input type="file" id="viz" accept=".json" hidden></label>
+  <label class="btn file quiet" title="Import an IFC on this PC: scene, Fragments and automatic walkthroughs">Import IFC<input type="file" id="ifc" accept=".ifc" hidden></label>
+  <select id="mode" title="Navigation"><option value="orbit">Orbit</option><option value="fly">Fly</option><option value="walk">Walk (eye height)</option></select>
+  <label class="hint" title="Time of day">Sun <input type="range" id="sun" min="6" max="19" step="0.25" value="10.5"></label>
+  <select id="quality" title="Look"><option value="high">High (shadows + AO)</option><option value="medium">Medium (shadows)</option><option value="fast">Fast (heavy models)</option></select>
   <label class="hint"><input type="checkbox" id="cut" checked> Section box</label>
+  <button class="btn quiet" id="sketchBtn" title="Draw a walkthrough over the floor plan; BIMja traces it into a smooth camera path">Sketch path</button>
+  <button class="btn quiet" id="saveView" title="Save this camera as a named viewpoint (rendered as a still)">Save view</button>
+  <select id="paint" title="Pick a material, then click elements in the model to apply it"><option value="">Apply material...</option></select>
+  <button class="btn quiet" id="recPath" title="Record the camera as a walkthrough path for Blender">Record path</button>
+  <button class="btn quiet" id="recVideo" title="Record what you see as a video file">Record video</button>
+  <button class="btn quiet" id="shot">Screenshot</button>
   <a class="btn quiet" href="./">Studio</a>
-  <p class="hint" id="info">Open the model.frag from a BIMja project folder (sent from Navisworks). Add its viz.json to see the agent's viewpoints, paths and section box.</p>
+  <p class="hint" id="info">Pick a project, or open a model.frag with its viz.json.</p>
+</div>
+<div id="help">Apply material: pick one in the list, then click elements. Fly / walk: <b>W A S D</b> move, <b>Q E</b> down / up, <b>Shift</b> faster, drag to look. Orbit: drag to turn, right-drag to pan, scroll to zoom. <b>H</b> hides this.</div>
+<div id="sketch" hidden>
+  <div class="row"><strong>Sketch a walkthrough</strong>
+    <label>Floor <select id="skLevel"></select></label>
+    <label>Mode <select id="skMode"><option value="walk">Walk (eye height)</option><option value="fly">Fly (drone)</option></select></label>
+    <label>Speed <input type="number" id="skSpeed" min="0.2" max="40" step="0.1" placeholder="auto"> m/s</label>
+    <label>Hold at stops <input type="number" id="skHold" min="0" max="60" step="0.5" value="3"> s</label></div>
+  <div class="row"><input type="text" id="skName" value="Sketched walk" title="Name of the walkthrough">
+    <button class="btn quiet" id="skUndo">Undo</button><button class="btn quiet" id="skClear">Clear</button>
+    <button class="btn quiet" id="skPreview">Trace</button><button class="btn" id="skSave">Save and play</button><button class="btn quiet" id="skClose">Close</button></div>
+  <div id="skPlan"></div>
+  <p id="skNote">Drag or click on the plan to draw the route. Shift-click adds a stop where the camera slows, holds and moves on (on a viewpoint arrow it uses that view). Trace shows the camera path; walls are avoided and doors found for you.</p>
 </div>
 <div id="views"></div>
+<pre id="hud">no model</pre>
 <canvas id="view"></canvas>
 <script type="module" src="lib/fragments-view.js"></script>
 </body>
