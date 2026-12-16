@@ -2,7 +2,7 @@
 // its IFC class, and a property set with where it came from. Reference geometry for viewing, not a design model:
 // there are no walls with layers, openings or quantities, only the shapes Navisworks showed.
 // The IFC is the input That Open Company's IfcImporter turns into Fragments (src/fragments.js).
-import { createHash } from "node:crypto";
+import { createHash } from "node:crypto"; import { expandPart } from "./instances.js";
 
 const B64 = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_$";
 /** A stable 22-character IFC GlobalId from any string (the same element always gets the same id). */
@@ -34,22 +34,39 @@ export function sceneToIfc(scene, { name = scene.project || "BIMja Render model"
   add(`IFCRELAGGREGATES('${seed("agg1")}',$,$,$,${project},(${site}))`); add(`IFCRELAGGREGATES('${seed("agg2")}',$,$,$,${site},(${bld}))`); add(`IFCRELAGGREGATES('${seed("agg3")}',$,$,$,${bld},(${storey}))`);
   const styles = new Map(); const style = (hex, opacity) => { const k = `${hex}|${opacity}`; if (styles.has(k)) return styles.get(k); const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
     const s = add(`IFCSURFACESTYLE(${stepStr(hex)},.BOTH.,(${add(`IFCSURFACESTYLESHADING(${add(`IFCCOLOURRGB($,${stepNum(r)},${stepNum(g)},${stepNum(b)})`)},${stepNum(1 - opacity)})`)}))`); styles.set(k, s); return s; };
-  const elements = []; let triangles = 0;
+  const elements = []; let triangles = 0; const protos = scene.prototypes || {}; const maps = new Map();
+  // A repeated part (one prototype part, see src/instances.js) is written once as an IfcRepresentationMap and placed by an IfcMappedItem.
+  const faceSet = (verts, faces) => { const tri = []; for (const f of faces) for (let k = 1; k + 1 < f.length; k++) tri.push([f[0] + 1, f[k] + 1, f[k + 1] + 1]);
+    const list = add(`IFCCARTESIANPOINTLIST3D((${verts.map((v) => `(${v.map(stepNum).join(",")})`).join(",")}))`); return { fs: add(`IFCTRIANGULATEDFACESET(${list},$,$,(${tri.map((t) => `(${t.join(",")})`).join(",")}),$)`), n: tri.length }; };
+  const colourOf = (e) => { const mat = scene.materials?.[e.render_material] || {}; const hex = /^#[0-9a-f]{6}$/i.test(e.color || mat.color || "") ? (e.color || mat.color) : "#bfbfbf"; return [hex.toLowerCase(), mat.opacity ?? 1]; };
+  const dir = (a, b, c) => add(`IFCDIRECTION((${stepNum(a)},${stepNum(b)},${stepNum(c)}))`);
   for (const e of scene.elements || []) {
     const pts = [], tri = [];
-    for (const p of e.parts || []) { const o = pts.length; for (const v of p.verts) pts.push(v); for (const f of p.faces) for (let k = 1; k + 1 < f.length; k++) tri.push([f[0] + o + 1, f[k] + o + 1, f[k + 1] + o + 1]); }
+    if (e.parts?.length === 1 && e.parts[0].proto != null && protos[e.parts[0].proto]) {
+      const p = e.parts[0], pr = protos[p.proto], [hex, op] = colourOf(e), key = `${p.proto}|${hex}|${op}`; let mp = maps.get(key);
+      if (!mp) { const { fs, n } = faceSet(pr.verts, pr.faces); add(`IFCSTYLEDITEM(${fs},(${style(hex, op)}),$)`);
+        mp = { map: add(`IFCREPRESENTATIONMAP(${axis},${add(`IFCSHAPEREPRESENTATION(${body},'Body','Tessellation',(${fs}))`)})`), n }; maps.set(key, mp); }
+      const m = p.matrix; const op3 = add(`IFCCARTESIANTRANSFORMATIONOPERATOR3D(${dir(m[0], m[4], m[8])},${dir(m[1], m[5], m[9])},${add(`IFCCARTESIANPOINT((${stepNum(m[3])},${stepNum(m[7])},${stepNum(m[11])}))`)},1.,${dir(m[2], m[6], m[10])})`);
+      triangles += mp.n;
+      const shape = add(`IFCPRODUCTDEFINITIONSHAPE($,$,(${add(`IFCSHAPEREPRESENTATION(${body},'Body','MappedRepresentation',(${add(`IFCMAPPEDITEM(${mp.map},${op3})`)}))`)}))`);
+      elements.push(product(e, shape)); continue;
+    }
+    for (const p0 of e.parts || []) { const p = expandPart(p0, protos); const o = pts.length; for (const v of p.verts) pts.push(v); for (const f of p.faces) for (let k = 1; k + 1 < f.length; k++) tri.push([f[0] + o + 1, f[k] + o + 1, f[k + 1] + o + 1]); }
     if (!tri.length) continue; triangles += tri.length;
     const list = add(`IFCCARTESIANPOINTLIST3D((${pts.map((v) => `(${v.map(stepNum).join(",")})`).join(",")}))`);
     const faces = add(`IFCTRIANGULATEDFACESET(${list},$,$,(${tri.map((t) => `(${t.join(",")})`).join(",")}),$)`);
     const mat = scene.materials?.[e.render_material] || {}; const hex = /^#[0-9a-f]{6}$/i.test(e.color || mat.color || "") ? (e.color || mat.color) : "#bfbfbf";
     add(`IFCSTYLEDITEM(${faces},(${style(hex.toLowerCase(), mat.opacity ?? 1)}),$)`);
     const shape = add(`IFCPRODUCTDEFINITIONSHAPE($,$,(${add(`IFCSHAPEREPRESENTATION(${body},'Body','Tessellation',(${faces}))`)}))`);
+    elements.push(product(e, shape));
+  }
+  function product(e, shape) {
     const cls = CLASSES[e.ifc_class] ? e.ifc_class : "IfcBuildingElementProxy"; const extra = Array(CLASSES[cls]).fill("$").join(",");
     const el = add(`${cls.toUpperCase()}('${seed(`el|${e.id}`)}',$,${stepStr(e.name || e.id)},$,${stepStr(e.category || "")},${add(`IFCLOCALPLACEMENT(${stPl},${axis})`)},${shape},${stepStr(e.id)},${extra})`);
     const props = [["Source id", e.id], ["Navisworks category", e.category], ["Navisworks layer", e.source_layer], ["Source file", e.source_file]].filter(([, v]) => v != null && v !== "")
       .map(([k, v]) => add(`IFCPROPERTYSINGLEVALUE(${stepStr(k)},$,IFCLABEL(${stepStr(String(v).slice(0, 255))}),$)`));
     if (props.length) add(`IFCRELDEFINESBYPROPERTIES('${seed(`rel|${e.id}`)}',$,$,$,(${el}),${add(`IFCPROPERTYSET('${seed(`ps|${e.id}`)}',$,'BIMja_Source',$,(${props.join(",")}))`)})`);
-    elements.push(el);
+    return el;
   }
   if (elements.length) add(`IFCRELCONTAINEDINSPATIALSTRUCTURE('${seed("contained")}',$,$,$,(${elements.join(",")}),${storey})`);
   const stamp = new Date().toISOString().slice(0, 19);

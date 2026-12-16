@@ -240,9 +240,14 @@ MATS["water"] = mat_plain("water", "#1d2c33", 0.02, 0.0, namt=0.0, coat=1.0)
 HIDE = CFG.get("hide", {}); HIDE_CLS = set(HIDE.get("classes", [])); HIDE_RE = re.compile(HIDE["name_regex"], re.I) if HIDE.get("name_regex") else None
 HIDE_IDS = set(HIDE.get("ids", []))  # e.g. doors a sketched walkthrough passes through
 hidden = 0; MESH_FACES = {}
-def fill(elements, buckets):
+# Instances (src/instances.js): a part may name a prototype stored once in its scene part's "prototypes" and a 3x4
+# row-major matrix. They are kept per (role, prototype) and drawn by geometry nodes (Instance on Points), so a rack used
+# 4,000 times costs its triangles once in memory.
+PROTOS = {}; INST = {}
+def fill(elements, buckets, protos=None):
     """Sort the elements' parts into one vertex/face bucket per render role."""
     global hidden
+    if protos: PROTOS.update(protos)
     for e in elements:
         if e.get("layer") in SKIP_LAYERS: continue
         if (e.get("ifc_class") in HIDE_CLS) or (e.get("id") in HIDE_IDS) or (HIDE_RE and HIDE_RE.search(e.get("name") or "")): hidden += 1; continue
@@ -255,6 +260,7 @@ def fill(elements, buckets):
             else: role = None
             role = role or (PART_ROLE.get(p.get("material")) if group else None) or RENDER_ROLE.get(e.get("render_material") or "") or PART_ROLE.get(p.get("material")) or LAYER_ROLE.get(e.get("layer") or "") \
                 or ("glass" if "CurtainWall" in cls or "Window" in cls else "rail" if "Railing" in cls else "band" if ("Beam" in cls or "Slab" in cls or "Roof" in cls) else "granite" if "Stair" in cls else "door" if "Door" in cls else "plaster" if "Wall" in cls else "concrete")
+            if p.get("proto") is not None: INST.setdefault((role, p["proto"]), []).append(p["matrix"]); continue
             bk = buckets.setdefault(role, ([], [])); o = len(bk[0]); bk[0].extend(p["verts"]); bk[1].extend([[i + o for i in f] for f in p["faces"]])
 MODEL = bpy.data.collections.new("model"); scene.collection.children.link(MODEL)
 def flush(buckets, suffix=""):
@@ -279,14 +285,52 @@ def flush(buckets, suffix=""):
         es = ob.modifiers.new("edges", "EDGE_SPLIT"); es.split_angle = math.radians(35); es.use_edge_sharp = False
         if role in ("brick", "band", "granite") and CFG.get("bevel", True):
             bv = ob.modifiers.new("bevel", "BEVEL"); bv.width = 0.006; bv.segments = 1; bv.limit_method = "ANGLE"; bv.angle_limit = math.radians(40); bv.harden_normals = False
+def instancers():
+    """One points object per (role, prototype): a point at each placement, with rotation and scale attributes, and a
+    geometry nodes modifier that puts the prototype mesh on every point. The prototype objects stay out of the render."""
+    if not INST: return 0
+    from mathutils import Matrix
+    lib = bpy.data.collections.new("prototypes"); scene.collection.children.link(lib); lib.hide_render = True; lib.hide_viewport = True
+    made = {}; total = 0
+    for (role, pid), mats in INST.items():
+        pr = PROTOS.get(pid)
+        if not pr: continue
+        key = (role, pid)
+        me = bpy.data.meshes.new("proto_%s_%s" % (role, pid)); me.from_pydata(pr["verts"], [], pr["faces"]); me.update()
+        me.materials.append(MATS.get(role, MATS["concrete"]))
+        po = bpy.data.objects.new(me.name, me); lib.objects.link(po)
+        locs, rots, scls = [], [], []
+        for m in mats:
+            M = Matrix(((m[0], m[1], m[2], m[3]), (m[4], m[5], m[6], m[7]), (m[8], m[9], m[10], m[11]), (0, 0, 0, 1)))
+            t, q, sc = M.decompose(); locs.append(t[:]); rots.append(q.to_euler()[:]); scls.append(sc[:])
+        pts = bpy.data.meshes.new("inst_%s_%s" % (role, pid)); pts.from_pydata(locs, [], []); pts.update()
+        a = pts.attributes.new("rot", "FLOAT_VECTOR", "POINT"); a.data.foreach_set("vector", [c for r in rots for c in r])
+        a = pts.attributes.new("scl", "FLOAT_VECTOR", "POINT"); a.data.foreach_set("vector", [c for r in scls for c in r])
+        ob = bpy.data.objects.new("model_inst_%s_%s" % (role, pid), pts); MODEL.objects.link(ob)
+        ng = bpy.data.node_groups.new("inst_" + pid, "GeometryNodeTree")
+        ng.interface.new_socket("Geometry", in_out="INPUT", socket_type="NodeSocketGeometry")
+        ng.interface.new_socket("Geometry", in_out="OUTPUT", socket_type="NodeSocketGeometry")
+        n = ng.nodes; gi = n.new("NodeGroupInput"); go = n.new("NodeGroupOutput")
+        info = n.new("GeometryNodeObjectInfo"); info.inputs["Object"].default_value = po; info.transform_space = "ORIGINAL"
+        iop = n.new("GeometryNodeInstanceOnPoints")
+        rot = n.new("GeometryNodeInputNamedAttribute"); rot.data_type = "FLOAT_VECTOR"; rot.inputs["Name"].default_value = "rot"
+        scl = n.new("GeometryNodeInputNamedAttribute"); scl.data_type = "FLOAT_VECTOR"; scl.inputs["Name"].default_value = "scl"
+        L = ng.links.new
+        L(gi.outputs[0], iop.inputs["Points"]); L(info.outputs["Geometry"], iop.inputs["Instance"])
+        L(rot.outputs["Attribute"], iop.inputs["Rotation"]); L(scl.outputs["Attribute"], iop.inputs["Scale"]); L(iop.outputs["Instances"], go.inputs[0])
+        ob.modifiers.new("instances", "NODES").node_group = ng
+        MESH_FACES["instanced_" + role] = MESH_FACES.get("instanced_" + role, 0) + len(pr["faces"]) * len(mats); total += len(mats)
+    print("instances:", total, "of", len(INST), "prototypes", flush=True)
+    return total
 if SC_PARTS is None:
-    b = {}; fill(SC["elements"], b); flush(b)
+    b = {}; fill(SC["elements"], b, SC.get("prototypes")); flush(b)
 else:
     import gc, time
     for n, f in enumerate(SC_PARTS):
-        t0 = time.time(); part = json.load(open(f)); add_materials(part.get("materials", {})); b = {}; fill(part["elements"], b); del part
+        t0 = time.time(); part = json.load(open(f)); add_materials(part.get("materials", {})); b = {}; fill(part["elements"], b, part.get("prototypes")); del part
         flush(b, "_%03d" % (n + 1)); del b; gc.collect()
         print("scene part %d/%d loaded in %.1f s" % (n + 1, len(SC_PARTS), time.time() - t0), flush=True)
+instancers()
 print("model meshes:", MESH_FACES, "hidden elements:", hidden, flush=True)
 
 # ---------------------------------------------------------------- dressing (presentation only)

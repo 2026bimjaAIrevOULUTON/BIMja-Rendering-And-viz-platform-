@@ -127,9 +127,11 @@ export function eachGlbMesh(g, f) { for (const m of glbMeshes(g)) f(m); }
  * The same meshes as a generator, so a caller can await work (such as writing a Fragments part) between meshes.
  * release: drop each node, mesh and accessor from json once nothing still to come uses it, so a heavy export's JSON
  * (over a gigabyte in memory for a million items) shrinks as it is read. json is not usable afterwards.
+ * instances: a mesh placed by more than one node (the add-in's repeated parts) is yielded with proto (its id), matrix
+ * (the node's world matrix, glTF column-major) and its own untransformed positions and indices, read on first use.
  */
-export function* glbMeshes(g, { release = false } = {}) {
-  const { json } = g; const left = release ? new Map() : null; const bump = (m, k, d) => m.set(k, (m.get(k) || 0) + d);
+export function* glbMeshes(g, { release = false, instances = false } = {}) {
+  const { json } = g; const uses = new Map(); if (instances) for (const n of json.nodes || []) if (n.mesh != null) uses.set(n.mesh, (uses.get(n.mesh) || 0) + 1); const left = release ? new Map() : null; const bump = (m, k, d) => m.set(k, (m.get(k) || 0) + d);
   if (release) { for (const n of json.nodes || []) if (n.mesh != null) bump(left, `m${n.mesh}`, 1);
     for (const [mi, me] of (json.meshes || []).entries()) if (left.has(`m${mi}`)) for (const p of me.primitives) for (const a of [p.attributes?.POSITION, p.indices]) if (a != null) bump(left, `a${a}`, 1); }
   const done = (i, n) => { if (!release) return; json.nodes[i] = null; if (n.mesh == null) return; bump(left, `m${n.mesh}`, -1); if (left.get(`m${n.mesh}`) > 0) return;
@@ -141,13 +143,22 @@ export function* glbMeshes(g, { release = false } = {}) {
     if (n.mesh != null) for (const p of json.meshes[n.mesh].primitives) {
       if ((p.mode ?? 4) !== 4) continue; // triangles only; lines and points are skipped
       if (p.attributes?.POSITION == null) continue;
+      const mat = p.material != null ? json.materials?.[p.material] : null; const pbr = mat?.pbrMetallicRoughness || {}; const c = pbr.baseColorFactor || [0.8, 0.8, 0.8, 1];
+      const head = { name: n.name || json.meshes[n.mesh].name || `node${i}`, node: i, extras: { ...(json.meshes[n.mesh].extras || {}), ...(n.extras || {}) }, color: toHex(c),
+        opacity: mat?.alphaMode === "BLEND" ? c[3] : 1, material: mat?.name || null, roughness: pbr.roughnessFactor ?? null, metalness: pbr.metallicFactor ?? null };
+      if (instances && uses.get(n.mesh) > 1) {
+        // A mesh placed by more than one node: yield it untransformed, with the node's world matrix, and read it only when asked.
+        const pa = p.attributes.POSITION, ia = p.indices; const count = json.accessors[ia ?? pa].count; let lp = null, li = null;
+        yield ({ ...head, proto: `${n.mesh}.${json.meshes[n.mesh].primitives.indexOf(p)}`, matrix: m, triangles: Math.floor(count / 3),
+          get positions() { return lp || (lp = Float32Array.from(readAccessor(g, pa))); },
+          get indices() { return li || (li = ia != null ? Uint32Array.from(readAccessor(g, ia)) : Uint32Array.from({ length: json.accessors[pa].count }, (_, k) => k)); } });
+        continue;
+      }
       const local = readAccessor(g, p.attributes.POSITION); const pos = new Float32Array(local.length);
       for (let k = 0; k < local.length; k += 3) { const x = local[k], y = local[k + 1], z = local[k + 2];
         pos[k] = m[0] * x + m[4] * y + m[8] * z + m[12]; pos[k + 1] = m[1] * x + m[5] * y + m[9] * z + m[13]; pos[k + 2] = m[2] * x + m[6] * y + m[10] * z + m[14]; }
       const idx = p.indices != null ? Uint32Array.from(readAccessor(g, p.indices)) : Uint32Array.from({ length: pos.length / 3 }, (_, k) => k);
-      const mat = p.material != null ? json.materials?.[p.material] : null; const pbr = mat?.pbrMetallicRoughness || {}; const c = pbr.baseColorFactor || [0.8, 0.8, 0.8, 1];
-      yield ({ name: n.name || json.meshes[n.mesh].name || `node${i}`, node: i, extras: { ...(json.meshes[n.mesh].extras || {}), ...(n.extras || {}) }, color: toHex(c),
-        opacity: mat?.alphaMode === "BLEND" ? c[3] : 1, material: mat?.name || null, roughness: pbr.roughnessFactor ?? null, metalness: pbr.metallicFactor ?? null, positions: pos, indices: idx });
+      yield ({ ...head, positions: pos, indices: idx });
     }
     const kids = n.children || []; done(i, n);
     for (const c of kids) yield* visit(c, m, depth + 1);
@@ -158,13 +169,17 @@ export function* glbMeshes(g, { release = false } = {}) {
 /**
  * Write a GLB from meshes [{ name, extras?, positions, indices, color?: "#rrggbb", opacity?, material? }] (positions in metres, +Y up).
  * Materials are shared by colour, opacity and name. The C# add-in writes the same layout (navisworks/src/Core/GlbWriter.cs).
+ * Instances: meshes with the same `share` key reuse the first one's geometry, each placed by its own `matrix` (glTF
+ * column-major 4x4), the way the add-in writes repeated parts.
  */
 export function writeGlb(meshes, { generator = "BIMja Render", extras } = {}) {
   const json = { asset: { version: "2.0", generator }, scene: 0, scenes: [{ nodes: [], ...(extras ? { extras } : {}) }], nodes: [], meshes: [], materials: [], accessors: [], bufferViews: [], buffers: [{ byteLength: 0 }] };
-  const chunks = []; let len = 0; const mats = new Map();
+  const chunks = []; let len = 0; const mats = new Map(); const shared = new Map();
   const view = (arr, target) => { const pad = (4 - (len % 4)) % 4; if (pad) { chunks.push(Buffer.alloc(pad)); len += pad; } const b = Buffer.from(arr.buffer, arr.byteOffset, arr.byteLength);
     json.bufferViews.push({ buffer: 0, byteOffset: len, byteLength: b.length, target }); chunks.push(b); len += b.length; return json.bufferViews.length - 1; };
   for (const m of meshes) {
+    const node = (mesh) => { json.nodes.push({ name: m.name, mesh, ...(m.matrix ? { matrix: [...m.matrix] } : {}), ...(m.extras ? { extras: m.extras } : {}) }); json.scenes[0].nodes.push(json.nodes.length - 1); };
+    if (m.share != null && shared.has(m.share)) { node(shared.get(m.share)); continue; }
     const pos = Float32Array.from(m.positions), idx = Uint32Array.from(m.indices); if (!pos.length || !idx.length) continue;
     const min = [Infinity, Infinity, Infinity], max = [-Infinity, -Infinity, -Infinity];
     for (let k = 0; k < pos.length; k++) { const c = k % 3; if (pos[k] < min[c]) min[c] = pos[k]; if (pos[k] > max[c]) max[c] = pos[k]; }
@@ -174,7 +189,7 @@ export function writeGlb(meshes, { generator = "BIMja Render", extras } = {}) {
     if (!mats.has(key)) { mats.set(key, json.materials.length); json.materials.push({ name: m.material || `colour ${m.color || "#cccccc"}`, doubleSided: true, ...(op < 1 ? { alphaMode: "BLEND" } : {}),
       pbrMetallicRoughness: { baseColorFactor: [...fromHex(m.color), op], metallicFactor: 0, roughnessFactor: 0.8 } }); }
     json.meshes.push({ name: m.name, primitives: [{ attributes: { POSITION: json.accessors.length - 2 }, indices: json.accessors.length - 1, material: mats.get(key), mode: 4 }] });
-    json.nodes.push({ name: m.name, mesh: json.meshes.length - 1, ...(m.extras ? { extras: m.extras } : {}) }); json.scenes[0].nodes.push(json.nodes.length - 1);
+    if (m.share != null) shared.set(m.share, json.meshes.length - 1); node(json.meshes.length - 1);
   }
   const pad = (4 - (len % 4)) % 4; if (pad) { chunks.push(Buffer.alloc(pad)); len += pad; } json.buffers[0].byteLength = len;
   let js = bigJsonBuffer(json); if (js.length % 4) js = Buffer.concat([js, Buffer.alloc(4 - (js.length % 4), 0x20)]);

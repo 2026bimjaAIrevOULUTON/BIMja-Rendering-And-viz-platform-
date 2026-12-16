@@ -1,5 +1,5 @@
-// glTF 2.0 binary (GLB) writer for the export: one node per Navisworks item, one indexed triangle mesh each,
-// materials shared by colour, opacity and name. Vertex data streams to a temporary file, so a large selection
+// glTF 2.0 binary (GLB) writer for the export: one node per Navisworks item, each placing an indexed triangle mesh.
+// Repeated parts share one mesh (instances, see Simplifier.cs); materials are shared by colour, opacity and name. Vertex data streams to a temporary file, so a large selection
 // does not have to fit in memory twice. Node reads the result with src/glb.js; the layout matches writeGlb there.
 // Input positions are in the model frame (metres, z up, origin offset already removed); the GLB is +Y up as glTF requires.
 using System;
@@ -31,7 +31,8 @@ namespace BIMja.NavisworksBridge.Core
         readonly BinaryWriter _bw;
         readonly List<object> _nodes = new List<object>(), _meshes = new List<object>(), _materials = new List<object>(), _accessors = new List<object>(), _views = new List<object>(), _rootNodes = new List<object>();
         readonly Dictionary<string, int> _materialIndex = new Dictionary<string, int>();
-        public long Triangles { get; private set; }
+        public long Triangles { get; private set; }       // every placed copy counted
+        public long StoredTriangles { get; private set; } // what the file holds
         public int Nodes => _nodes.Count;
 
         public GlbWriter(string tempFolder)
@@ -43,10 +44,17 @@ namespace BIMja.NavisworksBridge.Core
 
         void Align4() { while (_bin.Position % 4 != 0) _bw.Write((byte)0); }
 
-        /// <summary>Add one item. Positions are converted from z up to y up: (x, y, z) -> (x, z, -y).</summary>
+        /// <summary>Add one item at its own position: a mesh and a node that places it as is.</summary>
         public void Add(ItemMesh m)
         {
             if (m.Positions == null || m.Indices == null || m.Positions.Length < 9 || m.Indices.Length < 3) return;
+            int mesh = AddMesh(m); AddNode(mesh, null, m.Name, m.Extras, m.Triangles);
+        }
+
+        /// <summary>Add a mesh without placing it; returns its index for AddNode. Positions are converted from z up to y up: (x, y, z) -> (x, z, -y).</summary>
+        public int AddMesh(ItemMesh m)
+        {
+            if (m.Positions == null || m.Indices == null || m.Positions.Length < 9 || m.Indices.Length < 3) throw new ArgumentException($"{m.Name}: empty mesh");
             int vertexCount = m.Positions.Length / 3;
             var min = new double[] { double.MaxValue, double.MaxValue, double.MaxValue };
             var max = new double[] { double.MinValue, double.MinValue, double.MinValue };
@@ -72,11 +80,35 @@ namespace BIMja.NavisworksBridge.Core
 
             var prim = new Dictionary<string, object> { ["attributes"] = new Dictionary<string, object> { ["POSITION"] = _accessors.Count - 2 }, ["indices"] = _accessors.Count - 1, ["material"] = Material(m), ["mode"] = 4 };
             _meshes.Add(new Dictionary<string, object> { ["name"] = m.Name ?? "", ["primitives"] = new List<object> { prim } });
-            var node = new Dictionary<string, object> { ["name"] = m.Name ?? "", ["mesh"] = _meshes.Count - 1 };
-            if (m.Extras != null && m.Extras.Count > 0) node["extras"] = m.Extras;
+            StoredTriangles += m.Triangles;
+            return _meshes.Count - 1;
+        }
+
+        /// <summary>
+        /// Place a mesh. matrix: model frame (metres, z up), row-major 3x4 (rotation | translation), or null for none.
+        /// It is written as the glTF node matrix (y up, column-major). triangles: the mesh's triangle count, for the totals.
+        /// </summary>
+        public void AddNode(int mesh, double[] matrix, string name, Dictionary<string, object> extras, long triangles)
+        {
+            if (mesh < 0 || mesh >= _meshes.Count) throw new ArgumentException("no such mesh");
+            var node = new Dictionary<string, object> { ["name"] = name ?? "", ["mesh"] = mesh };
+            if (matrix != null) node["matrix"] = GltfMatrix(matrix);
+            if (extras != null && extras.Count > 0) node["extras"] = extras;
             _nodes.Add(node);
             _rootNodes.Add(_nodes.Count - 1);
-            Triangles += m.Triangles;
+            Triangles += triangles;
+        }
+
+        /// <summary>Model frame 3x4 (z up) to a glTF column-major 4x4 (y up): C M C^T with C (x, y, z) -> (x, z, -y).</summary>
+        public static double[] GltfMatrix(double[] m)
+        {
+            // rows of M in the model frame
+            double[,] r = { { m[0], m[1], m[2] }, { m[4], m[5], m[6] }, { m[8], m[9], m[10] } };
+            double[,] C = { { 1, 0, 0 }, { 0, 0, 1 }, { 0, -1, 0 } };
+            var g = new double[3, 3];
+            for (int i = 0; i < 3; i++) for (int j = 0; j < 3; j++) { double s = 0; for (int a = 0; a < 3; a++) for (int b = 0; b < 3; b++) s += C[i, a] * r[a, b] * C[j, b]; g[i, j] = s; }
+            double tx = m[3], ty = m[11], tz = -m[7];
+            return new[] { g[0, 0], g[1, 0], g[2, 0], 0, g[0, 1], g[1, 1], g[2, 1], 0, g[0, 2], g[1, 2], g[2, 2], 0, tx, ty, tz, 1 };
         }
 
         static Dictionary<string, object> View(long offset, long length, int target) =>

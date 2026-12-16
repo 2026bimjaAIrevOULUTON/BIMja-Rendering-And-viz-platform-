@@ -18,7 +18,11 @@ namespace BIMja.NavisworksBridge.Navisworks
         public string ExactDir;          // or: write straight into this folder (a BIMja project's source folder), replacing the last send
         public bool IncludeHidden;       // export hidden items too
         public string Properties = "basic"; // none | basic | all
-        public long MaxTriangles = 150000000; // heavy exports stream through the converter in Fragments parts; a GLB still stops at 4 GB
+        public long MaxTriangles = 150000000; // triangles the GLB stores (an instance stores none of its own); a GLB still stops at 4 GB
+        public string Simplify = "none";      // none | auto | light | strong (see Core/Simplifier.cs); the Send button uses auto
+        public double? MinSizeM;              // leave out items smaller than this (metres); overrides the preset
+        public double? DetailM;               // merge corners closer than this (metres); overrides the preset
+        public bool Instances = true;         // repeated parts become instances (lossless)
     }
 
     public static class Exporter
@@ -109,36 +113,44 @@ namespace BIMja.NavisworksBridge.Navisworks
             var offset = Math.Abs(cx) > 1000 || Math.Abs(cy) > 1000 ? new[] { Math.Round(cx), Math.Round(cy), 0.0 } : new[] { 0.0, 0, 0 };
 
             MatrixConvention? convention = null; int mismatched = 0, failed = 0; long triangles = 0; int exported = 0;
+            SimplifyOptions so;
+            try { so = SimplifyOptions.From(o.Simplify, o.MinSizeM, o.DetailM, o.Instances, items.Count); }
+            catch (ArgumentException e) { throw new BridgeException(400, e.Message); }
+            Simplifier simp = null;
             var progress = NwApp.BeginProgress("BIMja: exporting the selection");
             try
             {
                 using (var glb = new GlbWriter(dir))
                 {
+                    simp = new Simplifier(glb, so);
                     for (int n = 0; n < items.Count; n++)
                     {
                         if (!progress.Update((double)n / items.Count)) throw new BridgeException(409, "export cancelled in Navisworks");
                         var it = items[n];
                         try
                         {
+                            var expected = Geometry.Box(it.BoundingBox());
+                            // Small items are left out by Navisworks' own box, before their geometry is read (the slow part).
+                            if (expected != null && simp.TooSmall(expected.Select(v => v * s).ToArray())) { simp.CountSmall(); continue; }
                             var mb = new MeshBuilder(); Geometry.Collect(it, mb);
                             if (mb.Triangles == 0) continue;
-                            var expected = Geometry.Box(it.BoundingBox());
                             if (convention == null && expected != null) { convention = mb.BestConvention(expected, out var err); if (err > 0.02) warnings.Add($"first item's geometry is {err:P0} off its Navisworks bounding box; check the result"); }
                             var c = convention ?? MatrixConvention.RowVector;
                             if (expected != null && MeshBuilder.BoxError(mb.WorldBox(c), expected) > 0.05) mismatched++;
                             mb.Build(c, s, offset, out var pos, out var idx);
-                            triangles += idx.Length / 3;
-                            if (triangles > o.MaxTriangles) throw new BridgeException(409, $"the selection has more than {o.MaxTriangles:N0} triangles; select less, or raise max_triangles");
                             var id = it.InstanceGuid != Guid.Empty ? it.InstanceGuid.ToString() : "nw" + n;
                             var col = it.Geometry.ActiveColor;
-                            glb.Add(new ItemMesh { Name = it.DisplayName, Positions = pos, Indices = idx, Color = new[] { col.R, col.G, col.B }, Opacity = 1 - it.Geometry.ActiveTransparency, Extras = Extras(it, id, o.Properties) });
-                            exported++;
+                            var r = simp.Add(new ItemMesh { Name = it.DisplayName, Positions = pos, Indices = idx, Color = new[] { col.R, col.G, col.B }, Opacity = 1 - it.Geometry.ActiveTransparency, Extras = Extras(it, id, o.Properties) });
+                            if (r.Drop) continue;
+                            triangles += r.Triangles; exported++;
+                            if (simp.TrianglesWritten > o.MaxTriangles) throw new BridgeException(409, $"the export would store more than {o.MaxTriangles:N0} triangles after simplifying ({triangles:N0} placed so far); select less, use simplify light or strong, or raise max_triangles");
                         }
                         catch (BridgeException) { throw; }
                         catch (Exception e) { failed++; if (failed <= 5) warnings.Add($"{it.DisplayName}: {e.Message}"); }
                     }
                     if (failed > 5) warnings.Add($"{failed} items could not be read in total");
                     if (mismatched > 0) warnings.Add($"{mismatched} items do not line up with their Navisworks bounding box; check them in the viewer");
+                    if (simp.ItemsSmall > 0) warnings.Add($"{simp.ItemsSmall:N0} items smaller than {so.MinSizeM * 100:0.#} cm were left out (simplify {so.Preset})");
                     glb.Save(Path.Combine(dir, "model.glb"));
                 }
             }
@@ -153,12 +165,12 @@ namespace BIMja.NavisworksBridge.Navisworks
                 ["units"] = new Dictionary<string, object> { ["source"] = doc.Units.ToString(), ["to_metres"] = s },
                 ["frame"] = "model.glb is glTF (+Y up, metres). viewpoints.json and origin_offset_m use the model frame (+Z up, metres). model = glTF (x, -z, y) + origin_offset_m.",
                 ["origin_offset_m"] = offset, ["matrix_convention"] = (convention ?? MatrixConvention.RowVector).ToString(),
-                ["items"] = exported, ["triangles"] = triangles, ["include_hidden"] = o.IncludeHidden, ["properties"] = o.Properties, ["warnings"] = warnings,
+                ["items"] = exported, ["triangles"] = triangles, ["simplify"] = simp.Report(), ["include_hidden"] = o.IncludeHidden, ["properties"] = o.Properties, ["warnings"] = warnings,
                 ["note"] = "Presentation geometry for visualisation. Not a survey or engineering output.",
             };
             File.WriteAllText(Path.Combine(dir, "manifest.json"), Json.Write(manifest, indent: true), new UTF8Encoding(false));
             File.WriteAllText(Path.Combine(dir, "viewpoints.json"), Json.Write(vps, indent: true), new UTF8Encoding(false));
-            return new Dictionary<string, object> { ["dir"] = dir, ["items"] = exported, ["triangles"] = triangles, ["viewpoints"] = ((List<object>)vps["viewpoints"]).Count, ["warnings"] = warnings };
+            return new Dictionary<string, object> { ["dir"] = dir, ["items"] = exported, ["triangles"] = triangles, ["triangles_stored"] = simp.TrianglesWritten, ["instanced"] = simp.ItemsInstanced, ["left_out_small"] = simp.ItemsSmall, ["simplify"] = so.Preset, ["viewpoints"] = ((List<object>)vps["viewpoints"]).Count, ["warnings"] = warnings };
         }
 
         public static Dictionary<string, object> Viewpoints() { var doc = Doc; return Viewpoints(doc, Scale(doc), new[] { 0.0, 0, 0 }); }

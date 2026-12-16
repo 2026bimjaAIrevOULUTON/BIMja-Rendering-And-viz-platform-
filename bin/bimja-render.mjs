@@ -12,9 +12,9 @@ const help = `bimja-render — BIMja Render & Viz platform
   render <job.json> [--out renders]   render with Blender on this PC and wait
   cloud <job.json> [--repo owner/repo]   render with Blender on a GitHub-hosted runner
   navisworks status | selection | viewpoints        talk to the BIMja add-in running inside Navisworks
-  navisworks export [--name n] [--fragments] [--materials model|presentation]   export the selection and convert it
+  navisworks export [--name n] [--fragments] [--materials model|presentation] [--simplify none|light|strong|auto] [--min-size m] [--detail m] [--no-instances]   export the selection and convert it
   navisworks import <export-folder> [--out dir] [--fragments] [--materials ...]  convert an export folder to scene + jobs
-  navisworks send [--project dir] [--materials ...]   send or update the selection into a viz project (keeps viz edits)
+  navisworks send [--project dir] [--materials ...] [--simplify ...]   send or update the selection into a viz project (keeps viz edits; simplify auto by default)
   setup [--check] [--no-blender]   install and check the stack (npm packages, Blender bpy, FFmpeg); agents run this before building
   import <model.ifc> [--project dir] [--name n] [--no-fragments] [--no-auto]   IFC -> viz project: scene, Fragments, auto walkthroughs, dressing
   viz update <project> --from <model.ifc|export-folder|scene.json> [--fragments|--no-fragments] [--materials ...]   create or update a viz project
@@ -34,10 +34,11 @@ else if (cmd === "render") { const { startJob, waitJob } = await import("../src/
   console.error(`job ${r.id} -> ${r.dir}`); const t = setInterval(() => process.stderr.write(`\r${r.status} ${r.done}/${r.total}   `), 2000); const f = await waitJob(r.id); clearInterval(t); console.error(""); out(f); process.exit(f.status === "done" ? 0 : 1); }
 else if (cmd === "navisworks") { const nw = await import("../src/navisworks.js"); const flag = (k) => rest.includes(k) || arg === k; const sub = arg;
   const o = { materials: opt("--materials", "model"), fragments: flag("--fragments") };
+  const simp = { simplify: opt("--simplify"), min_size_m: opt("--min-size"), detail_m: opt("--detail"), ...(flag("--no-instances") ? { instances: false } : {}) };
   if (sub === "status") out(await nw.navisworksStatus()); else if (sub === "selection") out(await nw.bridgeCall("/api/selection")); else if (sub === "viewpoints") { const r = await nw.bridgeCall("/api/viewpoints"); out({ ...r, shots: nw.viewpointsToShots(r.viewpoints) }); }
-  else if (sub === "export") out(await nw.exportSelection({ ...o, name: opt("--name"), out_dir: opt("--out-dir") }));
+  else if (sub === "export") out(await nw.exportSelection({ ...o, ...simp, name: opt("--name"), out_dir: opt("--out-dir") }));
   else if (sub === "import" && rest[0] && !rest[0].startsWith("--")) out(await nw.importExport(rest[0], { ...o, out: opt("--out") }));
-  else if (sub === "send") { const { TOOLS } = await import("../src/mcp.js"); out(await TOOLS.find((t) => t.name === "navisworks_send_scene").run({ project: opt("--project"), materials: o.materials })); }
+  else if (sub === "send") { const { TOOLS } = await import("../src/mcp.js"); out(await TOOLS.find((t) => t.name === "navisworks_send_scene").run({ project: opt("--project"), materials: o.materials, ...Object.fromEntries(Object.entries(simp).filter(([, v]) => v != null)) })); }
   else { console.error(help); process.exit(2); } }
 else if (cmd === "viz") { const viz = await import("../src/viz.js"); const flag = (k) => rest.includes(k);
   if (arg === "update" && rest[0]) out(await viz.updateProject(rest[0], opt("--from"), { materials: opt("--materials", "model"), fragments: flag("--fragments") ? true : flag("--no-fragments") ? false : undefined, name: opt("--name") }));
