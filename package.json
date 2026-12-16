@@ -9,7 +9,7 @@
   "scripts": {
     "start": "node bin/bimja-render.mjs serve",
     "mcp": "node bin/bimja-render.mjs mcp",
-    "test": "node tests/core.mjs && node tests/device.mjs && node tests/runner.mjs && node tests/agent.mjs && node tests/mcp.mjs && node tests/navisworks.mjs && node tests/viz.mjs"
+    "test": "node tests/core.mjs && node tests/device.mjs && node tests/runner.mjs && node tests/agent.mjs && node tests/mcp.mjs && node tests/navisworks.mjs && node tests/navisworks-render.mjs && node tests/viz.mjs"
   },
   "optionalDependencies": {
     "@thatopen/fragments": "^3.6.2",

@@ -5,6 +5,7 @@
 //    folder, and copies the agent setup to the clipboard.
 //  - Tool add-ins tab, "BIMja: Send / Update scene": exports the selection into the project's source folder and runs BIMja
 //    Render's converter, so the project's scene.json and model.frag are replaced while the viz edits (viz.json) stay.
+//  - Tool add-ins tab, "BIMja: Render view" (Renderer.cs): renders the current view with Navisworks' Autodesk renderer.
 // Plugin names have no dots: Navisworks builds each plugin's id as "<name>.<developer id>".
 // Navisworks' API is single threaded: every API request runs on the main thread through a hidden WinForms control.
 using System;
@@ -89,7 +90,9 @@ namespace BIMja.NavisworksBridge.Navisworks
                             MaxTriangles = (long)Json.GetNumber(b, "max_triangles", 30000000) };
                         return OnMain(() => Exporter.Export(o));
                     }
-                default: throw new BridgeException(404, $"no such endpoint: {r.Method} {r.Path} (GET /api/health, /api/selection, /api/viewpoints, /api/project; POST /api/export)");
+                default:
+                    if (r.Path.StartsWith("/api/render")) return Renderer.Handle(r, OnMain); // Navisworks' own renderer: Navisworks/Renderer.cs
+                    throw new BridgeException(404, $"no such endpoint: {r.Method} {r.Path} (GET /api/health, /api/selection, /api/viewpoints, /api/project; POST /api/export, /api/render; see docs/NAVISWORKS-RENDER.md)");
             }
         }
     }
