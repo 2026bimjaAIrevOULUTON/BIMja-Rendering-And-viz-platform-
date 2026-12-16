@@ -34,6 +34,7 @@ jobs:
       - run: npm install --no-save --no-package-lock
       - run: dotnet run --project navisworks/tests -- "$RUNNER_TEMP/nw"
       - run: BIMJA_REQUIRE_FRAGMENTS=1 BIMJA_CSHARP_GLB="$RUNNER_TEMP/nw/test.glb" node tests/navisworks.mjs
+      - run: BIMJA_REQUIRE_FRAGMENTS=1 BIMJA_CSHARP_SIMPLIFY="$RUNNER_TEMP/nw" node tests/simplify.mjs
       - run: node tests/viz.mjs
       - name: Compile check of the add-in (stand-ins for the Autodesk API; the result is not usable in Navisworks)
         run: dotnet build navisworks/src/BIMja.NavisworksBridge.csproj -p:NavisworksStubs=true -o navisworks/src/bin/Release/net48

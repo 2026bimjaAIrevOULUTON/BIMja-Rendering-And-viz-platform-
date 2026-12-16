@@ -120,7 +120,7 @@ What a heavy project can and cannot do:
 - **Viewer:** yes, as above.
 - **Viewpoints, walkthrough paths, sketched paths, section box, materials:** yes. Camera tools work from element bounding boxes instead of triangles, which is enough for framing and floors but coarser for sketch tracing through doors.
 - **Blender renders:** yes, see [Rendering a heavy model](#rendering-a-heavy-model).
-- **Limits that remain:** a GLB cannot pass 4 GB (the add-in says so and asks to export in parts); the add-in stops at 150 million triangles by default (`max_triangles`); Send waits up to 120 minutes for the converter. `BIMJA_HEAVY_TRIANGLES` and `BIMJA_FRAGMENT_PART_TRIANGLES` change the two thresholds.
+- **Limits that remain:** a GLB cannot pass 4 GB (the add-in says so and asks to export in parts); the add-in stops when the GLB would store more than 150 million triangles (`max_triangles`; instances store none of their own, see [Simplifying very heavy models](#simplifying-very-heavy-models)); Send waits up to 120 minutes for the converter. `BIMJA_HEAVY_TRIANGLES` and `BIMJA_FRAGMENT_PART_TRIANGLES` change the two thresholds.
 
 ## Rendering a heavy model
 
@@ -229,6 +229,46 @@ You need Navisworks Manage or Simulate 2025 (other recent versions should work; 
    5. `node bin/bimja-render.mjs viz render <project> --quality draft`, then render one job with `node bin/bimja-render.mjs render <job>`.
 5. **Agents.** Paste the clipboard snippet from Connect into your agent's MCP config, or point the agent at this repo (see [AGENTS.md](../AGENTS.md)).
 
+## Simplifying very heavy models
+
+A model of a few hundred million triangles does not fit through the export as it is. The add-in writes about 19 bytes per triangle, so 300 million triangles would be a GLB of about 5.7 GB, past the 4 GB a GLB can hold, and the export stops in Navisworks before the converter sees anything. So the add-in simplifies while it exports (`navisworks/src/Core/Simplifier.cs`), and the converter and Blender keep what it saved:
+
+1. **Repeated parts become instances (lossless, always on).** Racks, cooling units, generators, light fittings, cable tray runs of the same length: every item's mesh is compared with the ones already written (shape at 1 mm, also turned by quarter turns about the vertical, and its colour). A match is written as a placement of the stored mesh (a node with a matrix) instead of a copy. The converter keeps them as prototypes in the scene parts, the IFC uses one representation map per prototype and a mapped item per placement (so Fragments shares the geometry too), and Blender draws them with geometry nodes, so a rack used 16,000 times costs its triangles once in memory.
+2. **Small parts are left out by size.** Items whose largest side is under `min_size_m` are skipped from their Navisworks bounding box, before their triangles are read: bolts, cage nuts, clips, labels. The export reports how many were left out (`left_out_small`, and the `simplify` block in `manifest.json`).
+3. **Fine detail is merged.** `detail_m` merges corners closer than that distance on each stored mesh (vertex clustering), which removes chamfers, threads and vent fins smaller than it.
+4. **Lighter copies far from the cameras (at render time).** `viz_render_jobs` looks at where the cameras of the jobs stand (the viewpoints and points every 5 m along the walkthroughs) and gives each part far from all of them a lighter copy whose detail is about 3 pixels at that distance (`src/instances.js`, in steps of doubling size, so instances at similar distances share one copy). Parts near a camera keep every triangle. It is on for heavy projects; `lod: false` keeps every triangle.
+
+Settings, on `POST /api/export`, `navisworks_export_selection`, `navisworks_send_scene` and the CLI (`--simplify`, `--min-size`, `--detail`, `--no-instances`):
+
+| `simplify` | Instances | Leaves out items under | Merges detail under |
+|---|---|---|---|
+| `none` | yes | nothing | nothing |
+| `light` | yes | 5 cm | 5 mm |
+| `strong` | yes | 15 cm | 2 cm |
+| `auto` | `light` when the selection has more than 50,000 items, otherwise `none` | | |
+
+`min_size_m` and `detail_m` override the preset; `instances: false` writes every copy in full. The add-in's **Send scene** button uses `auto`. The API and `navisworks_export_selection` default to `none`, and `navisworks_send_scene` to `auto`.
+
+### Scale test
+
+`navisworks/tests/ScaleTest.cs` builds an invented data centre item by item and feeds it through the same `Simplifier` and `GlbWriter` the export uses: 16,800 racks of three types (perforated doors, servers with vent fins, about 15,000 to 20,000 triangles each, half of them turned to face the aisle), 28 cage nuts per rack as separate items, 56 cooling units of two types, 24 generators and 336 cable ladder runs. Run it with `dotnet run -c Release --project navisworks/tests -- --scale <folder>`; the folder is an export Node can import.
+
+Measured on the Linux test machine (4 CPU cores, no GPU):
+
+| Step | Time | Peak memory | Result |
+|---|---|---|---|
+| Add-in simplify and GLB (`auto`, which is `light` here) | 17.5 s | 138 MB | 302.6 M triangles in (487,616 items); 470,400 small items left out; 17,216 items placed with 296.7 M triangles, of which 208,722 stored in 40 meshes; `model.glb` 8.3 MB instead of about 5.7 GB |
+| The same with `none` (instances only, lossless) | 41 s | 1.8 GB | 302.6 M triangles placed, 218,520 stored; `model.glb` 125 MB (mostly the 487,616 nodes) |
+| Converter (scene parts, IFC with mapped items, Fragments) | 1 min 29 s | 680 MB | 1 scene part, 1 Fragments part of 4.5 MB; all 17,216 items have geometry |
+| `viz_render_jobs` with level of detail, two cameras | 0.4 s | | 296.7 M placed triangles become 8.1 M to render (17,101 parts lightened, 74 under a pixel left out) |
+| Blender, 2 stills at 1280 × 720, draft | 30 s | | aisle and hall views |
+
+What this does and does not show:
+
+- The invented model repeats perfectly, which is the best case for instances. A real model repeats less: families placed from Revit match, but items modelled one by one, cut by a section, or exported with different tessellation each time do not. In a real data centre most of the triangles are usually in repeated equipment, but the stored share could be many times higher than here. What is stored still goes through the streaming path in [Heavy models](#heavy-models), which was measured up to 44 million triangles.
+- Navisworks still has to hand every item it exports to the add-in, and the add-in reads the triangles of each item it keeps to compare them. Small items are skipped before that. How long that takes inside Navisworks on a 300-million-triangle model has not been measured; it is the slowest step on large models already.
+- Leaving out small items and merging detail change the model. The export says how much, and both are off with `simplify: none`. Use the renders as presentation images of the model.
+
 ## What has and has not been tested
 
 Tested in CI and on Linux:
@@ -246,6 +286,7 @@ Not tested yet:
 - `studio/fragments.html` in a browser. Its imports were checked against the published packages, but no browser has opened it yet.
 - The online Studio on GitHub Pages: its deploy fails until Pages is turned on for the repo (Settings → Pages → Source: GitHub Actions).
 - Very large models from a real Navisworks file. The streaming path was measured with the public Schependomlaan sample repeated up to 44 million triangles (see [Heavy models](#heavy-models)), not with a real federated NWD, and the parts have not been opened in a browser yet.
+- Simplify on a real Navisworks file. It was measured on an invented data centre of 302 million triangles (see [Scale test](#scale-test)), not on a real NWD.
 
 ## Licences and third-party terms
 

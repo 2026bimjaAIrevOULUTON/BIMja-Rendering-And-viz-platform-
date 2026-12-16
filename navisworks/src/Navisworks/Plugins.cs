@@ -111,7 +111,9 @@ namespace BIMja.NavisworksBridge.Navisworks
                         var props = Json.GetString(b, "properties", "basic");
                         if (props != "none" && props != "basic" && props != "all") throw new BridgeException(400, "properties must be none, basic or all");
                         var o = new ExportOptions { Name = Json.GetString(b, "name"), OutDir = Json.GetString(b, "out_dir"), ExactDir = Json.GetString(b, "dir"), IncludeHidden = Json.GetBool(b, "include_hidden"), Properties = props,
-                            MaxTriangles = (long)Json.GetNumber(b, "max_triangles", 150000000) };
+                            MaxTriangles = (long)Json.GetNumber(b, "max_triangles", 150000000), Simplify = Json.GetString(b, "simplify", "none"),
+                            MinSizeM = b.ContainsKey("min_size_m") ? Json.GetNumber(b, "min_size_m", 0) : (double?)null, DetailM = b.ContainsKey("detail_m") ? Json.GetNumber(b, "detail_m", 0) : (double?)null,
+                            Instances = !b.ContainsKey("instances") || Json.GetBool(b, "instances") };
                         return OnMain(() => Exporter.Export(o));
                     }
                 default:
@@ -171,9 +173,10 @@ namespace BIMja.NavisworksBridge.Navisworks
                 var (folder, linked) = Bridge.Project();
                 if (!linked) ProjectLinks.Set(ProjectLinks.DefaultPath, Bridge.DocumentKey(), folder);
                 var source = Path.Combine(folder, "source");
-                var r = Exporter.Export(new ExportOptions { ExactDir = source });
+                var r = Exporter.Export(new ExportOptions { ExactDir = source, Simplify = "auto" }); // auto: instances always; light (leave out under 5 cm, 5 mm detail) above 50,000 items
                 var warnings = (List<object>)r["warnings"];
-                var sent = $"Sent {r["items"]} items ({r["triangles"]:N0} triangles) and {r["viewpoints"]} saved viewpoints to\n{source}" + (warnings.Count > 0 ? "\n\nCheck: " + string.Join("\n", warnings) : "");
+                var simplified = (long)r["instanced"] > 0 || (long)r["left_out_small"] > 0 ? $"\n{r["instanced"]:N0} repeated items sent as instances ({r["triangles_stored"]:N0} triangles stored); {r["left_out_small"]:N0} small items left out (simplify {r["simplify"]})." : "";
+                var sent = $"Sent {r["items"]} items ({r["triangles"]:N0} triangles) and {r["viewpoints"]} saved viewpoints to\n{source}" + simplified + (warnings.Count > 0 ? "\n\nCheck: " + string.Join("\n", warnings) : "");
                 var (file, prefix) = Converter.Find();
                 if (file == null)
                 {

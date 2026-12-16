@@ -7,10 +7,11 @@
 // render jobs, and optionally an IFC4 file and a Fragments (.frag) model for the web viewer. See docs/NAVISWORKS-BRIDGE.md.
 import { readFileSync, writeFileSync, existsSync, mkdirSync, statSync, renameSync } from "node:fs"; import { join, resolve, isAbsolute } from "node:path"; import { homedir } from "node:os";
 import { openGlb, glbMeshes, glbTriangles } from "./glb.js"; import { fileWriter, indexLine, clearHeavy, clearSingle, heavyTriangles, partTriangles, writeScenePart, SCENE_INDEX, PARTS_DIR, PARTS_INDEX, PARTS_FORMAT, SCENE_PARTS_DIR, SCENE_PARTS_FORMAT } from "./heavy.js"; import { sceneToIfc } from "./ifc.js"; import { ifcToFragments, fragmentsAvailable } from "./fragments.js";
-import { autoShots } from "../studio/lib/shots.js";
+import { autoShots } from "../studio/lib/shots.js"; import { gltfToScene, partBox } from "./instances.js";
 
 export const EXPORT_FORMAT = "bimja-navisworks-export";
 export const BRIDGE_PORT = 7790;
+const PART_ELEMENTS = 60000; // a scene part also breaks at this many elements, so instance-heavy parts stay small
 const fail = (m, code = "bad_arg") => { throw Object.assign(new Error(m), { code }); };
 const r4 = (n) => Math.round(n * 1e4) / 1e4;
 
@@ -55,7 +56,7 @@ function sceneHeader(m, project) {
  * which adds the mesh to its element (made when first seen) and returns { el, triangles, isNew, bbox: the part's box }.
  */
 function elementMaker(scene, materials) {
-  return (me, i, byId, elements) => {
+  return (me, i, byId, elements, protos) => {
     const x = me.extras || {}; const id = String(x.id ?? `nw${me.node ?? i}`).slice(0, 80);
     let el = byId.get(id), isNew = false;
     if (!el) { const c = classify(x); const mid = `nw-${me.color.slice(1)}${me.opacity < 1 ? `-t${Math.round(me.opacity * 100)}` : ""}`;
@@ -64,11 +65,20 @@ function elementMaker(scene, materials) {
         render_material: materials === "model" ? mid : null, ...(materials === "model" ? { color: me.color } : {}),
         category: x.category || null, source_layer: x.layer || null, source_file: x.source_file || null, parts: [], _part: c.part };
       byId.set(id, el); elements.push(el); isNew = true; }
+    const material = materials === "presentation" ? el._part || x.material || null : x.material || el._part || null;
+    if (me.proto != null && protos) {
+      // A repeated part: its mesh is stored once per scene part (protos) and placed by the node's matrix.
+      let isNewProto = false;
+      if (!protos[me.proto]) { const p = me.positions, v = new Array(p.length / 3); for (let k = 0; k < v.length; k++) v[k] = [r4(p[k * 3]), r4(-p[k * 3 + 2]), r4(p[k * 3 + 1])];
+        const f = []; for (let k = 0; k + 2 < me.indices.length; k += 3) f.push([me.indices[k], me.indices[k + 1], me.indices[k + 2]]); protos[me.proto] = { verts: v, faces: f }; isNewProto = true; }
+      const part = { material, proto: me.proto, matrix: gltfToScene(me.matrix) }; el.parts.push(part);
+      return { el, triangles: me.triangles, isNew, bbox: partBox(part, protos), cost: (isNewProto ? me.triangles : 0) + 12 };
+    }
     const p = me.positions, verts = new Array(p.length / 3); const bbox = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
     for (let k = 0; k < verts.length; k++) { const v = [r4(p[k * 3]), r4(-p[k * 3 + 2]), r4(p[k * 3 + 1])]; verts[k] = v; for (let c = 0; c < 3; c++) { if (v[c] < bbox[c]) bbox[c] = v[c]; if (v[c] > bbox[c + 3]) bbox[c + 3] = v[c]; } }
     const faces = []; for (let k = 0; k + 2 < me.indices.length; k += 3) faces.push([me.indices[k], me.indices[k + 1], me.indices[k + 2]]);
-    el.parts.push({ material: materials === "presentation" ? el._part || x.material || null : x.material || el._part || null, verts, faces });
-    return { el, triangles: faces.length, isNew, bbox };
+    el.parts.push({ material, verts, faces });
+    return { el, triangles: faces.length, isNew, bbox, cost: faces.length };
   };
 }
 const grow = (b, p) => { for (let c = 0; c < 3; c++) { if (p[c] < b[c]) b[c] = p[c]; if (p[c + 3] > b[c + 3]) b[c + 3] = p[c + 3]; } };
@@ -110,24 +120,27 @@ export async function streamExport(dir, outDir, { materials = "model", project, 
   mkdirSync(scenePartsDir, { recursive: true }); if (withFrag) mkdirSync(partsDir, { recursive: true });
   const indexTmp = join(outDir, `${SCENE_INDEX}.part`); const indexOut = fileWriter(indexTmp);
   const bbox = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity]; const parts = [], sceneParts = []; const seen = new Set(); let sceneBytes = 0;
-  let triangles = 0, count = 0, split = 0, i = 0, chunk = { elements: [], byId: new Map(), boxes: new Map(), tris: new Map(), triangles: 0 }; const t0 = Date.now();
+  let triangles = 0, count = 0, split = 0, i = 0, instanced = 0, stored = 0; const newChunk = () => ({ elements: [], byId: new Map(), boxes: new Map(), tris: new Map(), triangles: 0, cost: 0, protos: {} }); let chunk = newChunk(); const t0 = Date.now();
   const flush = async () => {
     if (!chunk.elements.length) return;
     const pb = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
     for (const el of chunk.elements) { delete el._part; const b = chunk.boxes.get(el); grow(pb, b); indexOut.write(JSON.stringify(indexLine(el, b.map(r4), chunk.tris.get(el))) + "\n"); }
-    const sfile = `part-${String(sceneParts.length + 1).padStart(3, "0")}.json`; const bytes = writeScenePart(join(scenePartsDir, sfile), head, chunk.elements); sceneBytes += bytes;
-    sceneParts.push({ file: `${SCENE_PARTS_DIR}/${sfile}`, elements: chunk.elements.length, triangles: chunk.triangles, bytes, bbox: pb.map(r4) });
-    if (withFrag) { const t1 = Date.now(); const ifc = sceneToIfc({ ...head, elements: chunk.elements }); const frag = await ifcToFragments(Buffer.from(ifc.text));
+    const sfile = `part-${String(sceneParts.length + 1).padStart(3, "0")}.json`; const protoIds = Object.keys(chunk.protos); const phead = protoIds.length ? { ...head, prototypes: chunk.protos } : head;
+    const bytes = writeScenePart(join(scenePartsDir, sfile), phead, chunk.elements); sceneBytes += bytes;
+    sceneParts.push({ file: `${SCENE_PARTS_DIR}/${sfile}`, elements: chunk.elements.length, triangles: chunk.triangles, ...(protoIds.length ? { prototypes: protoIds.length, triangles_stored: chunk.cost - 12 * chunk.instances } : {}), bytes, bbox: pb.map(r4) });
+    if (withFrag) { const t1 = Date.now(); const ifc = sceneToIfc({ ...phead, elements: chunk.elements }); const frag = await ifcToFragments(Buffer.from(ifc.text));
       const file = `part-${String(parts.length + 1).padStart(3, "0")}.frag`; writeFileSync(join(partsDir, file), frag);
       parts.push({ file, elements: chunk.elements.length, triangles: chunk.triangles, bytes: frag.length, seconds: Math.round((Date.now() - t1) / 100) / 10 }); }
     onProgress?.({ triangles, total, parts: parts.length, seconds: Math.round((Date.now() - t0) / 1000) });
-    chunk = { elements: [], byId: new Map(), boxes: new Map(), tris: new Map(), triangles: 0 };
+    chunk = newChunk();
   };
   try {
-    for (const me of glbMeshes(g, { release: true })) {
+    for (const me of glbMeshes(g, { release: true, instances: true })) {
       const id = String(me.extras?.id ?? `nw${me.node ?? i}`).slice(0, 80);
-      if (chunk.triangles >= partTriangles() && !chunk.byId.has(id)) await flush(); // parts break between elements, never inside one
-      const r = add(me, i++, chunk.byId, chunk.elements); triangles += r.triangles; chunk.triangles += r.triangles; grow(bbox, r.bbox);
+      // parts break between elements, never inside one; a part's size is what it stores (an instance costs little)
+      if ((chunk.cost >= partTriangles() || chunk.elements.length >= PART_ELEMENTS) && !chunk.byId.has(id)) await flush();
+      const r = add(me, i++, chunk.byId, chunk.elements, chunk.protos); triangles += r.triangles; chunk.triangles += r.triangles; chunk.cost += r.cost; grow(bbox, r.bbox);
+      if (me.proto != null) { instanced++; chunk.instances = (chunk.instances || 0) + 1; } stored += me.proto != null ? r.cost - 12 : r.cost;
       if (r.isNew) { count++; if (seen.has(id)) split++; else seen.add(id); chunk.boxes.set(r.el, [...r.bbox]); chunk.tris.set(r.el, r.triangles); }
       else { grow(chunk.boxes.get(r.el), r.bbox); chunk.tris.set(r.el, chunk.tris.get(r.el) + r.triangles); }
     }
@@ -144,7 +157,7 @@ export async function streamExport(dir, outDir, { materials = "model", project, 
   if (withFrag) { const idx = { format: PARTS_FORMAT, version: 1, elements: count, triangles, bytes: parts.reduce((s, p) => s + p.bytes, 0), parts }; writeFileSync(join(partsDir, PARTS_INDEX), JSON.stringify(idx, null, 1));
     frag = { index: join(partsDir, PARTS_INDEX), parts: parts.length, bytes: idx.bytes }; }
   else if (fragments) warnings.push("no Fragments: run `npm install` to add @thatopen/fragments and web-ifc, then send again");
-  return { elements: count, triangles, bbox: count ? bbox.map((n) => Math.round(n * 100) / 100) : null, warnings, viewpoints: ex.viewpoints, scene_bytes: sceneBytes, scene_parts: sceneParts.length, fragments: frag, seconds: Math.round((Date.now() - t0) / 100) / 10 };
+  return { elements: count, triangles, ...(instanced ? { instances: instanced, triangles_stored: stored } : {}), simplify: m.simplify || null, bbox: count ? bbox.map((n) => Math.round(n * 100) / 100) : null, warnings, viewpoints: ex.viewpoints, scene_bytes: sceneBytes, scene_parts: sceneParts.length, fragments: frag, seconds: Math.round((Date.now() - t0) / 100) / 10 };
 }
 
 // ------------------------------------------------------------------ viewpoints -> cameras, shots, jobs
@@ -216,7 +229,7 @@ export async function importExport(dir, { out, materials = "model", fragments = 
   let r, result;
   if (heavy) { // large federated models: streamed, Fragments in parts (src/heavy.js)
     r = await streamExport(dir, outDir, { materials, fragments });
-    result = { scene: sceneFile, heavy: true, elements: r.elements, triangles: r.triangles, bbox: r.bbox, scene_parts: r.scene_parts, scene_index: join(outDir, SCENE_INDEX), seconds: r.seconds };
+    result = { scene: sceneFile, heavy: true, elements: r.elements, triangles: r.triangles, bbox: r.bbox, scene_parts: r.scene_parts, ...(r.instances ? { instances: r.instances, triangles_stored: r.triangles_stored } : {}), ...(r.simplify ? { simplify: r.simplify } : {}), scene_index: join(outDir, SCENE_INDEX), seconds: r.seconds };
     if (r.fragments) result.fragments = r.fragments.index, result.fragment_parts = r.fragments.parts, result.fragment_bytes = r.fragments.bytes;
   } else {
     clearHeavy(outDir); r = exportToScene(dir, { materials }); writeFileSync(sceneFile, JSON.stringify(r.scene));
@@ -258,9 +271,15 @@ export async function navisworksStatus(opts) {
   catch (e) { return { connected: false, reason: e.message }; }
 }
 /** Ask the add-in to export the current selection, then convert it. out_dir must be an absolute folder on the Navisworks PC. */
-export async function exportSelection({ name, out_dir, include_hidden = false, properties = "basic", convert = true, materials, fragments = false } = {}, opts) {
+/** The add-in's simplify settings (navisworks/src/Core/Simplifier.cs) for an export request, only those given. */
+export function simplifyBody({ simplify, min_size_m, detail_m, instances } = {}) {
+  if (simplify != null && !["none", "light", "strong", "auto"].includes(simplify)) fail("simplify must be none, light, strong or auto");
+  for (const [k, v] of Object.entries({ min_size_m, detail_m })) if (v != null && !(Number(v) >= 0 && Number(v) <= 10)) fail(`${k} must be metres between 0 and 10`);
+  const b = {}; if (simplify != null) b.simplify = simplify; if (min_size_m != null) b.min_size_m = Number(min_size_m); if (detail_m != null) b.detail_m = Number(detail_m); if (instances != null) b.instances = !!instances; return b;
+}
+export async function exportSelection({ name, out_dir, include_hidden = false, properties = "basic", convert = true, materials, fragments = false, ...simp } = {}, opts) {
   if (out_dir && !isAbsolute(out_dir)) fail("out_dir must be an absolute folder on the PC running Navisworks");
-  const r = await bridgeCall("/api/export", { method: "POST", body: { name, out_dir, include_hidden, properties }, ...opts });
+  const r = await bridgeCall("/api/export", { method: "POST", body: { name, out_dir, include_hidden, properties, ...simplifyBody(simp) }, ...opts });
   if (!convert || !r.dir || !existsSync(r.dir)) return { export: r, note: convert ? "The export folder is not visible from here; run navisworks_import on the PC that has it." : undefined };
   return { export: r, import: await importExport(r.dir, { materials, fragments }) };
 }

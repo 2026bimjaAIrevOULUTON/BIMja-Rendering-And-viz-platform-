@@ -52,7 +52,9 @@ viz.editViz(project, (v, s) => viz.setViewpoint(v, s, { name: "Hero", pos: [0, -
 viz.editViz(project, (v, s) => viz.setMaterial(v, { name: "Column" }, "granite"));
 const rj = viz.renderJobs(project, {}); assert.equal(rj.heavy, true); assert.equal(rj.elements, elements); assert.equal(rj.look, "showcase");
 assert.ok(rj.materials_by_component.marble > 0 && rj.materials_by_component.grass > 0, JSON.stringify(rj.materials_by_component));
-const ri = readScenePartsIndex(rj.scene); assert.equal(ri.parts.length, si.parts.length); assert.equal(ri.triangles, tris);
+const ri = readScenePartsIndex(rj.scene); assert.equal(ri.parts.length, si.parts.length);
+assert.ok(rj.lod && ri.triangles < tris && ri.triangles === rj.lod.triangles_after, `far away detail is lighter: ${ri.triangles} of ${tris}, ${JSON.stringify(rj.lod)}`);
+{ const full2 = viz.renderJobs(project, { lod: false }); assert.equal(readScenePartsIndex(full2.scene).triangles, tris, "lod: false keeps every triangle"); assert.equal(full2.lod, undefined); }
 { const p1 = JSON.parse(readFileSync(ri.parts[0].path, "utf8")); const col = p1.elements.find((e) => e.name === "Column"); const dome = p1.elements.find((e) => e.name === "Dome");
   assert.equal(p1.materials[col.render_material].name, "granite", "a person's material wins over the automatic one"); assert.equal(p1.materials[dome.render_material].name, "marble", "the material name comes first"); }
 const job = JSON.parse(readFileSync(rj.jobs.stills, "utf8")); assert.equal(job.scene, rj.scene); assert.ok(job.dressing.ground_size >= 800);

@@ -13,7 +13,7 @@
   "scripts": {
     "start": "node bin/bimja-render.mjs serve",
     "mcp": "node bin/bimja-render.mjs mcp",
-    "test": "node tests/core.mjs && node tests/device.mjs && node tests/runner.mjs && node tests/agent.mjs && node tests/mcp.mjs && node tests/navisworks.mjs && node tests/navisworks-render.mjs && node tests/navisworks-walkthrough.mjs && node tests/navisworks-studio.mjs && node tests/viz.mjs && node tests/heavy-viz.mjs && node tests/heavy-navisworks.mjs && node tests/sketch.mjs",
+    "test": "node tests/core.mjs && node tests/device.mjs && node tests/runner.mjs && node tests/agent.mjs && node tests/mcp.mjs && node tests/navisworks.mjs && node tests/navisworks-render.mjs && node tests/navisworks-walkthrough.mjs && node tests/navisworks-studio.mjs && node tests/viz.mjs && node tests/heavy-viz.mjs && node tests/heavy-navisworks.mjs && node tests/simplify.mjs && node tests/sketch.mjs",
     "setup": "node scripts/setup.mjs",
     "import": "node bin/bimja-render.mjs import"
   },

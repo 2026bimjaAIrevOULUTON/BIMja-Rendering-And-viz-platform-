@@ -15,11 +15,12 @@ static class Program
 
     static int Main(string[] args)
     {
+        if (Array.IndexOf(args, "--scale") >= 0) return ScaleTest.Run(args); // the ~300M-triangle simplify scale test (ScaleTest.cs)
         var dir = args.Length > 0 ? args[0] : Path.Combine(Path.GetTempPath(), "bimja-nw-tests");
         Directory.CreateDirectory(dir);
-        JsonTests(); MatrixTests(); BuildTests(); var glb = GlbTests(dir); FileTests(dir); ProjectTests(dir); ServerTests(); failures += RenderTests.Run(dir); failures += ViewpointWriteTests.Run(); failures += StudioTests.Run();
+        JsonTests(); MatrixTests(); BuildTests(); var glb = GlbTests(dir); FileTests(dir); ProjectTests(dir); ServerTests(); failures += RenderTests.Run(dir); failures += ViewpointWriteTests.Run(); failures += StudioTests.Run(); failures += SimplifyTests.Run(dir);
         if (failures > 0) { Console.Error.WriteLine($"{failures} check(s) failed"); return 1; }
-        Console.WriteLine($"navisworks core OK: json, matrices, weld, glb ({new FileInfo(glb).Length} bytes at {glb}), bridge file, project links, converter, local API, render jobs, viewpoint writes, studio requests");
+        Console.WriteLine($"navisworks core OK: json, matrices, weld, glb ({new FileInfo(glb).Length} bytes at {glb}), bridge file, project links, converter, local API, render jobs, viewpoint writes, studio requests, simplify (instances, small parts, detail)");
         return 0;
     }
 
