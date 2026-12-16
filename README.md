@@ -6,6 +6,7 @@ A creative studio for BIM models. Open a model, set the sun, frame your shots an
 - **Videos**: orbits and camera paths, as MP4.
 - **360° panoramas**: viewable inside the studio.
 - **Interactive viewers**: a single HTML file that anyone can open.
+- **Real-time fly-through of heavy models**: IFC files are converted to That Open Company Fragments and streamed in the browser, with a physical sky, sun shadows, ambient occlusion, trees and context massing, and fly or walk navigation.
 
 The studio previews everything in realtime in the browser. For final output, the same shots are path-traced with **Blender**, either on your PC or in the cloud.
 
@@ -89,7 +90,7 @@ The cloud runner is not faster than a good PC; it takes long jobs off your machi
 
 ## Quick start
 
-You need Node 20+ and either Blender 4.2+ or Python with `bpy`.
+You need Node 20+ and either Blender 4.2+ or Python with `bpy`. `npm run setup` installs and checks the rest (Fragments, web-ifc, three, `bpy` when possible) and reports anything missing, such as FFmpeg.
 
 ```bash
 npx github:2026bimjaAIrevOULUTON/BIMja-Rendering-And-viz-platform- serve
@@ -105,6 +106,22 @@ node skills/bimja/scripts/render_scene.mjs project.bimja.json scene.json   # in 
 ```
 
 Then use **Open scene** in the studio. glTF/GLB files also open, but Blender renders need the BIMja scene format.
+
+### Heavy models: IFC to fly-through and film
+
+```bash
+npm run setup                                # once: npm packages, Blender bpy, FFmpeg check
+bimja-render import model.ifc                # scene + model.frag + auto walkthroughs, in projects/<name>/
+bimja-render serve                           # then open /fragments.html from the printed link (keep #token=...)
+bimja-render viz render projects/<name> --quality draft    # Cycles jobs: stills, Drone, Approach, Interior walkthroughs
+bimja-render render projects/<name>/renders/current/jobs/walk-Drone.json --out renders
+```
+
+The import works out the presentation for you from the model: Hero, Aerial and Entrance viewpoints; a drone orbit; a crane-style approach to the front door; an eye-height walk through the most open route on the main floors; trees, paving and white context massing from site footprints; ceiling lights inside; and a hide list for design-option and placeholder elements. All of it is ordinary viz data, so you or an agent can change it, and edits survive model updates.
+
+In the viewer (`fragments.html`): **Orbit / Fly / Walk** (W A S D to move, Q E up and down, Shift faster, drag to look), the time-of-day slider moves the sun and sky, **Record path** saves a camera move back to the project as a walkthrough Blender can render, and **Record video** saves what you see as a video file. The HUD shows frame rate, draw calls and triangles.
+
+**Sketch path** opens the floor plan: draw a rough route (Shift-click for stops where the camera slows, holds and moves on) and BIMja traces it into a smooth walkthrough that keeps clear of walls, finds the doors, looks ahead and slows through turns. **Save view** saves the camera as a viewpoint, and **Apply material** paints a preset onto the elements you click. Agents do the same with `viz_plan` and `viz_sketch_path`. Details: [docs/SKETCH-WALKTHROUGHS.md](docs/SKETCH-WALKTHROUGHS.md).
 
 ### Command line
 
@@ -176,7 +193,7 @@ bimja-render viz show <project>
 bimja-render viz render <project> --state "Cut view" --quality draft
 ```
 
-Open `studio/fragments.html` to look at `model.frag` with its viewpoints, paths and section box in the browser.
+Open `fragments.html` (from `bimja-render serve`) to fly through `model.frag` with its viewpoints, paths and section box in the browser.
 
 The format choice (why not DWFx or Datasmith), the API, security, and Windows build and install steps are in [docs/NAVISWORKS-BRIDGE.md](docs/NAVISWORKS-BRIDGE.md). To have Navisworks itself render stills and walkthroughs with Autodesk Rendering, see [docs/NAVISWORKS-RENDER.md](docs/NAVISWORKS-RENDER.md). To have it plan the whole walkthrough by itself and save it for review (site analysis, route, saved viewpoints, animation), see [docs/NAVISWORKS-WALKTHROUGH.md](docs/NAVISWORKS-WALKTHROUGH.md); for review, approval before rendering, camera paths along a road or a redline, sets, and data centre showcases, see [docs/NAVISWORKS-STUDIO.md](docs/NAVISWORKS-STUDIO.md).
 
@@ -214,7 +231,11 @@ Browser renders work in the hosted studio. For Blender renders, the hosted studi
 | `src/viz.js` | Viz projects: selectors, material presets, viewpoints, paths, section box, view states, render jobs |
 | `src/glb.js`, `src/ifc.js`, `src/fragments.js` | GLB reader and writer, IFC4 writer, Fragments conversion (optional packages) |
 | `navisworks/` | Navisworks add-in (C#, .NET Framework 4.8) and its tests |
-| `studio/fragments.html` | Web viewer for Fragments with viewpoints, paths and the section box |
+| `studio/fragments.html`, `studio/lib/fragments-view.js` | Real-time viewer for Fragments: sky and sun shadows, AO, dressing, orbit / fly / walk, viewpoints and paths, section box, path and video recording, sketch mode, save viewpoint, click to apply materials |
+| `src/ifc-import.js` | IFC2x3 / IFC4 to render scene (web-ifc): geometry, materials, storeys, GlobalIds |
+| `src/walkthrough.js`, `src/dressing.js` | Auto viewpoints and walkthroughs (free-space grid, eye-height routes), trees, paving, context massing, interior lights, hide list |
+| `src/sketch.js`, `src/plan.js` | Sketched walkthroughs (trace a drawn route round walls and through doors, stops, pacing) and the floor plan drawing |
+| `scripts/setup.mjs` | Installs and checks the stack before building (`npm run setup`) |
 | `skills/bimja-render/` | Skill for Claude and other agents |
 
 ## Status and limits
@@ -223,7 +244,9 @@ This is version 0.1.
 
 - **Interactive output** is a standalone HTML viewer. A packaged desktop app (.exe) is planned, wrapping the same viewer.
 - **Browser renders** are realtime rasterised previews.
-- **Path tracing** happens in Blender. On a 2-core CPU, a 1280 × 720 draft frame takes about 15–20 s. A GPU is typically 5–20 times faster.
+- **Path tracing** happens in Blender. On a 2-core CPU, a 1280 × 720 draft frame takes about 15–20 s; on a 4-core cloud CPU a 960 × 540 draft frame of a mid-size building takes about 15 s. A GPU is typically 5–20 times faster, and the worker uses one (OptiX, CUDA, HIP, oneAPI or Metal) when Blender finds it.
+- **Look compared with Lumion, Twinmotion and Enscape**: the Cycles output is physically lit and comparable in light quality, but the scene dressing is procedural (simple trees, white massing, no people, cars or furniture libraries) and materials come from the model's own colours plus presets. Asset libraries are the main gap.
+- **Real-time viewer** has not yet been measured on a desktop GPU; its frame rate depends on the PC.
 - **Navisworks add-in** is built and tested without Navisworks. It has not yet been run inside Navisworks; see [what has been tested](docs/NAVISWORKS-BRIDGE.md#what-has-and-has-not-been-tested).
 - **Renders** show the model with presentation dressing (sky, sun, ground). They are not survey or engineering outputs.
 
