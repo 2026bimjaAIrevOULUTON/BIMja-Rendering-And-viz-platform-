@@ -4,16 +4,21 @@
 // few million triangles that breaks: Node cannot make a JSON or IFC string over about 512 MB, so the export stopped
 // before the Fragments step and the viewer had nothing to open. The heavy path instead:
 //   - reads model.glb range by range (openGlb), never the whole file;
-//   - writes scene.json element by element (for Blender), and scene-index.ndjson: one line per element with its
-//     bounding box, which Node reads instead of the full geometry for viewpoints, sketched paths and update diffs;
+//   - writes the render scene in parts (scene-parts/part-001.json ...), each a complete small BIMja render scene, with
+//     scene.json as their index (format bimja-render-scene-parts). Blender loads the parts one after another, so a
+//     render never needs the whole model as one file or one string;
+//   - writes scene-index.ndjson: one line per element with its bounding box, which Node reads instead of the full
+//     geometry for viewpoints, sketched paths and update diffs;
 //   - writes the Fragments model in parts (fragments/part-001.frag ...), each made from its own small IFC, listed in
 //     fragments/index.json. The viewer opens every part into one scene.
-import { openSync, writeSync, closeSync, readFileSync, existsSync, rmSync, statSync } from "node:fs"; import { join } from "node:path";
+import { openSync, writeSync, closeSync, readFileSync, readSync, existsSync, rmSync, statSync } from "node:fs"; import { join, dirname, resolve } from "node:path";
 
 export const SCENE_INDEX = "scene-index.ndjson";
 export const PARTS_DIR = "fragments";
 export const PARTS_INDEX = "index.json";
 export const PARTS_FORMAT = "bimja-fragments-parts";
+export const SCENE_PARTS_DIR = "scene-parts";
+export const SCENE_PARTS_FORMAT = "bimja-render-scene-parts";
 /** Exports with more triangles than this take the heavy path (BIMJA_HEAVY_TRIANGLES overrides). */
 export const heavyTriangles = () => Number(process.env.BIMJA_HEAVY_TRIANGLES) || 3_000_000;
 /** Triangles per Fragments part (BIMJA_FRAGMENT_PART_TRIANGLES overrides). Each part's IFC stays well under Node's string limit. */
@@ -57,7 +62,22 @@ export function readLightScene(dir) {
   }
   return { ...(head || { format: "bimja-render-scene", version: 1, units: "m", up: "z", levels: [], materials: {} }), elements, light: true };
 }
-/** True when the project in dir was written by the heavy path (its scene.json is only for Blender). */
+/** Write one scene part: the scene header (materials included) and these elements, element by element. Returns bytes written. */
+export function writeScenePart(file, head, elements) {
+  const out = fileWriter(file); out.write(`{"format":"bimja-render-scene","version":1,"elements":[`);
+  elements.forEach((el, i) => out.write((i ? "," : "") + JSON.stringify(el)));
+  const { format, version, elements: _e, ...rest } = head; const r = JSON.stringify(rest); out.write(r === "{}" ? "]}" : "]," + r.slice(1)); return out.close();
+}
+/** True when file is a scene-parts index (its format comes first, so only the start is read). */
+export function isScenePartsFile(file) {
+  if (!existsSync(file)) return false; const fd = openSync(file, "r"); try { const b = Buffer.alloc(200); const n = readSync(fd, b, 0, 200, 0); return b.toString("utf8", 0, n).includes(`"${SCENE_PARTS_FORMAT}"`); } finally { closeSync(fd); }
+}
+/** A scene-parts index with each part's file made absolute: { ...index, parts: [{ file, path, elements, triangles, bbox }] }. */
+export function readScenePartsIndex(file) {
+  const j = JSON.parse(readFileSync(file, "utf8")); if (j.format !== SCENE_PARTS_FORMAT || !Array.isArray(j.parts)) throw Object.assign(new Error(`${file} is not a scene-parts index`), { code: "bad_arg" });
+  const base = dirname(resolve(file)); return { ...j, parts: j.parts.map((p) => ({ ...p, path: resolve(base, p.file) })) };
+}
+/** True when the project in dir was written by the heavy path (its scene.json is the index of scene-parts/). */
 export const isHeavy = (dir) => existsSync(join(dir, SCENE_INDEX));
 /** Ids of the elements in a project, read from the index when the project is heavy. */
 export function projectIds(dir, sceneFile) {
@@ -71,5 +91,5 @@ export function projectFragments(dir) {
   const f = join(dir, "model.frag"); return existsSync(f) ? { kind: "single", file: f, bytes: statSync(f).size } : null;
 }
 /** Remove what the other path wrote, so the viewer never opens a stale model. */
-export function clearHeavy(dir) { rmSync(join(dir, SCENE_INDEX), { force: true }); rmSync(join(dir, PARTS_DIR), { recursive: true, force: true }); }
+export function clearHeavy(dir) { rmSync(join(dir, SCENE_INDEX), { force: true }); for (const d of [PARTS_DIR, SCENE_PARTS_DIR]) rmSync(join(dir, d), { recursive: true, force: true }); }
 export function clearSingle(dir) { for (const f of ["model.frag", "model.ifc"]) rmSync(join(dir, f), { force: true }); }

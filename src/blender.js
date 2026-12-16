@@ -1,17 +1,31 @@
 // Runs render jobs with Blender (Cycles) on this machine: writes the worker config, starts Blender or Python's bpy
 // module as a separate program (Blender is GPL; it is never loaded into this process) and assembles video with FFmpeg.
 import { spawn, spawnSync } from "node:child_process";
-import { mkdirSync, writeFileSync, readdirSync, existsSync, copyFileSync, statSync } from "node:fs";
+import { mkdirSync, writeFileSync, readFileSync, readdirSync, existsSync, copyFileSync, statSync } from "node:fs";
 import { join, resolve, dirname, basename, relative } from "node:path"; import { fileURLToPath } from "node:url"; import { randomBytes } from "node:crypto";
-import { checkJob, blenderConfig } from "./job.js"; import { detectEngines } from "./engines.js";
+import { checkJob, blenderConfig } from "./job.js"; import { isScenePartsFile, readScenePartsIndex } from "./heavy.js"; import { detectEngines } from "./engines.js";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const WORKER = join(ROOT, "blender", "cycles_render.py"), POLYHAVEN = join(ROOT, "blender", "polyhaven.py");
 export const jobs = new Map(); // id -> {id, status, job, dir, total, done, outputs, log, error, started, finished}
 
+/**
+ * The job's scene, in the job folder. A scene-parts index (a heavy model, src/heavy.js) is written with each part's
+ * absolute path and the parts stay where they are (local) or are downloaded next to it (URL), never joined into one file.
+ */
 async function fetchScene(src, dir) {
-  if (/^https?:\/\//.test(src)) { const r = await fetch(src); if (!r.ok) throw new Error(`scene download failed: ${r.status}`); const p = join(dir, "scene.json"); writeFileSync(p, Buffer.from(await r.arrayBuffer())); return p; }
-  const p = resolve(src); if (!existsSync(p)) throw Object.assign(new Error(`scene not found: ${src}`), { code: "bad_arg" }); const q = join(dir, "scene.json"); copyFileSync(p, q); return q;
+  const q = join(dir, "scene.json");
+  if (/^https?:\/\//.test(src)) {
+    const get = async (u, f) => { const r = await fetch(u); if (!r.ok) throw new Error(`scene download failed: ${r.status} ${u}`); writeFileSync(f, Buffer.from(await r.arrayBuffer())); };
+    await get(src, q); if (!isScenePartsFile(q)) return q;
+    const idx = JSON.parse(readFileSync(q, "utf8")); mkdirSync(join(dir, "scene-parts"), { recursive: true });
+    for (const [i, p] of idx.parts.entries()) { const f = join(dir, "scene-parts", `part-${String(i + 1).padStart(3, "0")}.json`); await get(new URL(p.file, src).href, f); p.path = f; }
+    writeFileSync(q, JSON.stringify(idx)); return q;
+  }
+  const p = resolve(src); if (!existsSync(p)) throw Object.assign(new Error(`scene not found: ${src}`), { code: "bad_arg" });
+  if (isScenePartsFile(p)) { const idx = readScenePartsIndex(p); for (const part of idx.parts) if (!existsSync(part.path)) throw Object.assign(new Error(`scene part not found: ${part.path}`), { code: "bad_arg" });
+    writeFileSync(q, JSON.stringify(idx)); return q; }
+  copyFileSync(p, q); return q;
 }
 const tail = (s, n = 4000) => (s.length > n ? s.slice(-n) : s);
 

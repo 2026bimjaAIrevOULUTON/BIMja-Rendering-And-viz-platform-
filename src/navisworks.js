@@ -6,7 +6,7 @@
 // This module talks to that add-in over 127.0.0.1, and turns an export folder into a BIMja render scene, shots and
 // render jobs, and optionally an IFC4 file and a Fragments (.frag) model for the web viewer. See docs/NAVISWORKS-BRIDGE.md.
 import { readFileSync, writeFileSync, existsSync, mkdirSync, statSync, renameSync } from "node:fs"; import { join, resolve, isAbsolute } from "node:path"; import { homedir } from "node:os";
-import { openGlb, glbMeshes, glbTriangles } from "./glb.js"; import { fileWriter, indexLine, clearHeavy, clearSingle, heavyTriangles, partTriangles, SCENE_INDEX, PARTS_DIR, PARTS_INDEX, PARTS_FORMAT } from "./heavy.js"; import { sceneToIfc } from "./ifc.js"; import { ifcToFragments, fragmentsAvailable } from "./fragments.js";
+import { openGlb, glbMeshes, glbTriangles } from "./glb.js"; import { fileWriter, indexLine, clearHeavy, clearSingle, heavyTriangles, partTriangles, writeScenePart, SCENE_INDEX, PARTS_DIR, PARTS_INDEX, PARTS_FORMAT, SCENE_PARTS_DIR, SCENE_PARTS_FORMAT } from "./heavy.js"; import { sceneToIfc } from "./ifc.js"; import { ifcToFragments, fragmentsAvailable } from "./fragments.js";
 import { autoShots } from "../studio/lib/shots.js";
 
 export const EXPORT_FORMAT = "bimja-navisworks-export";
@@ -97,23 +97,26 @@ export function exportToScene(dir, { materials = "model", project } = {}) {
 }
 
 /**
- * The heavy path (see src/heavy.js): stream model.glb into scene.json, scene-index.ndjson and Fragments parts, holding
- * one part's elements in memory at a time. Fragments come first in each part, so the viewer has the model even if a later
- * step is stopped. Returns the same fields as exportToScene's caller needs, without the scene itself.
+ * The heavy path (see src/heavy.js): stream model.glb into scene parts (scene-parts/part-NNN.json, indexed by scene.json),
+ * scene-index.ndjson and Fragments parts, holding one part's elements in memory at a time. Each scene part holds the same
+ * elements as the Fragments part of the same number. Returns the same fields as exportToScene's caller needs, without the
+ * scene itself.
  */
 export async function streamExport(dir, outDir, { materials = "model", project, fragments = true, onProgress } = {}) {
   if (!["model", "presentation"].includes(materials)) fail("materials must be model or presentation");
   const ex = readExport(dir); const m = ex.manifest; const g = openGlb(ex.glb); const total = glbTriangles(g);
   const head = sceneHeader(m, project); const add = elementMaker(head, materials); const withFrag = fragments && await fragmentsAvailable();
-  const partsDir = join(outDir, PARTS_DIR); clearHeavy(outDir); clearSingle(outDir); if (withFrag) mkdirSync(partsDir, { recursive: true });
-  const sceneTmp = join(outDir, "scene.json.part"), indexTmp = join(outDir, `${SCENE_INDEX}.part`);
-  const sceneOut = fileWriter(sceneTmp), indexOut = fileWriter(indexTmp); sceneOut.write('{"elements":[');
-  const bbox = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity]; const parts = []; const seen = new Set();
-  let first = true, triangles = 0, count = 0, split = 0, i = 0, chunk = { elements: [], byId: new Map(), boxes: new Map(), tris: new Map(), triangles: 0 }; const t0 = Date.now();
+  const partsDir = join(outDir, PARTS_DIR), scenePartsDir = join(outDir, SCENE_PARTS_DIR); clearHeavy(outDir); clearSingle(outDir);
+  mkdirSync(scenePartsDir, { recursive: true }); if (withFrag) mkdirSync(partsDir, { recursive: true });
+  const indexTmp = join(outDir, `${SCENE_INDEX}.part`); const indexOut = fileWriter(indexTmp);
+  const bbox = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity]; const parts = [], sceneParts = []; const seen = new Set(); let sceneBytes = 0;
+  let triangles = 0, count = 0, split = 0, i = 0, chunk = { elements: [], byId: new Map(), boxes: new Map(), tris: new Map(), triangles: 0 }; const t0 = Date.now();
   const flush = async () => {
     if (!chunk.elements.length) return;
-    for (const el of chunk.elements) { delete el._part; sceneOut.write((first ? "" : ",") + JSON.stringify(el)); first = false;
-      indexOut.write(JSON.stringify(indexLine(el, chunk.boxes.get(el).map(r4), chunk.tris.get(el))) + "\n"); }
+    const pb = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
+    for (const el of chunk.elements) { delete el._part; const b = chunk.boxes.get(el); grow(pb, b); indexOut.write(JSON.stringify(indexLine(el, b.map(r4), chunk.tris.get(el))) + "\n"); }
+    const sfile = `part-${String(sceneParts.length + 1).padStart(3, "0")}.json`; const bytes = writeScenePart(join(scenePartsDir, sfile), head, chunk.elements); sceneBytes += bytes;
+    sceneParts.push({ file: `${SCENE_PARTS_DIR}/${sfile}`, elements: chunk.elements.length, triangles: chunk.triangles, bytes, bbox: pb.map(r4) });
     if (withFrag) { const t1 = Date.now(); const ifc = sceneToIfc({ ...head, elements: chunk.elements }); const frag = await ifcToFragments(Buffer.from(ifc.text));
       const file = `part-${String(parts.length + 1).padStart(3, "0")}.frag`; writeFileSync(join(partsDir, file), frag);
       parts.push({ file, elements: chunk.elements.length, triangles: chunk.triangles, bytes: frag.length, seconds: Math.round((Date.now() - t1) / 100) / 10 }); }
@@ -130,16 +133,18 @@ export async function streamExport(dir, outDir, { materials = "model", project, 
     }
     await flush();
   } finally { g.close(); }
-  sceneOut.write("]," + JSON.stringify(head).slice(1)); const sceneBytes = sceneOut.close();
   indexOut.write(JSON.stringify({ _scene: head }) + "\n"); indexOut.close();
-  renameSync(sceneTmp, join(outDir, "scene.json")); renameSync(indexTmp, join(outDir, SCENE_INDEX));
+  // scene.json: the index of the scene parts, with the scene header (materials of every part), read by Blender and by renderJobs
+  const { format, version, elements: _e, ...rest } = head;
+  writeFileSync(join(outDir, "scene.json"), JSON.stringify({ format: SCENE_PARTS_FORMAT, version: 1, elements: count, triangles, bbox: count ? bbox.map(r4) : null, parts: sceneParts, ...rest }, null, 1));
+  renameSync(indexTmp, join(outDir, SCENE_INDEX));
   const warnings = exportWarnings(m, count, bbox);
-  if (split) warnings.push(`${split} Navisworks item(s) appear in more than one part of the export (their meshes were not next to each other in model.glb), so their id repeats in scene.json`);
+  if (split) warnings.push(`${split} Navisworks item(s) appear in more than one part of the export (their meshes were not next to each other in model.glb), so their id repeats across scene parts`);
   let frag = null;
   if (withFrag) { const idx = { format: PARTS_FORMAT, version: 1, elements: count, triangles, bytes: parts.reduce((s, p) => s + p.bytes, 0), parts }; writeFileSync(join(partsDir, PARTS_INDEX), JSON.stringify(idx, null, 1));
     frag = { index: join(partsDir, PARTS_INDEX), parts: parts.length, bytes: idx.bytes }; }
   else if (fragments) warnings.push("no Fragments: run `npm install` to add @thatopen/fragments and web-ifc, then send again");
-  return { elements: count, triangles, bbox: count ? bbox.map((n) => Math.round(n * 100) / 100) : null, warnings, viewpoints: ex.viewpoints, scene_bytes: sceneBytes, fragments: frag, seconds: Math.round((Date.now() - t0) / 100) / 10 };
+  return { elements: count, triangles, bbox: count ? bbox.map((n) => Math.round(n * 100) / 100) : null, warnings, viewpoints: ex.viewpoints, scene_bytes: sceneBytes, scene_parts: sceneParts.length, fragments: frag, seconds: Math.round((Date.now() - t0) / 100) / 10 };
 }
 
 // ------------------------------------------------------------------ viewpoints -> cameras, shots, jobs
@@ -211,7 +216,7 @@ export async function importExport(dir, { out, materials = "model", fragments = 
   let r, result;
   if (heavy) { // large federated models: streamed, Fragments in parts (src/heavy.js)
     r = await streamExport(dir, outDir, { materials, fragments });
-    result = { scene: sceneFile, heavy: true, elements: r.elements, triangles: r.triangles, bbox: r.bbox, scene_index: join(outDir, SCENE_INDEX), seconds: r.seconds };
+    result = { scene: sceneFile, heavy: true, elements: r.elements, triangles: r.triangles, bbox: r.bbox, scene_parts: r.scene_parts, scene_index: join(outDir, SCENE_INDEX), seconds: r.seconds };
     if (r.fragments) result.fragments = r.fragments.index, result.fragment_parts = r.fragments.parts, result.fragment_bytes = r.fragments.bytes;
   } else {
     clearHeavy(outDir); r = exportToScene(dir, { materials }); writeFileSync(sceneFile, JSON.stringify(r.scene));
