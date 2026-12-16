@@ -13,6 +13,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 using Autodesk.Navisworks.Api.Plugins;
@@ -88,6 +89,22 @@ namespace BIMja.NavisworksBridge.Navisworks
                         var b = r.JsonBody(); var q = ViewpointWriteRequest.Parse(b);
                         return OnMain(() => ViewpointWriter.Save(q, b, DocumentKey()));
                     }
+                // Studio (Navisworks/Studio.cs): read a heavy model in place and dress it. Writes are dry run first, then confirm.
+                case "POST /api/selection/footprint": { var b = r.JsonBody(); return OnMain(() => StudioApi.Footprint(b)); }
+                case "GET /api/redlines": return OnMain(StudioApi.Redlines);
+                case "POST /api/components": { var b = r.JsonBody(); return OnMain(() => StudioApi.Components(b)); }
+                case "POST /api/sets/save": { var b = r.JsonBody(); var q = SetsRequest.Parse(b); return OnMain(() => StudioApi.SaveSets(q, b, DocumentKey())); }
+                case "POST /api/appearance/colours": { var b = r.JsonBody(); var q = ColoursRequest.Parse(b); return OnMain(() => StudioApi.Colours(q, b, DocumentKey())); }
+                case "POST /api/selection/set": { var b = r.JsonBody(); return OnMain(() => StudioApi.SelectItems(b)); }
+                // UI automation (Navisworks/UiAutomation.cs): runs on this worker thread, never on Navisworks' main thread.
+                case "GET /api/ui/commands":
+                    {
+                        var contains = (r.Query ?? "").Split('&').Select(kv => kv.Split(new[] { '=' }, 2)).Where(kv => kv[0] == "contains" && kv.Length == 2).Select(kv => Uri.UnescapeDataString(kv[1].Replace('+', ' '))).FirstOrDefault();
+                        return UiAutomation.Commands(contains);
+                    }
+                case "POST /api/ui/command": { var b = r.JsonBody(); var key = (string)OnMain(DocumentKey); return UiAutomation.Command(b, key, OnMain); }
+                case "POST /api/ui/tree": { var b = r.JsonBody(); return UiAutomation.Tree(b); }
+                case "POST /api/ui/invoke": { var b = r.JsonBody(); var q = UiInvokeRequest.Parse(b); var key = (string)OnMain(DocumentKey); return UiAutomation.Invoke(q, b, key); }
                 case "POST /api/export":
                     {
                         var b = r.JsonBody();
@@ -99,7 +116,7 @@ namespace BIMja.NavisworksBridge.Navisworks
                     }
                 default:
                     if (r.Path.StartsWith("/api/render")) return Renderer.Handle(r, OnMain); // Navisworks' own renderer: Navisworks/Renderer.cs
-                    throw new BridgeException(404, $"no such endpoint: {r.Method} {r.Path} (GET /api/health, /api/selection, /api/viewpoints, /api/project, /api/site; POST /api/export, /api/viewpoints/save, /api/render; see docs/NAVISWORKS-RENDER.md and docs/NAVISWORKS-WALKTHROUGH.md)");
+                    throw new BridgeException(404, $"no such endpoint: {r.Method} {r.Path} (GET /api/health, /api/selection, /api/viewpoints, /api/project, /api/site, /api/redlines, /api/ui/commands; POST /api/export, /api/viewpoints/save, /api/render, /api/selection/footprint, /api/selection/set, /api/components, /api/sets/save, /api/appearance/colours, /api/ui/command, /api/ui/tree, /api/ui/invoke; see docs/NAVISWORKS-STUDIO.md)");
             }
         }
     }

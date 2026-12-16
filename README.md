@@ -139,6 +139,7 @@ Tools:
 - **Cloud:** `render_cloud_start`, `render_cloud_status`
 - **Navisworks:** `navisworks_status`, `navisworks_selection`, `navisworks_viewpoints`, `navisworks_send_scene`, `navisworks_export_selection`, `navisworks_import`
 - **Automatic walkthroughs:** `navisworks_auto_walkthrough`, `navisworks_site_analysis`, `navisworks_walkthrough_plan`, `navisworks_walkthrough_build`, `navisworks_viewpoint_save` ([docs/NAVISWORKS-WALKTHROUGH.md](docs/NAVISWORKS-WALKTHROUGH.md))
+- **Review, camera paths, sets and look (Navisworks studio):** `navisworks_walkthrough_edit`, `navisworks_walkthrough_sync`, `navisworks_walkthrough_render`, `navisworks_path_from_selection`, `navisworks_path_from_redline`, `navisworks_path_from_image`, `navisworks_plan_image`, `navisworks_components`, `navisworks_sets_create`, `navisworks_preview_colours`, `navisworks_showcase_plan`, `navisworks_materials_apply_ui`, `navisworks_select`, `navisworks_ui_commands`, `navisworks_ui_command`, `navisworks_ui_tree`, `navisworks_ui_invoke` ([docs/NAVISWORKS-STUDIO.md](docs/NAVISWORKS-STUDIO.md))
 - **Navisworks' own renderer:** `navisworks_render_still`, `navisworks_render_video`, `navisworks_render_wait`, `navisworks_render_status`, `navisworks_render_cancel`, `navisworks_render_learn`, `navisworks_render_options` ([docs/NAVISWORKS-RENDER.md](docs/NAVISWORKS-RENDER.md))
 - **Viz projects:** `viz_project_update`, `viz_project`, `viz_find_elements`, `viz_set_material`, `viz_set_visibility`, `viz_set_viewpoint`, `viz_set_path`, `viz_set_section_box`, `viz_view_state`, `viz_render_jobs`
 
@@ -177,7 +178,7 @@ bimja-render viz render <project> --state "Cut view" --quality draft
 
 Open `studio/fragments.html` to look at `model.frag` with its viewpoints, paths and section box in the browser.
 
-The format choice (why not DWFx or Datasmith), the API, security, and Windows build and install steps are in [docs/NAVISWORKS-BRIDGE.md](docs/NAVISWORKS-BRIDGE.md). To have Navisworks itself render stills and walkthroughs with Autodesk Rendering, see [docs/NAVISWORKS-RENDER.md](docs/NAVISWORKS-RENDER.md). To have it plan and build the whole walkthrough by itself (site analysis, route, saved viewpoints, animation, render), see [docs/NAVISWORKS-WALKTHROUGH.md](docs/NAVISWORKS-WALKTHROUGH.md).
+The format choice (why not DWFx or Datasmith), the API, security, and Windows build and install steps are in [docs/NAVISWORKS-BRIDGE.md](docs/NAVISWORKS-BRIDGE.md). To have Navisworks itself render stills and walkthroughs with Autodesk Rendering, see [docs/NAVISWORKS-RENDER.md](docs/NAVISWORKS-RENDER.md). To have it plan the whole walkthrough by itself and save it for review (site analysis, route, saved viewpoints, animation), see [docs/NAVISWORKS-WALKTHROUGH.md](docs/NAVISWORKS-WALKTHROUGH.md); for review, approval before rendering, camera paths along a road or a redline, sets, and data centre showcases, see [docs/NAVISWORKS-STUDIO.md](docs/NAVISWORKS-STUDIO.md).
 
 ## Hosted studio
 
@@ -209,6 +210,7 @@ Browser renders work in the hosted studio. For Blender renders, the hosted studi
 | `blender/` | Cycles worker and Poly Haven fetcher (GPL-3.0-or-later) |
 | `src/navisworks.js` | Talks to the Navisworks add-in; turns its export into a scene, IFC and Fragments |
 | `src/navisworks-walkthrough.js`, `src/navisworks-auto.js` | Site analysis, automatic walkthrough plans, writing viewpoints into Navisworks, the one-tool flow |
+| `src/navisworks-review.js`, `src/navisworks-paths.js`, `src/navisworks-scene.js` | Review, edits and approval before rendering; camera paths from a selection, redline or image; recognition, sets, colours, UI automation, showcases |
 | `src/viz.js` | Viz projects: selectors, material presets, viewpoints, paths, section box, view states, render jobs |
 | `src/glb.js`, `src/ifc.js`, `src/fragments.js` | GLB reader and writer, IFC4 writer, Fragments conversion (optional packages) |
 | `navisworks/` | Navisworks add-in (C#, .NET Framework 4.8) and its tests |

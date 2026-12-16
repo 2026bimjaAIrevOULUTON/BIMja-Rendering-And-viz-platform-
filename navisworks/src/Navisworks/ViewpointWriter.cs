@@ -77,6 +77,9 @@ namespace BIMja.NavisworksBridge.Navisworks
                 if (old != null) { if (!replace) throw new BridgeException(409, $"an animation named \"{a.Name}\" is already there"); doc.SavedViewpoints.Remove(folder, old); }
                 var anim = (SavedViewpointAnimation)Activator.CreateInstance(typeof(SavedViewpointAnimation)); anim.DisplayName = a.Name;
                 if (a.DurationSeconds > 0 && !TrySet(anim, "Duration", a.DurationSeconds)) notes.Add("Set the animation's duration by hand (right-click it > Edit) to about " + Math.Round(a.DurationSeconds) + " s.");
+                // Even key spacing with no smoothing keeps the timing the plan gave (each key = one time step); no loop for review.
+                if (!TrySetEnum(anim, "Smoothing", "None")) notes.Add("Set the animation's Smoothing to None by hand (right-click it > Edit) so the timing matches the plan.");
+                TrySetBool(anim, "Loop", false);
                 doc.SavedViewpoints.AddCopy(folder, anim);
                 var inDoc = LastNamed<SavedViewpointAnimation>(folder, a.Name);
                 var cuts = a.Cuts.GroupBy(c => c.After).ToDictionary(g => g.Key, g => g.Sum(c => c.DelaySeconds)); var cutType = typeof(SavedViewpointAnimation).Assembly.GetType("Autodesk.Navisworks.Api.SavedViewpointAnimationCut");
@@ -92,6 +95,19 @@ namespace BIMja.NavisworksBridge.Navisworks
             catch (BridgeException) { throw; }
             catch (Exception e) { notes.Add($"The viewpoint animation could not be made through Navisworks' API ({e.GetType().Name}: {e.Message}). The key viewpoints are saved; navisworks_render_video with the plan file renders the walkthrough without it."); }
             return notes;
+        }
+
+        static bool TrySetEnum(object o, string property, string name)
+        {
+            var p = o.GetType().GetProperty(property); if (p == null || !p.CanWrite || !p.PropertyType.IsEnum) return false;
+            var hit = Enum.GetNames(p.PropertyType).FirstOrDefault(n => string.Equals(n, name, StringComparison.OrdinalIgnoreCase)); if (hit == null) return false;
+            try { p.SetValue(o, Enum.Parse(p.PropertyType, hit), null); return true; } catch (Exception) { return false; }
+        }
+
+        static bool TrySetBool(object o, string property, bool value)
+        {
+            var p = o.GetType().GetProperty(property); if (p == null || !p.CanWrite || p.PropertyType != typeof(bool)) return false;
+            try { p.SetValue(o, value, null); return true; } catch (Exception) { return false; }
         }
 
         static bool TrySet(object o, string property, double value)

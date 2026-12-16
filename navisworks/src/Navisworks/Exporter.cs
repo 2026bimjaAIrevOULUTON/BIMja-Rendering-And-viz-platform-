@@ -31,7 +31,7 @@ namespace BIMja.NavisworksBridge.Navisworks
         static double Scale(Document doc) => UnitConversion.ScaleFactor(doc.Units, Units.Meters);
 
         /// <summary>Items with geometry in the selection (each selected item and everything under it).</summary>
-        static List<ModelItem> GeometryItems(Document doc, bool includeHidden)
+        internal static List<ModelItem> GeometryItems(Document doc, bool includeHidden)
         {
             var seen = new HashSet<ModelItem>(); var list = new List<ModelItem>();
             foreach (ModelItem sel in doc.CurrentSelection.SelectedItems)
