@@ -133,7 +133,16 @@ A heavy project renders in Blender the same way as any other project: `viz_rende
 
 The job folder keeps an index pointing at the parts in `renders/<state>/scene-parts/`, so they are not copied. A scene given by URL has its parts downloaded next to the index.
 
-RENDER_FIGURES
+Measured on the same Linux test machine (4 CPU cores, no GPU, Blender's Python module) with the 8 × 8 Schependomlaan grid (224 256 elements, 16.8 M triangles):
+
+| Step | Time | Peak memory | Result |
+|---|---|---|---|
+| Send (convert, Fragments and scene parts, automatic cameras) | 3 min 35 s | 2.8 GB | 12 Fragments parts (55 MB), 12 scene parts (921 MB) |
+| `viz_render_jobs` (materials by component, edits, parts written) | 37 s | 4.4 GB | 1 stills job (3 viewpoints), 2 walkthrough jobs |
+| Blender, 3 stills at 1280 × 720, 16 samples | 2 min 46 s (about 2 min loading and preparing, then 20 to 25 s a still) | 6.6 GB | Hero, Aerial, Entrance |
+| Blender, 14 s drone walkthrough at 960 × 540, 12 fps, 8 samples | 17 min 14 s (about 5.3 s a frame) | 6.2 GB | 168 frames, MP4 |
+
+On a PC with a supported GPU Blender uses it automatically and renders several times faster. A model of 44 million triangles has not been rendered yet. Going by these figures it would need about 17 GB of memory in Blender (an estimate), so on a 16 GB PC a section box or hidden services (`viz_set_visibility`) is the practical way to render it.
 
 ## Tools for agents
 
