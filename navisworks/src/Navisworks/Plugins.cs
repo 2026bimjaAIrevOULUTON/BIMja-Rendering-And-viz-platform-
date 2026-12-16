@@ -6,6 +6,7 @@
 //  - Tool add-ins tab, "BIMja: Send / Update scene": exports the selection into the project's source folder and runs BIMja
 //    Render's converter, so the project's scene.json and model.frag are replaced while the viz edits (viz.json) stay.
 //  - Tool add-ins tab, "BIMja: Render view" (Renderer.cs): renders the current view with Navisworks' Autodesk renderer.
+//  - Site facts (Site.cs) and writing saved viewpoints and animations (ViewpointWriter.cs) for automatic walkthroughs.
 // Plugin names have no dots: Navisworks builds each plugin's id as "<name>.<developer id>".
 // Navisworks' API is single threaded: every API request runs on the main thread through a hidden WinForms control.
 using System;
@@ -81,6 +82,12 @@ namespace BIMja.NavisworksBridge.Navisworks
                 case "GET /api/viewpoints": return OnMain(Exporter.Viewpoints);
                 case "GET /api/project":
                     return OnMain(() => { var (f, linked) = Project(); return new Dictionary<string, object> { ["project"] = f, ["linked"] = linked, ["source"] = Path.Combine(f, "source") }; });
+                case "GET /api/site": return OnMain(Site.Facts); // read only: levels, floors, doors, stairs for walkthrough planning (Navisworks/Site.cs)
+                case "POST /api/viewpoints/save": // dry run first, then write with the confirm code (Navisworks/ViewpointWriter.cs)
+                    {
+                        var b = r.JsonBody(); var q = ViewpointWriteRequest.Parse(b);
+                        return OnMain(() => ViewpointWriter.Save(q, b, DocumentKey()));
+                    }
                 case "POST /api/export":
                     {
                         var b = r.JsonBody();
@@ -92,7 +99,7 @@ namespace BIMja.NavisworksBridge.Navisworks
                     }
                 default:
                     if (r.Path.StartsWith("/api/render")) return Renderer.Handle(r, OnMain); // Navisworks' own renderer: Navisworks/Renderer.cs
-                    throw new BridgeException(404, $"no such endpoint: {r.Method} {r.Path} (GET /api/health, /api/selection, /api/viewpoints, /api/project; POST /api/export, /api/render; see docs/NAVISWORKS-RENDER.md)");
+                    throw new BridgeException(404, $"no such endpoint: {r.Method} {r.Path} (GET /api/health, /api/selection, /api/viewpoints, /api/project, /api/site; POST /api/export, /api/viewpoints/save, /api/render; see docs/NAVISWORKS-RENDER.md and docs/NAVISWORKS-WALKTHROUGH.md)");
             }
         }
     }

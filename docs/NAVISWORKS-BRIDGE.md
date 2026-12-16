@@ -138,6 +138,8 @@ Source: `navisworks/src/` (C#, .NET Framework 4.8, x64). It is MIT, like the res
 | `GET /api/selection` | Selected items: count, names, categories, bounding box |
 | `GET /api/viewpoints` | Saved viewpoints and folders, in the model frame |
 | `GET /api/project` | The project folder linked to the open model |
+| `GET /api/site` | Grid levels and boxes of floors, doors, stairs, ramps, terrain and roofs, for walkthrough planning ([NAVISWORKS-WALKTHROUGH.md](NAVISWORKS-WALKTHROUGH.md)) |
+| `POST /api/viewpoints/save` | Write saved viewpoints and a viewpoint animation. Dry run first; writes only with the confirm code ([format](NAVISWORKS-WALKTHROUGH.md#post-apiviewpointssave)) |
 | `POST /api/export` | Export the selection. Body: `name`, `out_dir` or `dir` (an exact project `source` folder), `include_hidden`, `properties`, `max_triangles` |
 
 ### Security

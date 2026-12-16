@@ -22,7 +22,7 @@ namespace Autodesk.Navisworks.Api
     public sealed class BoundingBox3D { public bool IsEmpty => true; public Point3D Min = new Point3D(), Max = new Point3D(); }
     public sealed class Color { public double R, G, B; }
     public sealed class ModelGeometry { public Color ActiveColor = new Color(); public double ActiveTransparency; }
-    public sealed class VariantData { public string ToDisplayString() => ""; }
+    public sealed class VariantData { public string ToDisplayString() => ""; public static VariantData FromDisplayString(string s) => new VariantData(); }
     public sealed class DataProperty { public string DisplayName = ""; public VariantData Value; }
     public sealed class PropertyCategory { public string DisplayName = ""; public IEnumerable<DataProperty> Properties = new DataProperty[0]; }
     public sealed class PropertyCategoryCollection : IEnumerable<PropertyCategory>
@@ -50,7 +50,19 @@ namespace Autodesk.Navisworks.Api
         public IEnumerator<ModelItem> GetEnumerator() { yield break; }
         IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
     }
-    public sealed class Selection { public ModelItemCollection SelectedItems = new ModelItemCollection(); }
+    public sealed class Selection { public ModelItemCollection SelectedItems = new ModelItemCollection(); public void SelectAll() { } }
+    public sealed class SearchCondition
+    {
+        public static SearchCondition HasPropertyByDisplayName(string category, string property) => new SearchCondition();
+        public SearchCondition EqualValue(VariantData v) => this; public SearchCondition DisplayStringContains(string s) => this;
+    }
+    public enum SearchLocations { Self, Descendants, DescendantsAndSelf }
+    public sealed class SearchConditionCollection { public void Add(SearchCondition c) { } }
+    public sealed class Search
+    {
+        public Selection Selection = new Selection(); public SearchLocations Locations; public SearchConditionCollection SearchConditions = new SearchConditionCollection();
+        public ModelItemCollection FindAll(Document doc, bool quick) => new ModelItemCollection();
+    }
     public enum ViewpointProjection { Perspective, Orthographic }
     public sealed class Viewpoint
     {
@@ -59,11 +71,17 @@ namespace Autodesk.Navisworks.Api
         public Viewpoint CreateCopy() => new Viewpoint();
     }
     public sealed class ViewpointHolder { public Viewpoint Value = new Viewpoint(); public Viewpoint CreateCopy() => new Viewpoint(); public void CopyFrom(Viewpoint v) { } }
-    public class SavedItem { public string DisplayName = ""; }
-    public sealed class SavedViewpoint : SavedItem { public Viewpoint Viewpoint = new Viewpoint(); }
+    public class SavedItem { public string DisplayName { get; set; } = ""; }
+    public sealed class SavedViewpoint : SavedItem { public SavedViewpoint() { } public SavedViewpoint(Viewpoint v) { Viewpoint = v; } public Viewpoint Viewpoint = new Viewpoint(); }
     public class GroupItem : SavedItem { public IEnumerable<SavedItem> Children = new SavedItem[0]; }
+    public sealed class FolderItem : GroupItem { }
     public sealed class SavedViewpointAnimation : GroupItem { }
-    public sealed class SavedViewpoints { public GroupItem RootItem = new GroupItem(); public SavedItem CurrentSavedViewpoint { get; set; } }
+    public sealed class SavedViewpoints
+    {
+        public GroupItem RootItem = new GroupItem(); public SavedItem CurrentSavedViewpoint { get; set; }
+        public void AddCopy(GroupItem parent, SavedItem item) { } public void Remove(GroupItem parent, SavedItem item) { } public void ReplaceWithCopy(GroupItem parent, int index, SavedItem item) { }
+    }
+    public sealed class DocumentModels { public IEnumerable<ModelItem> RootItems = new ModelItem[0]; }
     public sealed class Document
     {
         public string FileName = "", Title = "";
@@ -71,6 +89,7 @@ namespace Autodesk.Navisworks.Api
         public Selection CurrentSelection = new Selection();
         public SavedViewpoints SavedViewpoints = new SavedViewpoints();
         public ViewpointHolder CurrentViewpoint = new ViewpointHolder();
+        public DocumentModels Models = new DocumentModels();
     }
 }
 
