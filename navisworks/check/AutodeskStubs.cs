@@ -20,7 +20,7 @@ namespace Autodesk.Navisworks.Api
     public sealed class Point3D { public double X, Y, Z; public Point3D() { } public Point3D(double x, double y, double z) { X = x; Y = y; Z = z; } }
     public sealed class Rotation3D { public double A, B, C, D; public Rotation3D() { } public Rotation3D(double a, double b, double c, double d) { A = a; B = b; C = c; D = d; } }
     public sealed class BoundingBox3D { public bool IsEmpty => true; public Point3D Min = new Point3D(), Max = new Point3D(); }
-    public sealed class Color { public double R, G, B; }
+    public sealed class Color { public double R, G, B; public Color() { } public Color(double r, double g, double b) { R = r; G = g; B = b; } }
     public sealed class ModelGeometry { public Color ActiveColor = new Color(); public double ActiveTransparency; }
     public sealed class VariantData { public string ToDisplayString() => ""; public static VariantData FromDisplayString(string s) => new VariantData(); }
     public sealed class DataProperty { public string DisplayName = ""; public VariantData Value; }
@@ -39,6 +39,7 @@ namespace Autodesk.Navisworks.Api
         public IEnumerable<ModelItem> DescendantsAndSelf => new ModelItem[0];
         public IEnumerable<ModelItem> AncestorsAndSelf => new ModelItem[0];
         public IEnumerable<ModelItem> Ancestors => new ModelItem[0];
+        public IEnumerable<ModelItem> Children => new ModelItem[0];
         public ModelGeometry Geometry = new ModelGeometry();
         public PropertyCategoryCollection PropertyCategories = new PropertyCategoryCollection();
         public BoundingBox3D BoundingBox() => new BoundingBox3D();
@@ -46,11 +47,12 @@ namespace Autodesk.Navisworks.Api
     public sealed class ModelItemCollection : IEnumerable<ModelItem>
     {
         public int Count => 0;
+        public void Add(ModelItem item) { } public void AddRange(IEnumerable<ModelItem> items) { }
         public BoundingBox3D BoundingBox() => new BoundingBox3D();
         public IEnumerator<ModelItem> GetEnumerator() { yield break; }
         IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
     }
-    public sealed class Selection { public ModelItemCollection SelectedItems = new ModelItemCollection(); public void SelectAll() { } }
+    public sealed class Selection { public ModelItemCollection SelectedItems = new ModelItemCollection(); public void SelectAll() { } public void Clear() { } public void CopyFrom(IEnumerable<ModelItem> items) { } }
     public sealed class SearchCondition
     {
         public static SearchCondition HasPropertyByDisplayName(string category, string property) => new SearchCondition();
@@ -61,6 +63,7 @@ namespace Autodesk.Navisworks.Api
     public sealed class Search
     {
         public Selection Selection = new Selection(); public SearchLocations Locations; public SearchConditionCollection SearchConditions = new SearchConditionCollection();
+        public bool PruneBelowMatch { get; set; }
         public ModelItemCollection FindAll(Document doc, bool quick) => new ModelItemCollection();
     }
     public enum ViewpointProjection { Perspective, Orthographic }
@@ -81,13 +84,32 @@ namespace Autodesk.Navisworks.Api
         public GroupItem RootItem = new GroupItem(); public SavedItem CurrentSavedViewpoint { get; set; }
         public void AddCopy(GroupItem parent, SavedItem item) { } public void Remove(GroupItem parent, SavedItem item) { } public void ReplaceWithCopy(GroupItem parent, int index, SavedItem item) { }
     }
-    public sealed class DocumentModels { public IEnumerable<ModelItem> RootItems = new ModelItem[0]; }
+    public sealed class DocumentModels
+    {
+        public IEnumerable<ModelItem> RootItems = new ModelItem[0];
+        public void OverridePermanentColor(IEnumerable<ModelItem> items, Color color) { }
+        public void OverridePermanentTransparency(IEnumerable<ModelItem> items, double transparency) { }
+        public void ResetPermanentMaterials(IEnumerable<ModelItem> items) { }
+        public void ResetAllPermanentMaterials() { }
+    }
+    public sealed class SelectionSet : GroupItem
+    {
+        public SelectionSet() { } public SelectionSet(Search search) { } public SelectionSet(ModelItemCollection items) { }
+        public bool HasSearch => false;
+        public ModelItemCollection GetSelectedItems(Document doc) => new ModelItemCollection();
+    }
+    public sealed class DocumentSelectionSets
+    {
+        public GroupItem RootItem = new GroupItem();
+        public void AddCopy(GroupItem parent, SavedItem item) { } public void Remove(GroupItem parent, SavedItem item) { } public void ReplaceWithCopy(GroupItem parent, int index, SavedItem item) { }
+    }
     public sealed class Document
     {
         public string FileName = "", Title = "";
         public Units Units;
         public Selection CurrentSelection = new Selection();
         public SavedViewpoints SavedViewpoints = new SavedViewpoints();
+        public DocumentSelectionSets SelectionSets = new DocumentSelectionSets();
         public ViewpointHolder CurrentViewpoint = new ViewpointHolder();
         public DocumentModels Models = new DocumentModels();
     }

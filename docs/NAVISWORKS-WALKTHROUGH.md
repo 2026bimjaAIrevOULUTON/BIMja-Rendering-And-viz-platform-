@@ -6,12 +6,14 @@ Everything here reads the model, except the write step, which always runs as a d
 
 ## One tool for the whole flow
 
-**`navisworks_auto_walkthrough`** does everything below in one go: analyse, plan, write the viewpoints and animation into Navisworks, then render stills of the key views (overview, entrance, the arrival on each level, closing view) and the walkthrough video with Navisworks' own renderer.
+**`navisworks_auto_walkthrough`** analyses, plans and saves the walkthrough in Navisworks for review: a folder of numbered key viewpoints and a viewpoint animation. **It never renders.** Rendering is a separate step that waits for the person's approval (review first, render second; details in [NAVISWORKS-STUDIO.md](NAVISWORKS-STUDIO.md)).
 
-- First call, without `confirm`: nothing changes. It answers the plan (length, levels, warnings), what it will write into Navisworks, what it will render, and a confirm code.
-- Second call, with the same options and `confirm`, after the person agreed: it writes and starts the two render jobs. `navisworks_render_wait` on each job id gives the pictures and the MP4.
+- First call, without `confirm`: nothing changes. It answers the plan (length, levels, warnings), what it will write into Navisworks and a confirm code.
+- Second call, with the same options and `confirm`, after the person agreed: it writes the viewpoints and the animation as one Undo step.
+- Review in Navisworks (*Saved Viewpoints*, play the animation). Change keys or the total length with `navisworks_walkthrough_edit`, or move viewpoints by hand and read them back with `navisworks_walkthrough_sync`.
+- Render with `navisworks_walkthrough_render`: the first call renders nothing and returns an approval code for exactly this walkthrough and these render options; only a second call with `approve` renders. Any edit after that needs a new approval.
 
-Options: every planning option below, plus `renderer` (`autodesk` by default, `viewport` for a quick preview), `width`, `height`, `fps`, `stills`, `max_stills`, `video`, `build`, `folder`, `replace`, `out_dir`.
+Options: every planning option below, plus `folder`, `replace`, `anim_step_s`, `plan_file` (save an existing plan instead of planning a new one).
 
 ### What you still set by hand in Navisworks
 
@@ -40,7 +42,8 @@ One more tool, **`navisworks_viewpoint_save`**, creates or updates a single save
 - "Analyse the site in the open Navisworks model and tell me the levels and the main entrance."
 - "Plan a walkthrough of the main building, interior only, ground and first floor."
 - "Build that walkthrough in Navisworks." (it shows the dry run and asks before writing)
-- "Render the walkthrough with Navisworks' viewport renderer at 1280x720, 24 fps."
+- "Make the walkthrough 90 seconds and hold 4 s at the entrance."
+- "I've reviewed it. Render it with Navisworks' viewport renderer at 1280x720, 24 fps." (it shows what will render and asks first)
 
 ## How it reads the building
 
@@ -156,8 +159,8 @@ The tools Codex used before (a separate Navisworks MCP host, not in this repo) l
    2. `navisworks_site_analysis`: do the levels, ground level and main entrance look right? If not, see the warnings; the `entrance` and `levels` options fix most cases.
    3. `navisworks_walkthrough_plan`, then `navisworks_walkthrough_build` (dry run). Read the summary, then let Codex write it.
    4. In Navisworks, open *Saved Viewpoints*: the folder holds the key viewpoints and the animation. Play the animation. Move any key that goes through a wall.
-   5. `navisworks_render_video {plan_file, renderer: "viewport", width: 1280, height: 720}` for a quick video, then `renderer: "autodesk"` for the final one.
-   6. Once that works, the whole thing is one request to Codex: "Run navisworks_auto_walkthrough on the open model, show me the summary, then render it." 
+   5. Change what you don't like: "make the walkthrough 90 seconds", "pause 4 s at 05", or move a viewpoint by hand and ask Codex to sync it.
+   6. `navisworks_walkthrough_render {plan_file, renderer: "viewport", width: 1280, height: 720}`: Codex shows what will render and the approval code; say yes and it renders. Then `renderer: "autodesk"` for the final one.
 5. If something fails, `navisworks_status` and the error text are what to send back.
 
 ## What has and has not been tested

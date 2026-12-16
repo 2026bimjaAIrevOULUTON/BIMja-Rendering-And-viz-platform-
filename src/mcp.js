@@ -6,6 +6,7 @@ import { autoShots, viewsFor } from "../studio/lib/shots.js"; import { chooseRen
 import { navisworksStatus, bridgeCall, viewpointsToShots, viewpointCamera, exportSelection, importExport } from "./navisworks.js";
 import { NAVISWORKS_WALKTHROUGH_TOOLS } from "./navisworks-walkthrough.js"; import { NAVISWORKS_AUTO_TOOLS } from "./navisworks-auto.js";
 import * as viz from "./viz.js"; import { NAVISWORKS_RENDER_TOOLS } from "./navisworks-render.js";
+import { NAVISWORKS_REVIEW_TOOLS } from "./navisworks-review.js"; import { NAVISWORKS_PATH_TOOLS } from "./navisworks-paths.js"; import { NAVISWORKS_SCENE_TOOLS } from "./navisworks-scene.js";
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), ".."); const PKG = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8"));
 
 export function sceneBBox(file) { const s = JSON.parse(readFileSync(file, "utf8")); const b = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
@@ -66,6 +67,9 @@ export const TOOLS = [
   ...NAVISWORKS_RENDER_TOOLS, // Navisworks' own renderer: src/navisworks-render.js
   ...NAVISWORKS_AUTO_TOOLS, // the whole flow in one tool: src/navisworks-auto.js
   ...NAVISWORKS_WALKTHROUGH_TOOLS, // site analysis, automatic walkthroughs, writing viewpoints: src/navisworks-walkthrough.js
+  ...NAVISWORKS_REVIEW_TOOLS, // edit, read back and approve-then-render saved walkthroughs: src/navisworks-review.js
+  ...NAVISWORKS_PATH_TOOLS, // camera paths along a selected road, a redline or a plan image: src/navisworks-paths.js
+  ...NAVISWORKS_SCENE_TOOLS, // components, sets, preview colours, data centre showcase, UI automation: src/navisworks-scene.js
 ];
 
 const runningJobs = () => [...jobs.values()].filter((r) => ["starting", "rendering", "encoding"].includes(r.status)).length;

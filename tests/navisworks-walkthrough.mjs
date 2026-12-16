@@ -150,17 +150,15 @@ await saveViewpoint({ name: "Here", from_current: true, dry_run: false, confirm:
 near(w.viewpoints[0].position, [115, 180, 1.6]); assert.equal(w.viewpoints[0].fov_v_deg, 55); assert.equal(w.folder, null);
 await assert.rejects(saveViewpoint({ name: "x", pos: [0, 0, 0], target: [0, 0, 0] }, { env }), /same point/); await assert.rejects(saveViewpoint({}, { env }), /name is required/);
 
-// the whole flow in one tool: first call plans and dry-runs only, second call (confirm) writes and starts both renders
+// the whole flow in one tool, review first: first call plans and dry-runs only, second call (confirm) writes; it never renders
 const { autoWalkthrough, keyStills, NAVISWORKS_AUTO_TOOLS } = await import("../src/navisworks-auto.js");
 assert.ok(TOOLS.includes(NAVISWORKS_AUTO_TOOLS[0]), "navisworks_auto_walkthrough is served");
 const ks = keyStills(p); assert.ok(ks.length >= 4 && ks.length <= 12); assert.ok(ks.some((c) => /Main-entrance/.test(c.name)) && ks.some((c) => /First-Floor/.test(c.name))); assert.equal(new Set(ks.map((c) => c.name)).size, ks.length);
-const nW = writes.length; const first = await autoWalkthrough({ name: "Auto", renderer: "viewport", width: 1280, height: 720, fps: 12 }, { env });
-assert.equal(first.dry_run, true); assert.equal(writes.length, nW, "first call writes nothing"); assert.equal(renders.length, 0, "and renders nothing");
-assert.ok(first.render.stills.length >= 4 && first.render.video.frames > 100); assert.match(first.in_words, /stills/); assert.ok(first.confirm);
-await assert.rejects(autoWalkthrough({ name: "Auto", renderer: "viewport", width: 1280, height: 720, fps: 12, confirm: "nope" }, { env }), /changed since the dry run/);
-const second = await autoWalkthrough({ name: "Auto", renderer: "viewport", width: 1280, height: 720, fps: 12, confirm: first.confirm }, { env });
-assert.equal(writes.length, nW + 1, "viewpoints written once"); assert.equal(renders.length, 2); assert.deepEqual(renders.map((r) => r.kind), ["stills", "frames"]);
-assert.ok(renders.every((r) => r.renderer === "viewport" && r.width === 1280)); assert.equal(renders[1].shots.length, first.render.video.frames); assert.ok(second.jobs.stills.id && second.jobs.video.id);
-await assert.rejects(autoWalkthrough({ renderer: "cycles" }, { env }), /renderer must be/);
+const nW = writes.length; const first = await autoWalkthrough({ name: "Auto" }, { env });
+assert.equal(first.dry_run, true); assert.equal(writes.length, nW, "first call writes nothing"); assert.match(first.in_words, /Nothing is rendered/); assert.ok(first.confirm);
+await assert.rejects(autoWalkthrough({ name: "Auto", confirm: "nope" }, { env }), /dry-run again/);
+const second = await autoWalkthrough({ name: "Auto", confirm: first.confirm }, { env });
+assert.equal(writes.length, nW + 1, "viewpoints written once"); assert.equal(second.rendered, false); assert.equal(renders.length, 0, "the automatic flow never renders");
+assert.ok(writes.at(-1).animation.keys.length > 10, "the animation is written for review");
 srv.close();
 console.log(`navisworks walkthrough OK: site analysis, plan, frames, viewpoint writes, dry run + confirm (${p.keys.length} keys, ${p.duration} s, ${frames.length} frames)`);

@@ -20,6 +20,10 @@
   </ItemGroup>
   <ItemGroup>
     <Reference Include="System.Windows.Forms" />
+    <!-- Windows UI Automation (part of .NET Framework) for navisworks_ui_tree / navisworks_ui_invoke -->
+    <Reference Include="UIAutomationClient" />
+    <Reference Include="UIAutomationTypes" />
+    <Reference Include="WindowsBase" />
   </ItemGroup>
   <!-- CI compile check only: -p:NavisworksStubs=true builds against navisworks/check (no Navisworks needed; the result is not usable). -->
   <ItemGroup Condition="'$(NavisworksStubs)' == 'true'">
