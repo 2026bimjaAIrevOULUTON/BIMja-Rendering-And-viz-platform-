@@ -51,7 +51,8 @@ Navisworks can save NWD, NWC, DWF/DWFx, FBX and a few others. It has no native I
 <project>/
   bimja-project.json     name, created, last update
   source/                the last send from Navisworks: model.glb, manifest.json, viewpoints.json
-  scene.json             BIMja scene (elements with ids, IFC class, category, material, mesh parts)
+  scene.json             BIMja scene (elements with ids, IFC class, category, material, mesh parts); for a heavy model, the index of scene-parts/
+  scene-parts/           heavy models: part-001.json, part-002.json ... each a complete small scene, the same elements as the Fragments part of that number
   model.ifc              IFC4, tessellated
   model.frag             Fragments for the web viewer (when @thatopen/fragments is installed)
   fragments/             heavy models instead: index.json and part-001.frag, part-002.frag ... (model.frag and model.ifc are not written)
@@ -100,7 +101,7 @@ Exports over 3 million triangles now take a streaming path (`src/heavy.js`, `str
 
 1. `model.glb` is read range by range, never as a whole file, so files over 2 GB work. Its JSON part is read item by item, so a million items or more work.
 2. Items are gathered into parts of about 1.5 million triangles, never splitting an item. Each part becomes a small IFC and then `fragments/part-NNN.frag`. `fragments/index.json` lists the parts.
-3. `scene.json` is written element by element for Blender, and `scene-index.ndjson` holds one line per element with its bounding box.
+3. The render scene is written in the same parts (`scene-parts/part-NNN.json`, each a complete small BIMja scene), with `scene.json` as their index (format `bimja-render-scene-parts`). `scene-index.ndjson` holds one line per element with its bounding box.
 4. The viewer (`studio/fragments.html`, project list) opens every part into one scene. Hiding, doors on walkthroughs, material previews and picking work across all parts.
 
 Measured on the Linux test machine (4 CPU cores, no GPU), using the public Schependomlaan sample repeated on a grid to stand in for a federated model:
@@ -118,8 +119,21 @@ What a heavy project can and cannot do:
 
 - **Viewer:** yes, as above.
 - **Viewpoints, walkthrough paths, sketched paths, section box, materials:** yes. Camera tools work from element bounding boxes instead of triangles, which is enough for framing and floors but coarser for sketch tracing through doors.
-- **Blender renders:** no. `viz_render_jobs` stops with a clear reason. Use Navisworks' own renderer (`navisworks_render_*`, [NAVISWORKS-RENDER.md](NAVISWORKS-RENDER.md)), or send a smaller selection to its own project and render that.
+- **Blender renders:** yes, see [Rendering a heavy model](#rendering-a-heavy-model).
 - **Limits that remain:** a GLB cannot pass 4 GB (the add-in says so and asks to export in parts); the add-in stops at 150 million triangles by default (`max_triangles`); Send waits up to 120 minutes for the converter. `BIMJA_HEAVY_TRIANGLES` and `BIMJA_FRAGMENT_PART_TRIANGLES` change the two thresholds.
+
+## Rendering a heavy model
+
+A heavy project renders in Blender the same way as any other project: `viz_render_jobs`, then `render_start` with a job file (or `bimja-render render <job.json>`). What is different:
+
+1. **The scene is prepared part by part.** `viz_render_jobs` reads each scene part in turn, applies the edits and writes `renders/<state>/scene-parts/`, with `renders/<state>/scene.json` as their index. Parts wholly outside the section box are skipped without being read. One part is in memory at a time.
+2. **Materials by component.** Each element gets a presentation material from what it is (`src/component-materials.js`). Its material name comes first (glass, concrete, steel, marble, brick, timber and so on). Then its category, IFC class, name and layer: roads and car parks become asphalt, kerbs concrete, footpaths paving, curtain walls and windows glass, mullions aluminium, railings black metal, roofs metal roofing, cladding metal panels, ducts and cable trays galvanised steel, pipes painted metal, plant and racks a light equipment finish, structural framing steel, slabs, columns, stairs and foundations concrete, walls white render, terrain and planting grass, water as water. Items nothing matches keep their Navisworks colour. Materials set with `viz_set_material` win over these. `auto_materials: false` turns it off (it is on by default for heavy projects only).
+3. **Sun, sky, ground and cameras.** Heavy projects use the `showcase` look (clear physical sky, sun at 34°) unless another look is set. They get the automatic viewpoints (Hero, Aerial, Entrance) and walkthroughs (Drone, Approach) on every send, beside the Navisworks viewpoints, with a ground plane at the model's lowest point sized to the site and trees around it. Interior walks are not made automatically for heavy models, because element boxes are too coarse to route through rooms. Sketched paths and `viz_set_path` work as usual.
+4. **Blender loads the parts one after another** (`blender/cycles_render.py`), turning each into meshes before reading the next. It skips the mesh clean-up it does on small models (merging vertices, smoothing, bevels), which would take minutes and gigabytes on millions of triangles.
+
+The job folder keeps an index pointing at the parts in `renders/<state>/scene-parts/`, so they are not copied. A scene given by URL has its parts downloaded next to the index.
+
+RENDER_FIGURES
 
 ## Tools for agents
 

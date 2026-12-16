@@ -133,7 +133,8 @@ export function autoWalkthrough(scene, { interiorFloors = 1, speed = 1.1 } = {})
   const R = Math.max(W, D) / 2; const f = frontDirection(scene, box); const side = [-f[1], f[0]]; const ang0 = Math.atan2(f[1], f[0]);
   const mid = [c[0], c[1], g + H * 0.42]; const notes = []; const viewpoints = {}; const paths = {};
   const at = (a, dist, z) => [c[0] + Math.cos(a) * dist, c[1] + Math.sin(a) * dist, z];
-  const heroD = Math.max(R * 2.4, H * 1.6) + 6;
+  // a large site (a heavy federated model) is framed tighter: the 16:9 frame already spans its width at 1.6 radii
+  const heroD = Math.max(R * (scene.light && R > 40 ? 1.6 : 2.4), H * 1.6) + 6;
   viewpoints["Hero"] = { pos: v3(at(ang0 - 0.6, heroD, g + Math.max(1.7, H * 0.35))), target: v3(mid), fov: 40, source: "auto" };
   viewpoints["Aerial"] = { pos: v3(at(ang0 + 0.7, heroD * 1.25, g + H * 1.6 + 10)), target: v3([c[0], c[1], g + H * 0.3]), fov: 40, source: "auto" };
   // drone: 150 degree arc, descending from high to mid height, always on the building's middle

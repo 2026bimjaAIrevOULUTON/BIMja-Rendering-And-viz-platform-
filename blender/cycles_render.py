@@ -24,6 +24,14 @@ argv = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else sys.argv[1:]
 CFG = json.load(open(argv[0])); BASE = os.path.dirname(os.path.abspath(argv[0]))
 P = lambda p: p if os.path.isabs(p) else os.path.join(BASE, p)
 SC = json.load(open(P(CFG["scene"])))
+# A heavy model's scene is an index of scene parts (format bimja-render-scene-parts, see src/heavy.js): each part is a
+# complete small scene, loaded and turned into meshes one after another so the whole model is never one file in memory.
+SC_PARTS = None
+if SC.get("format") == "bimja-render-scene-parts":
+    _sb = os.path.dirname(P(CFG["scene"]))
+    SC_PARTS = [q["path"] if os.path.isabs(q.get("path") or "") else os.path.join(_sb, q["file"]) for q in SC["parts"]]
+    SC["elements"] = []
+HEAVY = SC_PARTS is not None or CFG.get("heavy", False)
 LOOK = CFG.get("look", {}); DR = CFG.get("dressing", {})
 rng = random.Random(CFG.get("seed", 7))
 
@@ -211,8 +219,10 @@ def mat_from_def(mid, d):
     if pat in ("plaster", "concrete"): return mat_plain(mid, col, rough, metal, nscale=3, namt=0.1, bumpamt=0.05)
     if pat == "timber": return mat_plain(mid, col, rough, metal, nscale=2, namt=0.2)
     return mat_plain(mid, col, rough, metal, namt=0.0 if metal > 0.3 else 0.06)
-for mid, d in SC.get("materials", {}).items():
-    if mid not in RENDER_ROLE: MATS["m:" + mid] = mat_from_def(mid, d); RENDER_ROLE[mid] = "m:" + mid
+def add_materials(defs):
+    for mid, d in (defs or {}).items():
+        if mid not in RENDER_ROLE: MATS["m:" + mid] = mat_from_def(mid, d); RENDER_ROLE[mid] = "m:" + mid
+add_materials(SC.get("materials", {}))
 PART_ROLE = {"Curtain": "glass", "Window": "glass", "Glass": "glass", "Frame": "frame", "Aluminium": "frame", "Metal": "rail", "Steel": "rail", "Rail": "rail", "Stair": "granite", "Timber": "door", "Door": "door"}
 LAYER_ROLE = {"A-WINDOW": "glass", "A-CURTAIN": "glass", "A-RAIL": "rail", "A-FRAME": "frame", "C-SITE-PAVING": "pavers", "L-SITE-LANDSCAPE": "planting", "A-DOOR": "door", "A-STAIR": "granite", "A-LANDING": "granite", "S-FOUNDATION": "concrete", "S-RETAINING": "concrete", "A-TANK": "plaster", "A-ROOF": "band", "S-BEAM": "band", "S-SLAB": "band", "S-COLUMN": "brick", "A-WALL": "brick"}
 SKIP_LAYERS = set(CFG.get("skip_layers", ["C-SITE-REFERENCE"]))
@@ -227,34 +237,57 @@ def colour_role(col, mat):
         else: MATS[key] = mat_plain(key, col, 0.7, 0.0, nscale=4, namt=0.08)
     return key
 MATS["water"] = mat_plain("water", "#1d2c33", 0.02, 0.0, namt=0.0, coat=1.0)
-buckets = {}
 HIDE = CFG.get("hide", {}); HIDE_CLS = set(HIDE.get("classes", [])); HIDE_RE = re.compile(HIDE["name_regex"], re.I) if HIDE.get("name_regex") else None
 HIDE_IDS = set(HIDE.get("ids", []))  # e.g. doors a sketched walkthrough passes through
-hidden = 0
-for e in SC["elements"]:
-    if e.get("layer") in SKIP_LAYERS: continue
-    if (e.get("ifc_class") in HIDE_CLS) or (e.get("id") in HIDE_IDS) or (HIDE_RE and HIDE_RE.search(e.get("name") or "")): hidden += 1; continue
-    group = len(e["parts"]) > 1
-    for p in e["parts"]:
-        cls = e.get("ifc_class") or ""
-        if p.get("material") == "Water": role = "water"
-        elif not e.get("render_material") and e.get("color") and not e.get("layer"):  # model colour (massing studies, landmarks) when no presentation material
-            role = colour_role(e["color"], p.get("material") or e.get("material") or "")
-        else: role = None
-        role = role or (PART_ROLE.get(p.get("material")) if group else None) or RENDER_ROLE.get(e.get("render_material") or "") or PART_ROLE.get(p.get("material")) or LAYER_ROLE.get(e.get("layer") or "") \
-            or ("glass" if "CurtainWall" in cls or "Window" in cls else "rail" if "Railing" in cls else "band" if ("Beam" in cls or "Slab" in cls or "Roof" in cls) else "granite" if "Stair" in cls else "door" if "Door" in cls else "plaster" if "Wall" in cls else "concrete")
-        bk = buckets.setdefault(role, ([], [])); o = len(bk[0]); bk[0].extend(p["verts"]); bk[1].extend([[i + o for i in f] for f in p["faces"]])
+hidden = 0; MESH_FACES = {}
+def fill(elements, buckets):
+    """Sort the elements' parts into one vertex/face bucket per render role."""
+    global hidden
+    for e in elements:
+        if e.get("layer") in SKIP_LAYERS: continue
+        if (e.get("ifc_class") in HIDE_CLS) or (e.get("id") in HIDE_IDS) or (HIDE_RE and HIDE_RE.search(e.get("name") or "")): hidden += 1; continue
+        group = len(e["parts"]) > 1
+        for p in e["parts"]:
+            cls = e.get("ifc_class") or ""
+            if p.get("material") == "Water": role = "water"
+            elif not e.get("render_material") and e.get("color") and not e.get("layer"):  # model colour (massing studies, landmarks) when no presentation material
+                role = colour_role(e["color"], p.get("material") or e.get("material") or "")
+            else: role = None
+            role = role or (PART_ROLE.get(p.get("material")) if group else None) or RENDER_ROLE.get(e.get("render_material") or "") or PART_ROLE.get(p.get("material")) or LAYER_ROLE.get(e.get("layer") or "") \
+                or ("glass" if "CurtainWall" in cls or "Window" in cls else "rail" if "Railing" in cls else "band" if ("Beam" in cls or "Slab" in cls or "Roof" in cls) else "granite" if "Stair" in cls else "door" if "Door" in cls else "plaster" if "Wall" in cls else "concrete")
+            bk = buckets.setdefault(role, ([], [])); o = len(bk[0]); bk[0].extend(p["verts"]); bk[1].extend([[i + o for i in f] for f in p["faces"]])
 MODEL = bpy.data.collections.new("model"); scene.collection.children.link(MODEL)
-for role, (V, F) in buckets.items():
-    me = bpy.data.meshes.new(role); me.from_pydata(V, [], F); me.validate(clean_customdata=False); me.update()
-    bm = bmesh.new(); bm.from_mesh(me); bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=0.0005); bmesh.ops.recalc_face_normals(bm, faces=bm.faces); bm.to_mesh(me); bm.free()
-    ob = bpy.data.objects.new("model_" + role, me); MODEL.objects.link(ob); me.materials.append(MATS.get(role, MATS["concrete"]))
-    # smooth curved surfaces (domes, drums, columns) and keep sharp arrises: smooth shading split at 35 degrees
-    for f in me.polygons: f.use_smooth = True
-    es = ob.modifiers.new("edges", "EDGE_SPLIT"); es.split_angle = math.radians(35); es.use_edge_sharp = False
-    if role in ("brick", "band", "granite") and CFG.get("bevel", True):
-        bv = ob.modifiers.new("bevel", "BEVEL"); bv.width = 0.006; bv.segments = 1; bv.limit_method = "ANGLE"; bv.angle_limit = math.radians(40); bv.harden_normals = False
-print("model meshes:", {k: len(v[1]) for k, v in buckets.items()}, "hidden elements:", hidden, flush=True)
+def flush(buckets, suffix=""):
+    """One object per render role. Heavy models skip the clean-up (merging vertices, normals, edge split, bevel), which
+    costs minutes and gigabytes on millions of triangles and changes little at the distance such models are seen from."""
+    for role, (V, F) in buckets.items():
+        me = bpy.data.meshes.new(role + suffix)
+        if HEAVY:
+            import numpy as np
+            v = np.asarray(V, dtype=np.float32).reshape(-1); f = np.asarray(F, dtype=np.int32).reshape(-1)
+            me.vertices.add(len(V)); me.vertices.foreach_set("co", v); me.loops.add(len(f)); me.loops.foreach_set("vertex_index", f)
+            me.polygons.add(len(F)); me.polygons.foreach_set("loop_start", np.arange(0, len(f), 3, dtype=np.int32)); me.polygons.foreach_set("loop_total", np.full(len(F), 3, dtype=np.int32))
+            me.update(); me.validate(clean_customdata=False)
+        else:
+            me.from_pydata(V, [], F); me.validate(clean_customdata=False); me.update()
+            bm = bmesh.new(); bm.from_mesh(me); bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=0.0005); bmesh.ops.recalc_face_normals(bm, faces=bm.faces); bm.to_mesh(me); bm.free()
+        ob = bpy.data.objects.new("model_" + role + suffix, me); MODEL.objects.link(ob); me.materials.append(MATS.get(role, MATS["concrete"]))
+        MESH_FACES[role] = MESH_FACES.get(role, 0) + len(F)
+        if HEAVY: continue
+        # smooth curved surfaces (domes, drums, columns) and keep sharp arrises: smooth shading split at 35 degrees
+        for f in me.polygons: f.use_smooth = True
+        es = ob.modifiers.new("edges", "EDGE_SPLIT"); es.split_angle = math.radians(35); es.use_edge_sharp = False
+        if role in ("brick", "band", "granite") and CFG.get("bevel", True):
+            bv = ob.modifiers.new("bevel", "BEVEL"); bv.width = 0.006; bv.segments = 1; bv.limit_method = "ANGLE"; bv.angle_limit = math.radians(40); bv.harden_normals = False
+if SC_PARTS is None:
+    b = {}; fill(SC["elements"], b); flush(b)
+else:
+    import gc, time
+    for n, f in enumerate(SC_PARTS):
+        t0 = time.time(); part = json.load(open(f)); add_materials(part.get("materials", {})); b = {}; fill(part["elements"], b); del part
+        flush(b, "_%03d" % (n + 1)); del b; gc.collect()
+        print("scene part %d/%d loaded in %.1f s" % (n + 1, len(SC_PARTS), time.time() - t0), flush=True)
+print("model meshes:", MESH_FACES, "hidden elements:", hidden, flush=True)
 
 # ---------------------------------------------------------------- dressing (presentation only)
 DRESS = bpy.data.collections.new("dressing"); scene.collection.children.link(DRESS)
