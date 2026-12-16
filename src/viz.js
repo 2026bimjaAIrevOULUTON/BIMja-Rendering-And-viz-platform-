@@ -16,9 +16,10 @@ import { readFileSync, writeFileSync, existsSync, mkdirSync, copyFileSync, rmSyn
 import { readExport, importExport, viewpointCamera } from "./navisworks.js"; import { checkJob, estimate, LOOKS } from "./job.js";
 import { ifcToScene } from "./ifc-import.js"; import { fragmentsAvailable, ifcToFragments } from "./fragments.js";
 import { autoWalkthrough } from "./walkthrough.js"; import { autoDressing, autoHide, interiorLights } from "./dressing.js";
+import { isHeavy, readLightScene, projectIds, projectFragments, clearHeavy } from "./heavy.js";
 
 export const PROJECT_FORMAT = "bimja-viz-project"; export const VIZ_FORMAT = "bimja-viz";
-const fail = (m) => { throw Object.assign(new Error(m), { code: "bad_arg" }); };
+const fail = (m, code = "bad_arg") => { throw Object.assign(new Error(m), { code }); };
 const r3 = (n) => Math.round(n * 1000) / 1000; const v3 = (a) => a.map(r3);
 const NAME = /^[\w .()-]{1,60}$/; const checkName = (n, what) => (typeof n === "string" && NAME.test(n) ? n : fail(`${what} name must be 1-60 letters, digits, spaces or . _ - ( )`));
 const vec = (v, what) => (Array.isArray(v) && v.length === 3 && v.every(Number.isFinite) ? v.map(Number) : fail(`${what} must be [x, y, z] in metres`));
@@ -80,10 +81,12 @@ export function focusBox(elements) { const core = elements.filter((e) => !isSite
 const paths = (dir) => ({ dir, project: join(dir, "bimja-project.json"), scene: join(dir, "scene.json"), viz: join(dir, "viz.json"), source: join(dir, "source"), renders: join(dir, "renders") });
 export const emptyViz = () => ({ format: VIZ_FORMAT, version: 1, materials: [], visibility: [], viewpoints: {}, paths: {}, section_box: null, view_states: {}, look: "daylight" });
 
+/** The project's scene: the full scene.json, or for a heavy project the light scene from scene-index.ndjson (boxes, no triangles). */
+function readScene(p) { return isHeavy(p.dir) ? readLightScene(p.dir) : JSON.parse(readFileSync(p.scene, "utf8")); }
 export function loadProject(dir) {
   const p = paths(resolve(dir || fail("project folder is required")));
   if (!existsSync(p.scene)) fail(`no scene.json in ${p.dir}: send a model first (navisworks_send_scene, or viz_project_update with an export folder or a scene file)`);
-  const scene = JSON.parse(readFileSync(p.scene, "utf8"));
+  const scene = readScene(p);
   const viz = existsSync(p.viz) ? { ...emptyViz(), ...JSON.parse(readFileSync(p.viz, "utf8")) } : emptyViz();
   if (viz.format !== VIZ_FORMAT) fail(`viz.json in ${p.dir} is not a ${VIZ_FORMAT} file`);
   const project = existsSync(p.project) ? JSON.parse(readFileSync(p.project, "utf8")) : { format: PROJECT_FORMAT, version: 1, name: scene.project?.name || "model", updates: [] };
@@ -100,20 +103,20 @@ export function editViz(dir, f) { const P = loadProject(dir); const out = f(P.vi
  */
 export async function updateProject(dir, from, { name, materials = "model", fragments, auto } = {}) {
   const p = paths(resolve(dir || fail("project folder is required"))); mkdirSync(p.dir, { recursive: true });
-  const before = existsSync(p.scene) ? new Set(JSON.parse(readFileSync(p.scene, "utf8")).elements.map((e) => e.id)) : null;
+  const before = existsSync(p.scene) ? new Set(projectIds(p.dir, p.scene)) : null;
   const viz = existsSync(p.viz) ? { ...emptyViz(), ...JSON.parse(readFileSync(p.viz, "utf8")) } : emptyViz();
   let result, sourceKind; const isIfc = /\.ifc$/i.test(String(from || "")); auto = auto ?? isIfc; if (!isIfc) fragments = fragments ?? false;
   from = resolve(from || fail("from is required: a Navisworks export folder, an .ifc file or a scene.json"));
   if (/\.ifc$/i.test(from)) {
     // IFC straight in: scene.json for Blender, model.frag for the real-time viewer, the IFC kept in source/
-    sourceKind = "ifc"; const bytes = readFileSync(from); const t0 = Date.now(); const im = await ifcToScene(bytes, { name: name || from.split(/[\\/]/).pop().replace(/\.ifc$/i, "") });
+    sourceKind = "ifc"; clearHeavy(p.dir); const bytes = readFileSync(from); const t0 = Date.now(); const im = await ifcToScene(bytes, { name: name || from.split(/[\\/]/).pop().replace(/\.ifc$/i, "") });
     mkdirSync(p.source, { recursive: true }); const src = join(p.source, "model.ifc"); if (resolve(src) !== from) copyFileSync(from, src);
     writeFileSync(p.scene, JSON.stringify(im.scene)); result = { scene: p.scene, elements: im.scene.elements.length, triangles: im.triangles, warnings: im.warnings, ifc: { schema: im.stats.schema, seconds: im.stats.seconds, storeys: im.stats.storeys, materials: im.stats.materials } };
     if (fragments !== false && await fragmentsAvailable()) { const t1 = Date.now(); const frag = await ifcToFragments(bytes); writeFileSync(join(p.dir, "model.frag"), frag); result.fragments = { file: join(p.dir, "model.frag"), bytes: frag.length, seconds: r3((Date.now() - t1) / 1000) }; }
     else if (fragments !== false) result.warnings.push("no model.frag: run `npm install` to add @thatopen/fragments and web-ifc");
     result.ifc.total_seconds = r3((Date.now() - t0) / 1000);
   } else if (from.endsWith(".json")) {
-    sourceKind = "scene"; const s = JSON.parse(readFileSync(from, "utf8")); if (!Array.isArray(s.elements)) fail(`${from} is not a BIMja render scene`);
+    sourceKind = "scene"; clearHeavy(p.dir); const s = JSON.parse(readFileSync(from, "utf8")); if (!Array.isArray(s.elements)) fail(`${from} is not a BIMja render scene`);
     writeFileSync(p.scene, JSON.stringify(s)); result = { scene: p.scene, elements: s.elements.length, warnings: [] };
   } else {
     sourceKind = "navisworks"; const ex = readExport(from);
@@ -129,7 +132,7 @@ export async function updateProject(dir, from, { name, materials = "model", frag
       viz.viewpoints[n] = { pos: v3(c.pos), target: v3(c.target), fov: r3(c.fov), source: "navisworks" }; const f = (vp.path || []).join(" / "); if (f) { if (!folders.has(f)) folders.set(f, []); folders.get(f).push(n); } }
     for (const [f, names] of folders) if (names.length >= 2) { const pn = nice(f); setPath(viz, { name: pn, keys: names }); viz.paths[pn].source = "navisworks"; }
   }
-  const scene = JSON.parse(readFileSync(p.scene, "utf8")); const now = scene.elements.map((e) => e.id); const nowSet = new Set(now);
+  const scene = readScene(p); const now = scene.elements.map((e) => e.id); const nowSet = new Set(now);
   if (!before && sourceKind === "ifc" && viz.look === "daylight") viz.look = "showcase";
   if (auto) { // walkthroughs, viewpoints and dressing worked out from the model; refreshed on every update, edits by people and agents kept
     for (const [k, v] of Object.entries(viz.viewpoints)) if (v.source === "auto") delete viz.viewpoints[k];
@@ -151,7 +154,8 @@ export async function updateProject(dir, from, { name, materials = "model", frag
   writeFileSync(p.project, JSON.stringify(project, null, 1)); saveViz(p.dir, viz);
   const missing = viz.materials.concat(viz.visibility).filter((r) => r.select?.ids && !r.select.ids.some((id) => nowSet.has(String(id)))).length;
   const warnings = [...(result.warnings || [])]; if (missing) warnings.push(`${missing} viz rule(s) name element ids that are no longer in the model`);
-  return { project: p.dir, update: before ? "updated" : "created", ...change, elements: now.length, triangles: result.triangles, fragments: result.fragments || null, ifc: result.ifc || null,
+  if (scene.light) warnings.push(`heavy model (${result.triangles} triangles): Fragments written in ${result.fragment_parts ?? 0} part(s) for the web viewer; camera tools use element boxes, and Blender renders need a smaller selection or Navisworks' own renderer`);
+  return { project: p.dir, update: before ? "updated" : "created", ...change, elements: now.length, triangles: result.triangles, heavy: !!result.heavy, fragments: result.fragments || null, fragment_parts: result.fragment_parts ?? null, fragment_bytes: result.fragment_bytes ?? null, seconds: result.seconds ?? null, ifc: result.ifc || null,
     viewpoints: Object.keys(viz.viewpoints).length, paths: Object.keys(viz.paths).length, auto: result.auto || null, sketches_retraced: result.sketches_retraced || null, warnings, kept_edits: "materials, visibility, section box, view states and agent viewpoints in viz.json" };
 }
 
@@ -325,6 +329,7 @@ export function renderJobs(dir, { state, viewpoints, paths: pathNames, panorama,
   const P = loadProject(dir); const viz = structuredClone(P.viz); let s = null;
   if (state) { s = applyViewState(viz, state); if (!viewpoints && s.viewpoint) viewpoints = [s.viewpoint]; if (!pathNames && s.path) pathNames = [s.path]; }
   const folder = join(P.paths.renders, state ? checkName(state, "view state").replace(/\s+/g, "-") : "current"); mkdirSync(join(folder, "jobs"), { recursive: true });
+  if (P.scene.light) fail("this is a heavy model: its scene is too large for one Blender render. Render it with Navisworks' own renderer (navisworks_render_*), or send a smaller selection from Navisworks and render that project", "too_large");
   const { scene, stats } = applyViz(P.scene, viz); if (!scene.elements.length) fail("nothing left to render: every element is hidden or outside the section box");
   const sceneFile = join(folder, "scene.json"); writeFileSync(sceneFile, JSON.stringify(scene));
   const L = look || viz.look || "daylight"; const shotName = (n) => n.replace(/[^\w.-]+/g, "-").slice(0, 60) || "shot";
@@ -352,7 +357,7 @@ export function projectSummary(dir) {
   const P = loadProject(dir); const by = (k) => { const m = {}; for (const e of P.scene.elements) { const v = e[k] || "(none)"; m[v] = (m[v] || 0) + 1; } return m; };
   const b = boxOf(P.scene.elements);
   return { project: P.paths.dir, name: P.project.name, elements: P.scene.elements.length, bbox: b && v3(b), by_class: by("ifc_class"), by_category: by("category"), by_discipline: by("discipline"),
-    last_update: (P.project.updates || []).slice(-1)[0] || null, fragments: existsSync(join(P.paths.dir, "model.frag")) ? join(P.paths.dir, "model.frag") : null,
+    last_update: (P.project.updates || []).slice(-1)[0] || null, fragments: (() => { const f = projectFragments(P.paths.dir); return f ? f.file || f.index : null; })(), fragment_parts: projectFragments(P.paths.dir)?.parts ?? null, heavy: !!P.scene.light,
     viz: { materials: P.viz.materials, visibility: P.viz.visibility, section_box: P.viz.section_box, look: P.viz.look, viewpoints: Object.keys(P.viz.viewpoints), paths: Object.fromEntries(Object.entries(P.viz.paths).map(([k, v]) => [k, { duration: v.duration, keys: v.keys.length, source: v.source }])), view_states: Object.keys(P.viz.view_states) },
     levels: (P.scene.levels || []).map((l) => ({ name: l.name || l.id, z: l.z ?? (typeof l.elevation === "number" ? l.elevation / 1000 : null) })), presets: Object.keys(MATERIAL_PRESETS) };
 }

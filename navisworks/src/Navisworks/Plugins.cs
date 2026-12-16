@@ -111,7 +111,7 @@ namespace BIMja.NavisworksBridge.Navisworks
                         var props = Json.GetString(b, "properties", "basic");
                         if (props != "none" && props != "basic" && props != "all") throw new BridgeException(400, "properties must be none, basic or all");
                         var o = new ExportOptions { Name = Json.GetString(b, "name"), OutDir = Json.GetString(b, "out_dir"), ExactDir = Json.GetString(b, "dir"), IncludeHidden = Json.GetBool(b, "include_hidden"), Properties = props,
-                            MaxTriangles = (long)Json.GetNumber(b, "max_triangles", 30000000) };
+                            MaxTriangles = (long)Json.GetNumber(b, "max_triangles", 150000000) };
                         return OnMain(() => Exporter.Export(o));
                     }
                 default:
@@ -187,7 +187,7 @@ namespace BIMja.NavisworksBridge.Navisworks
                     string msg;
                     try
                     {
-                        var (code, output, error) = Converter.Run(file, Converter.UpdateArguments(prefix, folder, source), TimeSpan.FromMinutes(30));
+                        var (code, output, error) = Converter.Run(file, Converter.UpdateArguments(prefix, folder, source), TimeSpan.FromMinutes(120)); // about 5 min per 20M triangles on a 4-core PC
                         msg = code == 0 ? sent + "\n\nScene updated:\n" + Summary(output) : sent + "\n\nThe converter failed:\n" + (error.Length > 0 ? error : output);
                     }
                     catch (Exception e) { msg = sent + "\n\nThe converter could not run: " + e.Message; }
@@ -204,7 +204,8 @@ namespace BIMja.NavisworksBridge.Navisworks
             {
                 var o = (IDictionary<string, object>)Json.Parse(output);
                 return $"{Json.GetString(o, "update")}: {Json.GetNumber(o, "elements", 0)} elements ({Json.GetNumber(o, "added", 0)} new, {Json.GetNumber(o, "removed", 0)} removed, {Json.GetNumber(o, "kept", 0)} kept)\n" +
-                       $"Fragments: {Json.GetString(o, "fragments") ?? "not written (run npm install in BIMja Render)"}\nViz edits kept.";
+                       $"Fragments: {Json.GetString(o, "fragments") ?? "not written (run npm install in BIMja Render)"}" +
+                       (Json.GetNumber(o, "fragment_parts", 0) > 1 ? $" ({Json.GetNumber(o, "fragment_parts", 0)} parts: a heavy model, opened together in the viewer)" : "") + "\nViz edits kept.";
             }
             catch (Exception) { return output.Length > 800 ? output.Substring(0, 800) : output; }
         }

@@ -51,7 +51,7 @@ export function createAgent({ port = 7788, host = "127.0.0.1", token = process.e
       m = p.match(/^\/api\/projects\/([\w.-]+)\/ifc$/); if (m && req.method === "POST") { // upload an IFC: scene.json, model.frag, auto walkthroughs
         if (!PROJECT.test(m[1])) return send(res, 400, { error: "project id: letters, digits, . _ -" }); const dir = join(projectsRoot, m[1]); mkdirSync(join(dir, "source"), { recursive: true });
         const f = join(dir, "source", "upload.ifc"); writeFileSync(f, await readBody(req)); return send(res, 200, await updateProject(dir, f, { name: url.searchParams.get("name") || m[1] })); }
-      m = p.match(/^\/api\/projects\/([\w.-]+)\/(model\.frag|viz\.json|scene\.json|bimja-project\.json)$/); if (m) { const f = PROJECT.test(m[1]) && join(projectsRoot, m[1], m[2]);
+      m = p.match(/^\/api\/projects\/([\w.-]+)\/(model\.frag|viz\.json|scene\.json|bimja-project\.json|fragments\/index\.json|fragments\/part-\d{3,5}\.frag)$/); if (m) { const f = PROJECT.test(m[1]) && join(projectsRoot, m[1], m[2]);
         if (!f || !existsSync(f)) return send(res, 404, { error: "no such project file" }); res.writeHead(200, { "Content-Type": TYPES[extname(f)] || "application/octet-stream", "Content-Length": statSync(f).size, "Cache-Control": "no-store" }); return createReadStream(f).pipe(res); }
       m = p.match(/^\/api\/projects\/([\w.-]+)\/paths$/); if (m && req.method === "POST") { // a walkthrough recorded in the viewer becomes a viz path Blender can render
         if (!PROJECT.test(m[1])) return send(res, 400, { error: "bad project id" }); const b = JSON.parse((await readBody(req, 4 * 1024 * 1024)).toString("utf8"));

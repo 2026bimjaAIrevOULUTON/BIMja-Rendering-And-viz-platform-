@@ -32,6 +32,7 @@ Navisworks can save NWD, NWC, DWF/DWFx, FBX and a few others. It has no native I
 | **glTF binary (GLB)** written by the add-in | **Used** | One mesh per selected item, with the item's id, name, category, colour and transparency. Small, fast, open, and read in Node without extra packages. |
 | **IFC4** made in Node from the GLB | **Used, as a step** | Lets the That Open Company tools import the model. The IFC holds tessellated geometry (`IfcTriangulatedFaceSet`) and the element class guessed from category and name, not the original authoring data. |
 | **Fragments (.frag)** made from the IFC | **Used for the web viewer** | That Open Company's format loads heavy models fast in the browser. Made with `@thatopen/fragments` `IfcImporter` in Node (optional install). |
+| **Fragments in parts** (`fragments/part-001.frag` ...) | **Used for heavy models** | Past 3 million triangles the converter streams the export and writes the Fragments model in parts of about 1.5 million triangles each, every part from its own small IFC. See [Heavy models](#heavy-models). |
 | **DWFx** | Not used | A published-sheet and markup format. It is a zipped XPS package with a proprietary 3D stream, and no open reader returns element geometry with ids. |
 | **Datasmith** | Not used | The Navisworks Datasmith exporter is an Unreal plug-in. Its `.udatasmith` files are read only by Unreal and Twinmotion, not by the web or Blender without Epic's SDK. |
 | **FBX** | Not used | Needs Autodesk's FBX SDK to read reliably, and loses per-item ids in many cases. |
@@ -53,6 +54,8 @@ Navisworks can save NWD, NWC, DWF/DWFx, FBX and a few others. It has no native I
   scene.json             BIMja scene (elements with ids, IFC class, category, material, mesh parts)
   model.ifc              IFC4, tessellated
   model.frag             Fragments for the web viewer (when @thatopen/fragments is installed)
+  fragments/             heavy models instead: index.json and part-001.frag, part-002.frag ... (model.frag and model.ifc are not written)
+  scene-index.ndjson     heavy models: one line per element with its bounding box, read instead of the full scene.json
   viz.json               every agent edit; survives model updates
   renders/<state>/       scene.json with the edits applied, and jobs/*.json for Blender
   renders/out/           finished renders
@@ -88,6 +91,35 @@ Every tool that changes elements takes a `select` object. All keys must match; a
 | `category`, `discipline`, `layer`, `material` | the values shown by `viz_project` |
 | `name` | substring, or `"/regex/flags"` |
 | `all` | `true` for every element |
+
+## Heavy models
+
+A large federated Navisworks model used to show nothing in the viewer. The converter built the whole scene in memory and wrote `scene.json`, `model.ifc` and `model.frag` each as one piece of text. Node cannot hold text over about 512 MB, so at around 15 million triangles it stopped while writing `scene.json`, before the Fragments step, and no `model.frag` was made.
+
+Exports over 3 million triangles now take a streaming path (`src/heavy.js`, `streamExport` in `src/navisworks.js`):
+
+1. `model.glb` is read range by range, never as a whole file, so files over 2 GB work. Its JSON part is read item by item, so a million items or more work.
+2. Items are gathered into parts of about 1.5 million triangles, never splitting an item. Each part becomes a small IFC and then `fragments/part-NNN.frag`. `fragments/index.json` lists the parts.
+3. `scene.json` is written element by element for Blender, and `scene-index.ndjson` holds one line per element with its bounding box.
+4. The viewer (`studio/fragments.html`, project list) opens every part into one scene. Hiding, doors on walkthroughs, material previews and picking work across all parts.
+
+Measured on the Linux test machine (4 CPU cores, no GPU), using the public Schependomlaan sample repeated on a grid to stand in for a federated model:
+
+| Test model | Meshes | Elements | Triangles | model.glb | Converter time | Peak memory | Fragments |
+|---|---|---|---|---|---|---|---|
+| 4 × 4 copies (old path) | 95 552 | 56 064 | 4.2 M | 202 MB | 56 s | 3.6 GB | 1 file, 11 MB |
+| 8 × 8 copies, before this change | 382 208 | 224 256 | 16.8 M | 809 MB | stopped after 42 s | 5.5 GB | **none** (`Invalid string length`) |
+| 8 × 8 copies, streaming | 382 208 | 224 256 | 16.8 M | 809 MB | 3 min 24 s | 2.8 GB | 12 parts, 55 MB; all 224 256 elements have geometry |
+| 13 × 13 copies, streaming | 1 009 268 | 592 176 | 44.4 M | 2.1 GB | 9 min 16 s | 4.2 GB | 30 parts, 142 MB; all 592 176 elements have geometry |
+
+Opening every part in Node (`SingleThreadedFragmentsModel`) took 8 s and 383 MB for the 8 × 8 model, and 20 s and 386 MB for the 13 × 13 model. A second 13 × 13 run took 10 min 18 s at 4.3 GB. A browser has not opened the parts yet.
+
+What a heavy project can and cannot do:
+
+- **Viewer:** yes, as above.
+- **Viewpoints, walkthrough paths, sketched paths, section box, materials:** yes. Camera tools work from element bounding boxes instead of triangles, which is enough for framing and floors but coarser for sketch tracing through doors.
+- **Blender renders:** no. `viz_render_jobs` stops with a clear reason. Use Navisworks' own renderer (`navisworks_render_*`, [NAVISWORKS-RENDER.md](NAVISWORKS-RENDER.md)), or send a smaller selection to its own project and render that.
+- **Limits that remain:** a GLB cannot pass 4 GB (the add-in says so and asks to export in parts); the add-in stops at 150 million triangles by default (`max_triangles`); Send waits up to 120 minutes for the converter. `BIMJA_HEAVY_TRIANGLES` and `BIMJA_FRAGMENT_PART_TRIANGLES` change the two thresholds.
 
 ## Tools for agents
 
@@ -190,7 +222,7 @@ Not tested yet:
 - Navisworks itself: the API calls, the transform convention of real models, the buttons on the Tool add-ins tab, the clipboard and dialogs, the user plug-in folder, and `install.ps1` on a real Navisworks machine (CI runs it as a dry run).
 - `studio/fragments.html` in a browser. Its imports were checked against the published packages, but no browser has opened it yet.
 - The online Studio on GitHub Pages: its deploy fails until Pages is turned on for the repo (Settings → Pages → Source: GitHub Actions).
-- Very large models. The add-in caps triangles per export (`max_triangles`) and reports when it stops.
+- Very large models from a real Navisworks file. The streaming path was measured with the public Schependomlaan sample repeated up to 44 million triangles (see [Heavy models](#heavy-models)), not with a real federated NWD, and the parts have not been opened in a browser yet.
 
 ## Licences and third-party terms
 

@@ -65,7 +65,7 @@ function resize() { const w = innerWidth, h = innerHeight; renderer.setSize(w, h
 addEventListener("resize", resize);
 
 // ---------------------------------------------------------------- Fragments
-let fragments = null, model = null, viz = null, projectId = null, loadStarted = 0, loadSeconds = null;
+let fragments = null, model = null, models = [], viz = null, projectId = null, loadStarted = 0, loadSeconds = null;
 async function frags() {
   if (fragments) return fragments;
   info("Loading the Fragments library...");
@@ -77,18 +77,31 @@ async function frags() {
 }
 let shadowSweep = 0; function shadowsOn(root) { root.traverse((o) => { if (o.isMesh && !o.userData.bimjaShadow) { o.castShadow = o.receiveShadow = true; o.userData.bimjaShadow = true; } }); }
 
+// A heavy Navisworks model arrives as several Fragments parts (fragments/index.json); every part opens into the same
+// scene, and each edit below (hide, doors, materials, picking) runs on all of them.
+async function clearModels(F) { for (const m of models) { await F.disposeModel?.(m.modelId); scene.remove(m.object); } models = []; model = null; }
+async function addFrag(F, buf, id) { const m = await F.load(buf, { modelId: id.replace(/\W+/g, "-") + "-" + Date.now().toString(36), camera }); models.push(m); model = models[0]; return m; }
+async function finishOpen(label, bytes, parts = 1) {
+  await fragments.update(true); loadSeconds = (performance.now() - loadStarted) / 1000;
+  const box = new THREE.Box3(); for (const m of models) box.expandByObject(m.object); if (!box.isEmpty()) { modelBox = box; frame(box); }
+  for (const m of models) shadowsOn(m.object); setSun(Number($("sun").value)); await applyHide(); dressing();
+  info(`${label}: ${(bytes / 1e6).toFixed(1)} MB${parts > 1 ? ` in ${parts} parts` : ""}, opened in ${loadSeconds.toFixed(1)} s.`);
+}
 async function openFrag(buf, label) {
   const F = await frags(); loadStarted = performance.now(); info(`Opening ${label}...`);
-  if (model) { await F.disposeModel?.(model.modelId); scene.remove(model.object); model = null; }
-  model = await F.load(buf, { modelId: label.replace(/\W+/g, "-") + "-" + Date.now().toString(36), camera });
-  await F.update(true); loadSeconds = (performance.now() - loadStarted) / 1000;
-  const box = new THREE.Box3().setFromObject(model.object); if (!box.isEmpty()) { modelBox = box; frame(box); }
-  shadowsOn(model.object); setSun(Number($("sun").value)); await applyHide(); dressing();
-  info(`${label}: ${(buf.byteLength / 1e6).toFixed(1)} MB, opened in ${loadSeconds.toFixed(1)} s.`);
+  await clearModels(F); await addFrag(F, buf, label); await finishOpen(label, buf.byteLength);
 }
+async function openParts(id, index) {
+  const F = await frags(); loadStarted = performance.now(); await clearModels(F); let bytes = 0;
+  for (const [i, part] of index.parts.entries()) { info(`Opening ${id}: part ${i + 1} of ${index.parts.length}...`);
+    const buf = await (await api(`/projects/${encodeURIComponent(id)}/fragments/${part.file}`)).arrayBuffer(); bytes += buf.byteLength; await addFrag(F, buf, `${id}-${i + 1}`); await F.update(true); dirty(); }
+  await finishOpen(id, bytes, index.parts.length);
+}
+async function eachModel(f) { for (const m of models) if (m.getLocalIdsByGuids) await f(m); }
+async function localIds(m, guids) { return (await m.getLocalIdsByGuids(guids)).filter((n) => n !== null); }
 async function applyHide() { // design-option duplicates etc. that the project hides (viz.hide.ids are IFC GlobalIds)
-  if (!model || !viz?.hide?.ids?.length || !model.getLocalIdsByGuids) return;
-  try { const ids = (await model.getLocalIdsByGuids(viz.hide.ids)).filter((n) => n !== null); if (ids.length) { await model.setVisible(ids, false); await fragments.update(true); } } catch (e) { console.warn("hide:", e); }
+  if (!models.length || !viz?.hide?.ids?.length) return;
+  try { await eachModel(async (m) => { const ids = await localIds(m, viz.hide.ids); if (ids.length) await m.setVisible(ids, false); }); await fragments.update(true); } catch (e) { console.warn("hide:", e); }
 }
 
 function frame(box) { const c = box.getCenter(new THREE.Vector3()); const r = box.getSize(new THREE.Vector3()).length() / 2 || 10;
@@ -137,7 +150,7 @@ function stepMove(dt) {
 
 // ---------------------------------------------------------------- viewpoints and walkthroughs (the Blender engine's own camera maths)
 let walkPath = null; let doorsOut = null; // doors a sketched walk passes through are left out while it plays, as in the render
-async function doorsVisible(ids, on) { try { const loc = (await model.getLocalIdsByGuids(ids)).filter((n) => n !== null); if (loc.length) { await model.setVisible(loc, on); await fragments.update(true); } } catch (e) { console.warn("doors:", e); } }
+async function doorsVisible(ids, on) { try { await eachModel(async (m) => { const loc = await localIds(m, ids); if (loc.length) await m.setVisible(loc, on); }); await fragments.update(true); } catch (e) { console.warn("doors:", e); } }
 function playPath(name, p) { walkPath = { shot: { kind: "path", duration: p.duration, ease: p.ease || "smooth", keys: p.keys }, start: performance.now() }; info(`Playing ${name} (${p.duration} s): the same camera the Blender render uses.`);
   if (doorsOut) { doorsVisible(doorsOut, true); doorsOut = null; } if (p.open_doors?.length && model?.getLocalIdsByGuids) { doorsOut = p.open_doors; doorsVisible(doorsOut, false); } }
 function stepWalk(now) { if (!walkPath) { if (doorsOut) { doorsVisible(doorsOut, true); doorsOut = null; } return false; } const t = (now - walkPath.start) / 1000; const c = cameraAt(walkPath.shot, t); aim(c); if (t >= walkPath.shot.duration) walkPath = null; return true; }
@@ -183,7 +196,8 @@ async function listProjects() { if (!agent) return; try { const { projects } = a
     for (const p of projects.filter((p) => p.fragments)) { const o = document.createElement("option"); o.value = p.id; o.textContent = `${p.name} (${p.elements} elements)`; sel.append(o); }
     const want = new URLSearchParams(location.search).get("project"); if (want && projects.some((p) => p.id === want)) { sel.value = want; openProject(want); } } catch (e) { info(e.message); } }
 async function openProject(id) { projectId = id; sk.summary = null; $("skLevel").textContent = ""; try { const v = await (await api(`/projects/${encodeURIComponent(id)}/viz.json`)).json(); viz = v;
-    const buf = await (await api(`/projects/${encodeURIComponent(id)}/model.frag`)).arrayBuffer(); await openFrag(buf, id); useViz(v); await fillPresets(); await showMaterials(); } catch (e) { info(`Could not open ${id}: ${e.message}`); } }
+    const parts = await api(`/projects/${encodeURIComponent(id)}/fragments/index.json`).then((r) => r.json()).catch(() => null);
+    if (parts?.parts?.length) await openParts(id, parts); else { const buf = await (await api(`/projects/${encodeURIComponent(id)}/model.frag`)).arrayBuffer(); await openFrag(buf, id); } useViz(v); await fillPresets(); await showMaterials(); } catch (e) { info(`Could not open ${id}: ${e.message}`); } }
 $("project").onchange = (e) => e.target.value && openProject(e.target.value);
 $("frag").onchange = async (e) => { const f = e.target.files[0]; if (!f) return; projectId = null; try { await openFrag(await f.arrayBuffer(), f.name); } catch (err) { info(`Could not open ${f.name}: ${err.message}`); } e.target.value = ""; };
 $("viz").onchange = async (e) => { const f = e.target.files[0]; if (!f) return; try { useViz(JSON.parse(await f.text())); info(`${Object.keys(viz.viewpoints || {}).length} viewpoints, ${Object.keys(viz.paths || {}).length} walkthroughs.`); } catch (err) { info(`Could not read ${f.name}: ${err.message}`); } e.target.value = ""; };
@@ -259,10 +273,10 @@ $("saveView").onclick = async () => {
 async function fillPresets() { const sel = $("paint"); while (sel.options.length > 1) sel.remove(1); if (!projectId) return;
   try { const s = await projectSummary(); for (const p of s.presets || []) sel.append(new Option(p, p)); sel.append(new Option("Remove material change", "-")); } catch {} }
 async function showMaterials() { // live preview of material rules made by id (in the viewer or by agents); other rules show in renders
-  if (!model?.getLocalIdsByGuids || !viz?.materials?.length) return;
+  if (!models.length || !viz?.materials?.length) return;
   for (const r of viz.materials) { const ids = r.select?.ids; if (!ids?.length || !r.material?.color) continue;
-    try { const local = (await model.getLocalIdsByGuids(ids)).filter((n) => n !== null); if (!local.length) continue; await model.setColor(local, new THREE.Color(r.material.color));
-      if (r.material.opacity < 1) await model.setOpacity(local, r.material.opacity); } catch (e) { console.warn("material preview:", e); } }
+    try { await eachModel(async (md) => { const local = await localIds(md, ids); if (!local.length) return; await md.setColor(local, new THREE.Color(r.material.color));
+      if (r.material.opacity < 1) await md.setOpacity(local, r.material.opacity); }); } catch (e) { console.warn("material preview:", e); } }
   await fragments?.update(true); dirty();
 }
 let pick = null;
@@ -270,7 +284,9 @@ canvas.addEventListener("pointerdown", (e) => { pick = [e.clientX, e.clientY]; }
 canvas.addEventListener("pointerup", async (e) => {
   const m = $("paint").value; if (!m || !pick || Math.hypot(e.clientX - pick[0], e.clientY - pick[1]) > 4 || !model) return;
   if (!projectId || !agent) { info("Applying materials needs a project on this PC (bimja-render serve)."); return; }
-  try { const hit = await model.raycast({ camera, mouse: new THREE.Vector2(e.clientX, e.clientY), dom: canvas }); if (!hit) { info("Nothing under the pointer."); return; }
+  try { let hit = null, model = null; const mouse = new THREE.Vector2(e.clientX, e.clientY); // nearest hit over every part of the model
+    for (const md of models) { const h = await md.raycast({ camera, mouse, dom: canvas }); if (h && (!hit || (h.distance ?? Infinity) < (hit.distance ?? Infinity))) { hit = h; model = md; } }
+    if (!hit) { info("Nothing under the pointer."); return; }
     const [guid] = await model.getGuidsByLocalIds([hit.localId]); if (!guid) { info("This element has no IFC GlobalId, so it cannot take a material rule."); return; }
     const body = m === "-" ? { select: { ids: [guid] }, clear: true } : { select: { ids: [guid] }, material: m };
     const r = await (await api(`/projects/${enc(projectId)}/materials`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })).json();
@@ -287,7 +303,7 @@ let prev = performance.now(), frames = 0, fpsT = prev, fps = 0, ms = 0;
 renderer.setAnimationLoop((now) => {
   const dt = Math.min(0.1, (now - prev) / 1000); prev = now;
   const moved = stepWalk(now) | stepMove(dt) | controls.update(); if (moved) { needs = true; fragments?.update(); }
-  if (now - shadowSweep > 1000 && model) { shadowSweep = now; shadowsOn(model.object); }
+  if (now - shadowSweep > 1000 && models.length) { shadowSweep = now; for (const m of models) shadowsOn(m.object); }
   recordKey(now);
   if (!needs && !forceFrames && !rec && !media) return; needs = false;
   const t0 = performance.now(); composer.render(); ms = performance.now() - t0; frames++;

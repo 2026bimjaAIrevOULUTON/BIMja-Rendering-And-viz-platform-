@@ -195,6 +195,8 @@ bimja-render viz render <project> --state "Cut view" --quality draft
 
 Open `fragments.html` (from `bimja-render serve`) to fly through `model.frag` with its viewpoints, paths and section box in the browser.
 
+Heavy federated models (over 3 million triangles) are streamed and saved as several Fragments parts, which the viewer opens together. A 44 million triangle test model converted on a 4-core PC without a GPU; the figures and limits are in [docs/NAVISWORKS-BRIDGE.md](docs/NAVISWORKS-BRIDGE.md#heavy-models).
+
 The format choice (why not DWFx or Datasmith), the API, security, and Windows build and install steps are in [docs/NAVISWORKS-BRIDGE.md](docs/NAVISWORKS-BRIDGE.md). To have Navisworks itself render stills and walkthroughs with Autodesk Rendering, see [docs/NAVISWORKS-RENDER.md](docs/NAVISWORKS-RENDER.md). To have it plan the whole walkthrough by itself and save it for review (site analysis, route, saved viewpoints, animation), see [docs/NAVISWORKS-WALKTHROUGH.md](docs/NAVISWORKS-WALKTHROUGH.md); for review, approval before rendering, camera paths along a road or a redline, sets, and data centre showcases, see [docs/NAVISWORKS-STUDIO.md](docs/NAVISWORKS-STUDIO.md).
 
 ## Hosted studio

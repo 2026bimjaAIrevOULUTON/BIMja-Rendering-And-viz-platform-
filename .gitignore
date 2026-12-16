@@ -7,3 +7,4 @@ out/
 navisworks/**/bin/
 navisworks/**/obj/
 projects/
+__pycache__/
