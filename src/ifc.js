@@ -23,17 +23,18 @@ const CLASSES = { IfcWall: 1, IfcSlab: 1, IfcRoof: 1, IfcCovering: 1, IfcCurtain
  */
 export function sceneToIfc(scene, { name = scene.project || "BIMja Render model", source = scene.source || {} } = {}) {
   const L = []; let id = 0; const add = (s) => { L.push(`#${++id}=${s};`); return `#${id}`; };
-  const seed = (k) => ifcGuid(`${source.file || name}|${k}`);
+  const seed = (k) => ifcGuid(`${source.file || name}|${k}`); const label = source.from === "usd" ? "OpenUSD" : "Navisworks";
   const origin = add("IFCCARTESIANPOINT((0.,0.,0.))"), z = add("IFCDIRECTION((0.,0.,1.))"), x = add("IFCDIRECTION((1.,0.,0.))"), axis = add(`IFCAXIS2PLACEMENT3D(${origin},${z},${x})`);
   const ctx = add(`IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,${axis},$)`), body = add(`IFCGEOMETRICREPRESENTATIONSUBCONTEXT('Body','Model',*,*,*,*,${ctx},$,.MODEL_VIEW.,$)`);
   const units = [".LENGTHUNIT.,$,.METRE.", ".AREAUNIT.,$,.SQUARE_METRE.", ".VOLUMEUNIT.,$,.CUBIC_METRE.", ".PLANEANGLEUNIT.,$,.RADIAN."].map((u) => add(`IFCSIUNIT(*,${u})`));
-  const project = add(`IFCPROJECT('${seed("project")}',$,${stepStr(name)},${stepStr("Reference geometry exported from Navisworks by BIMja Render")},$,$,$,(${ctx}),${add(`IFCUNITASSIGNMENT((${units.join(",")}))`)})`);
+  const project = add(`IFCPROJECT('${seed("project")}',$,${stepStr(name)},${stepStr(`Reference geometry exported from ${label} by BIMja Render`)},$,$,$,(${ctx}),${add(`IFCUNITASSIGNMENT((${units.join(",")}))`)})`);
   const sitePl = add(`IFCLOCALPLACEMENT($,${axis})`), site = add(`IFCSITE('${seed("site")}',$,'Site',$,$,${sitePl},$,$,.ELEMENT.,$,$,$,$,$)`);
   const bldPl = add(`IFCLOCALPLACEMENT(${sitePl},${axis})`), bld = add(`IFCBUILDING('${seed("building")}',$,${stepStr(name)},$,$,${bldPl},$,$,.ELEMENT.,$,$,$)`);
-  const stPl = add(`IFCLOCALPLACEMENT(${bldPl},${axis})`), storey = add(`IFCBUILDINGSTOREY('${seed("storey")}',$,'Navisworks selection',$,$,${stPl},$,$,.ELEMENT.,0.)`);
+  const stPl = add(`IFCLOCALPLACEMENT(${bldPl},${axis})`), storey = add(`IFCBUILDINGSTOREY('${seed("storey")}',$,${stepStr(`${label} selection`)},$,$,${stPl},$,$,.ELEMENT.,0.)`);
   add(`IFCRELAGGREGATES('${seed("agg1")}',$,$,$,${project},(${site}))`); add(`IFCRELAGGREGATES('${seed("agg2")}',$,$,$,${site},(${bld}))`); add(`IFCRELAGGREGATES('${seed("agg3")}',$,$,$,${bld},(${storey}))`);
   const styles = new Map(); const style = (hex, opacity) => { const k = `${hex}|${opacity}`; if (styles.has(k)) return styles.get(k); const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
     const s = add(`IFCSURFACESTYLE(${stepStr(hex)},.BOTH.,(${add(`IFCSURFACESTYLESHADING(${add(`IFCCOLOURRGB($,${stepNum(r)},${stepNum(g)},${stepNum(b)})`)},${stepNum(1 - opacity)})`)}))`); styles.set(k, s); return s; };
+  const usedGuids = new Set([seed("project"), seed("site"), seed("building"), seed("storey")]); const props0 = (pairs) => pairs.some(([, v]) => v != null && v !== "");
   const elements = []; let triangles = 0; const protos = scene.prototypes || {}; const maps = new Map();
   // A repeated part (one prototype part, see src/instances.js) is written once as an IfcRepresentationMap and placed by an IfcMappedItem.
   const faceSet = (verts, faces) => { const tri = []; for (const f of faces) for (let k = 1; k + 1 < f.length; k++) tri.push([f[0] + 1, f[k] + 1, f[k + 1] + 1]);
@@ -62,10 +63,19 @@ export function sceneToIfc(scene, { name = scene.project || "BIMja Render model"
   }
   function product(e, shape) {
     const cls = CLASSES[e.ifc_class] ? e.ifc_class : "IfcBuildingElementProxy"; const extra = Array(CLASSES[cls]).fill("$").join(",");
-    const el = add(`${cls.toUpperCase()}('${seed(`el|${e.id}`)}',$,${stepStr(e.name || e.id)},$,${stepStr(e.category || "")},${add(`IFCLOCALPLACEMENT(${stPl},${axis})`)},${shape},${stepStr(e.id)},${extra})`);
-    const props = [["Source id", e.id], ["Navisworks category", e.category], ["Navisworks layer", e.source_layer], ["Source file", e.source_file]].filter(([, v]) => v != null && v !== "")
-      .map(([k, v]) => add(`IFCPROPERTYSINGLEVALUE(${stepStr(k)},$,IFCLABEL(${stepStr(String(v).slice(0, 255))}),$)`));
-    if (props.length) add(`IFCRELDEFINESBYPROPERTIES('${seed(`rel|${e.id}`)}',$,$,$,(${el}),${add(`IFCPROPERTYSET('${seed(`ps|${e.id}`)}',$,'BIMja_Source',$,(${props.join(",")}))`)})`);
+    // The source's own GlobalId is kept when it is a valid, not yet used IFC GlobalId, so the web viewer and the source agree on ids.
+    let guid = typeof e.global_id === "string" && /^[0-9A-Za-z_$]{22}$/.test(e.global_id) && !usedGuids.has(e.global_id) ? e.global_id : seed(`el|${e.id}`); usedGuids.add(guid);
+    const el = add(`${cls.toUpperCase()}('${guid}',$,${stepStr(e.name || e.id)},$,${stepStr(e.category || "")},${add(`IFCLOCALPLACEMENT(${stPl},${axis})`)},${shape},${stepStr(e.id)},${extra})`);
+    const single = (k, v) => add(`IFCPROPERTYSINGLEVALUE(${stepStr(k)},$,IFCLABEL(${stepStr(String(v).slice(0, 255))}),$)`);
+    const pset = (psName, pairs, key) => { const props = pairs.filter(([, v]) => v != null && v !== "" && typeof v !== "object").map(([k, v]) => single(k, v));
+      if (props.length) add(`IFCRELDEFINESBYPROPERTIES('${seed(`rel|${key}|${e.id}`)}',$,$,$,(${el}),${add(`IFCPROPERTYSET('${seed(`ps|${key}|${e.id}`)}',$,${stepStr(psName)},$,(${props.join(",")}))`)})`); };
+    const src = [["Source id", e.id], [`${label} category`, e.category], [`${label} layer`, e.source_layer], ["Source file", e.source_file], ["Storey", e.storey], ["Source path", e.source_path]];
+    if (props0(src)) { const ps = src.filter(([, v]) => v != null && v !== "").map(([k, v]) => single(k, v));
+      add(`IFCRELDEFINESBYPROPERTIES('${seed(`rel|${e.id}`)}',$,$,$,(${el}),${add(`IFCPROPERTYSET('${seed(`ps|${e.id}`)}',$,'BIMja_Source',$,(${ps.join(",")}))`)})`); }
+    // The source's own property sets (USD ifc:pset:* attributes, Navisworks property tabs), capped so one item can't flood the file.
+    if (e.properties && typeof e.properties === "object") { const flat = [];
+      Object.entries(e.properties).slice(0, 40).forEach(([ps, vals], i) => { if (vals && typeof vals === "object") pset(String(ps).slice(0, 255), Object.entries(vals).slice(0, 200), `p${i}`); else flat.push([ps, vals]); });
+      if (flat.length) pset("Properties", flat.slice(0, 200), "flat"); }
     return el;
   }
   if (elements.length) add(`IFCRELCONTAINEDINSPATIALSTRUCTURE('${seed("contained")}',$,$,$,(${elements.join(",")}),${storey})`);

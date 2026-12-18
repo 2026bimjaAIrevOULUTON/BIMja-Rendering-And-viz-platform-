@@ -16,8 +16,9 @@ const help = `bimja-render — BIMja Render & Viz platform
   navisworks import <export-folder> [--out dir] [--fragments] [--materials ...]  convert an export folder to scene + jobs
   navisworks send [--project dir] [--materials ...] [--simplify ...]   send or update the selection into a viz project (keeps viz edits; simplify auto by default)
   setup [--check] [--no-blender]   install and check the stack (npm packages, Blender bpy, FFmpeg); agents run this before building
-  import <model.ifc> [--project dir] [--name n] [--no-fragments] [--no-auto]   IFC -> viz project: scene, Fragments, auto walkthroughs, dressing
-  viz update <project> --from <model.ifc|export-folder|scene.json> [--fragments|--no-fragments] [--materials ...]   create or update a viz project
+  import <model.ifc|model.usd*> [--project dir] [--name n] [--no-fragments] [--no-auto] [--simplify none|light|strong|auto] [--no-instances]   IFC or OpenUSD -> viz project: scene, Fragments, auto walkthroughs, dressing
+  usd status | usd convert <model.usd*> <out-dir> [--simplify ...]   OpenUSD support (Python + usd-core) and USD -> export folder
+  viz update <project> --from <model.ifc|model.usd*|export-folder|scene.json> [--fragments|--no-fragments] [--materials ...]   create or update a viz project
   viz show <project>         what is in a viz project and its edits (materials, viewpoints, paths, section box, states)
   viz render <project> [--state name] [--quality draft|final] [--panorama]   write render jobs with the edits applied
   viz plan <project> [--level name] [--out plan.svg]   plan drawing of a floor with a metre grid, viewpoints and paths
@@ -49,8 +50,15 @@ else if (cmd === "viz") { const viz = await import("../src/viz.js"); const flag 
   else { console.error(help); process.exit(2); } }
 else if (cmd === "setup") { const { setup } = await import("../scripts/setup.mjs"); process.exit(await setup({ check: process.argv.includes("--check"), blender: !process.argv.includes("--no-blender") })); }
 else if (cmd === "import" && arg) { const viz = await import("../src/viz.js"); const { basename } = await import("node:path"); const flag = (k) => rest.includes(k);
-  const dir = opt("--project", join(process.env.BIMJA_PROJECTS || "projects", basename(arg).replace(/\.ifc$/i, "").replace(/[^\w.-]+/g, "-")));
-  out(await viz.updateProject(dir, arg, { name: opt("--name"), fragments: flag("--no-fragments") ? false : undefined, auto: flag("--no-auto") ? false : undefined, materials: opt("--materials", "model") })); }
+  const dir = opt("--project", join(process.env.BIMJA_PROJECTS || "projects", basename(arg).replace(/\.(ifc|usd|usda|usdc|usdz)$/i, "").replace(/[^\w.-]+/g, "-")));
+  const usd = /\.(usd|usda|usdc|usdz)$/i.test(arg); const num = (k) => (opt(k) != null ? Number(opt(k)) : undefined);
+  out(await viz.updateProject(dir, arg, { name: opt("--name"), fragments: flag("--no-fragments") ? false : undefined, auto: flag("--no-auto") ? false : undefined, materials: opt("--materials", usd ? undefined : "model"),
+    ...(usd ? { simplify: opt("--simplify"), min_size_m: num("--min-size"), detail_m: num("--detail"), instances: flag("--no-instances") ? false : undefined, properties: opt("--properties"),
+      onProgress: (p) => process.stderr.write(`${JSON.stringify(p)}\n`) } : {}) })); }
+else if (cmd === "usd") { const u = await import("../src/usd.js"); const num = (k) => (opt(k) != null ? Number(opt(k)) : undefined);
+  if (arg === "status") out(u.usdStatus());
+  else if (arg === "convert" && rest[0] && rest[1]) out(await u.usdToExport(rest[0], rest[1], { simplify: opt("--simplify"), min_size_m: num("--min-size"), detail_m: num("--detail"), instances: rest.includes("--no-instances") ? false : undefined, properties: opt("--properties"), onProgress: (p) => process.stderr.write(`${JSON.stringify(p)}\n`) }));
+  else { console.error(help); process.exit(2); } }
 else if (cmd === "tool") { const { TOOLS } = await import("../src/mcp.js");
   if (!arg || arg === "list") out(TOOLS.map((t) => ({ name: t.name, description: t.description, arguments: t.inputSchema })));
   else { const t = TOOLS.find((x) => x.name === arg); if (!t) { console.error(`unknown tool ${arg}; bimja-render tool list`); process.exit(2); }
