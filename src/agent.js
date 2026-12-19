@@ -1,9 +1,10 @@
 // The PC agent: serves the web studio and a small render API on 127.0.0.1 only, protected by a token.
 // `bimja-render serve` prints  http://127.0.0.1:7788/#token=...  — open it and the studio is connected to Blender here.
 // The hosted studio (GitHub Pages) can also connect to this agent: paste the agent URL and token in Engines.
-import http from "node:http"; import { readFileSync, existsSync, statSync, createReadStream, mkdirSync, writeFileSync, readdirSync } from "node:fs";
+import http from "node:http"; import { readFileSync, existsSync, statSync, createReadStream, createWriteStream, rmSync, mkdirSync, writeFileSync, readdirSync } from "node:fs";
 import { join, resolve, dirname, extname, normalize, sep } from "node:path"; import { fileURLToPath } from "node:url"; import { randomBytes, timingSafeEqual } from "node:crypto";
 import { detectEngines } from "./engines.js"; import { detectHardware } from "./hardware.js"; import { startJob, jobs, publicJob, cancelJob } from "./blender.js"; import { estimate, checkJob } from "./job.js";
+import { isUsd, usdStatus } from "./usd.js";
 import { updateProject, projectSummary, editViz, setPath, renderJobs, sketchProject, planProject, setViewpoint, setMaterial, clearMaterials, select } from "./viz.js";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), ".."); const STUDIO = join(ROOT, "studio");
@@ -22,6 +23,12 @@ export function createAgent({ port = 7788, host = "127.0.0.1", token = process.e
   const authed = (req, url) => { const h = (req.headers.authorization || "").replace(/^Bearer\s+/i, "") || url.searchParams.get("token") || ""; const b = Buffer.from(h); return b.length === tok.length && timingSafeEqual(b, tok); };
   const send = (res, code, body, type = "application/json") => { res.writeHead(code, { "Content-Type": type, "Cache-Control": "no-store" }); res.end(type === "application/json" ? JSON.stringify(body) : body); };
   const readBody = (req, limit = 512 * 1024 * 1024) => new Promise((ok, no) => { const ch = []; let n = 0; req.on("data", (d) => { n += d.length; if (n > limit) { no(Object.assign(new Error("body too large"), { status: 413 })); req.destroy(); } else ch.push(d); }); req.on("end", () => ok(Buffer.concat(ch))); req.on("error", no); });
+  // a model upload goes straight to disk (flat USD exports run to gigabytes), capped by BIMJA_MAX_UPLOAD_GB (default 16)
+  const MAX_UPLOAD = Number(process.env.BIMJA_MAX_UPLOAD_GB || 16) * 1024 ** 3;
+  const saveUpload = (req, file) => new Promise((ok, no) => { const out = createWriteStream(file); let n = 0;
+    const stop = (e) => { req.unpipe(out); out.destroy(); rmSync(file, { force: true }); no(e); };
+    req.on("data", (d) => { n += d.length; if (n > MAX_UPLOAD) { stop(Object.assign(new Error(`upload larger than ${MAX_UPLOAD / 1024 ** 3} GB (set BIMJA_MAX_UPLOAD_GB)`), { status: 413 })); req.destroy(); } });
+    req.on("error", stop); out.on("error", stop); out.on("finish", () => ok(n)); req.pipe(out); });
   const fileUnder = (base, rel) => { const p = normalize(join(base, rel)); return p.startsWith(base + sep) ? p : null; };
 
   const server = http.createServer(async (req, res) => {
@@ -48,6 +55,14 @@ export function createAgent({ port = 7788, host = "127.0.0.1", token = process.e
       // viz projects under projectsRoot: the real-time viewer loads model.frag + viz.json from here and saves recorded walkthroughs back
       if (p === "/api/projects") { mkdirSync(projectsRoot, { recursive: true }); const list = readdirSync(projectsRoot).filter((n) => PROJECT.test(n) && existsSync(join(projectsRoot, n, "scene.json")));
         return send(res, 200, { root: projectsRoot, projects: list.map((n) => { try { const s = projectSummary(join(projectsRoot, n)); return { id: n, name: s.name, elements: s.elements, fragments: !!s.fragments, viewpoints: s.viz.viewpoints.length, paths: Object.keys(s.viz.paths).length }; } catch (e) { return { id: n, error: e.message }; } }) }); }
+      if (p === "/api/usd") return send(res, 200, usdStatus()); // can this PC import USD (Python + usd-core)? The web app asks before an upload
+      m = p.match(/^\/api\/projects\/([\w.-]+)\/import$/); if (m && req.method === "POST") { // upload a model file from the web app: .ifc or OpenUSD (.usd .usda .usdc .usdz)
+        if (!PROJECT.test(m[1])) return send(res, 400, { error: "project id: letters, digits, . _ -" }); const name = String(url.searchParams.get("file") || ""); const ext = (name.match(/\.(ifc|usd|usda|usdc|usdz)$/i) || [])[1];
+        if (!ext) return send(res, 400, { error: "file must be .ifc, .usd, .usda, .usdc or .usdz" }); const usd = isUsd(name);
+        if (usd) { const st = usdStatus(); if (!st.ready) return send(res, 503, { error: `USD import needs Python with usd-core and numpy on this PC: ${st.install}`, code: "missing_dependency", install: st.install }); }
+        const dir = join(projectsRoot, m[1]); mkdirSync(join(dir, "source"), { recursive: true }); const f = join(dir, "source", `upload.${ext.toLowerCase()}`); await saveUpload(req, f);
+        const o = { name: url.searchParams.get("name") || m[1] }; for (const k of ["simplify", "properties"]) if (url.searchParams.get(k)) o[k] = url.searchParams.get(k);
+        return send(res, 200, await updateProject(dir, f, o)); }
       m = p.match(/^\/api\/projects\/([\w.-]+)\/ifc$/); if (m && req.method === "POST") { // upload an IFC: scene.json, model.frag, auto walkthroughs
         if (!PROJECT.test(m[1])) return send(res, 400, { error: "project id: letters, digits, . _ -" }); const dir = join(projectsRoot, m[1]); mkdirSync(join(dir, "source"), { recursive: true });
         const f = join(dir, "source", "upload.ifc"); writeFileSync(f, await readBody(req)); return send(res, 200, await updateProject(dir, f, { name: url.searchParams.get("name") || m[1] })); }

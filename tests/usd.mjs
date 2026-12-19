@@ -4,7 +4,7 @@
 // BIMJA_REQUIRE_USD=1 (CI sets it). The large pilot runs (5M to 300M triangles) are measured in docs/USD-IMPORT.md.
 import assert from "node:assert/strict"; import { mkdtempSync, readFileSync, existsSync, writeFileSync } from "node:fs"; import { tmpdir } from "node:os"; import { join } from "node:path";
 import { findPython, usdStatus, usdToExport, isUsd } from "../src/usd.js"; import { readExport, exportToScene } from "../src/navisworks.js"; import { expandPart } from "../src/instances.js";
-import * as viz from "../src/viz.js"; import { checkJob } from "../src/job.js"; import { fragmentsAvailable } from "../src/fragments.js"; import { TOOLS } from "../src/mcp.js";
+import * as viz from "../src/viz.js"; import { checkJob } from "../src/job.js"; import { fragmentsAvailable } from "../src/fragments.js"; import { TOOLS } from "../src/mcp.js"; import { createAgent } from "../src/agent.js";
 
 const FX = new URL("./fixtures/usd/", import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1");
 const py = findPython();
@@ -70,4 +70,19 @@ await assert.rejects(usdToExport(join(dir, "nope.usd"), join(dir, "x")), /not fo
 await assert.rejects(usdToExport(join(FX, "../navisworks-fake.mjs"), join(dir, "x")), /not a USD file/);
 const bad = join(dir, "broken.usda"); writeFileSync(bad, "#usda 1.0\ndef Xform \"A\" ( this is not usd\n"); await assert.rejects(usdToExport(bad, join(dir, "b")), (err) => err.code === "usd_failed");
 assert.ok(TOOLS.find((t) => t.name === "usd_status") && TOOLS.find((t) => t.name === "usd_convert")); assert.equal((await TOOLS.find((t) => t.name === "usd_status").run({})).ready, true);
-console.log(`usd OK: datahall ${sum.items} items, ${sum.triangles} triangles (${sum.triangles_stored} stored), instancing, point instancing, properties, cameras, cm/Y-up, project with${haveFrag ? "" : "out"} Fragments`);
+
+// 6. the local web app: Import IFC / USD posts the file to the agent on 127.0.0.1, which makes the project the viewer opens
+{ const token = "t0ken-for-usd-web-import-1"; const a = createAgent({ port: 0, token, projectsRoot: join(dir, "web-projects"), outRoot: join(dir, "renders") });
+  const base = (await a.listen()).split("/#")[0]; const H = { Authorization: `Bearer ${token}` };
+  try {
+    assert.equal((await (await fetch(`${base}/api/usd`, { headers: H })).json()).ready, true);
+    assert.equal((await fetch(`${base}/api/usd`)).status, 401, "token required");
+    const r = await fetch(`${base}/api/projects/hall/import?file=datahall.usda&name=Data%20hall`, { method: "POST", headers: H, body: readFileSync(join(FX, "datahall.usda")) });
+    const j = await r.json(); assert.equal(r.status, 200, j.error); assert.equal(j.elements, 10); assert.equal(j.usd.viewpoints, 2); assert.equal(j.usd.instanced, 8, "4 racks, 3 tiles and the repeated bracket");
+    assert.ok(existsSync(join(dir, "web-projects", "hall", "source", "upload.usda")));
+    const list = (await (await fetch(`${base}/api/projects`, { headers: H })).json()).projects; assert.ok(list.some((p) => p.id === "hall" && p.name === "Data hall"));
+    if (haveFrag) assert.equal((await fetch(`${base}/api/projects/hall/model.frag`, { headers: H })).status, 200, "the viewer can load the Fragments");
+    assert.equal((await fetch(`${base}/api/projects/hall/import?file=model.obj`, { method: "POST", headers: H, body: "x" })).status, 400);
+    assert.equal((await fetch(`${base}/api/projects/..bad/import?file=a.usda`, { method: "POST", headers: H, body: "x" })).status, 400);
+  } finally { a.server.close(); } }
+console.log(`usd OK: datahall ${sum.items} items, ${sum.triangles} triangles (${sum.triangles_stored} stored), instancing, point instancing, properties, cameras, cm/Y-up, project with${haveFrag ? "" : "out"} Fragments, web app import`);

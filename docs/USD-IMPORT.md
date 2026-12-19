@@ -1,6 +1,18 @@
 # OpenUSD import
 
-BIMja Render opens OpenUSD files (`.usd`, `.usda`, `.usdc`, `.usdz`) next to IFC and Navisworks exports. A USD stage becomes a viz project with the same parts as any other model: a render scene for Blender, IFC and That Open Company Fragments for the web viewer, automatic viewpoints and walkthroughs, and render jobs.
+BIMja Render opens OpenUSD files (`.usd`, `.usda`, `.usdc`, `.usdz`) next to IFC and Navisworks exports, and shows them in the **local web app**: the real-time viewer (`studio/fragments.html`) served by `bimja-render serve` on 127.0.0.1. No Blender or Unreal is needed to open, review or walk through a USD model. A USD stage becomes a viz project with That Open Company Fragments for the web viewer (instancing and properties kept), automatic viewpoints and walkthroughs; the Blender render scene and render jobs are made too, for when a still or film is wanted later.
+
+## In the local web app
+
+1. `python -m pip install usd-core numpy` once (Python 3.9 or newer), then `bimja-render serve` and open the link it prints.
+2. In the real-time viewer press **Import IFC / USD** and pick the file. It is uploaded to the agent on this PC only (written straight to disk, up to 16 GB, `BIMJA_MAX_UPLOAD_GB` to change), converted, and opened in the viewer with its walkthroughs. The project stays in the project list.
+3. If usd-core is missing the viewer says so and prints the pip command; nothing is uploaded.
+
+Upload one self-contained file: a `.usdz` package, or a `.usd`/`.usdc`/`.usda` that does not reference other files. A stage that pulls in sublayers or references by relative path needs those files beside it, so import it with the CLI from its own folder instead.
+
+API behind the button: `GET /api/usd` (can this PC import USD) and `POST /api/projects/<id>/import?file=<name>&name=<title>` with the file as the body (`.ifc` works too; optional `simplify` and `properties`).
+
+## From the command line and agents
 
 ```bash
 python -m pip install usd-core numpy          # once; Python 3.9 or newer
@@ -14,9 +26,9 @@ Agents use `viz_project_update {project, from: "model.usdc"}`, `usd_status` and 
 
 ## How it works
 
-USD is not a new path through the renderer. `scripts/usd_to_export.py` (MIT, on Pixar's `usd-core`) turns the stage into the folder the Navisworks add-in writes: `model.glb` + `manifest.json` + `viewpoints.json` (format `bimja-navisworks-export`, see `docs/NAVISWORKS-BRIDGE.md`). `src/usd.js` runs it and `updateProject` (`src/viz.js`) takes over as for a Navisworks export: the streaming path above 3 million triangles, scene parts, instances through IFC and Fragments, materials by component, level of detail for Blender. Blender never reads USD; it reads the render scene, as for every other source.
+USD is not a new path through the viewer or the renderer. `scripts/usd_to_export.py` (MIT, on Pixar's `usd-core`) turns the stage into the folder the Navisworks add-in writes: `model.glb` + `manifest.json` + `viewpoints.json` (format `bimja-navisworks-export`, see `docs/NAVISWORKS-BRIDGE.md`). `src/usd.js` runs it and `updateProject` (`src/viz.js`) takes over as for a Navisworks export (Fragments for the web viewer, served from the project folder): the streaming path above 3 million triangles, scene parts, instances through IFC and Fragments, materials by component, level of detail for Blender. Blender never reads USD; it reads the render scene, as for every other source.
 
-The USD file itself is not copied into the project (it can be gigabytes); the export folder is in `source/` and its manifest records the USD path.
+From the CLI or an agent the USD file is not copied into the project (it can be gigabytes); the export folder is in `source/` and its manifest records the USD path. A file uploaded from the web app is kept as `source/upload.<ext>`.
 
 ## What is kept
 
@@ -55,7 +67,9 @@ Container with 4 CPU cores and 15 GB RAM, usd-core 0.26.11, Node 22. "Convert" i
 
 The data centres are synthetic (racks, cable trays, pipes, CRAH units). For the 300M instanced data centre, `viz_render_jobs` then took 1.4 s: materials by component (33,080 equipment, 8,480 galvanised trays, 1,908 painted pipes), the showcase look, and level of detail bringing 300.5M placed triangles to 3.9M for the job cameras. The web viewer gets one Fragments part of 11 MB.
 
-Not measured here: a Blender render of a USD project (Blender was not installed in the test container; the jobs pass `checkJob` and are the same kind as for Navisworks exports), and USD from Omniverse connectors or SP3D, which may use other attribute names. Attribute names beyond `ifc:*`, `bim:*`, `revit:*`, `userProperties:*` and `assetInfo:*` are not read yet.
+Through the web app's **Import IFC / USD** route (upload to the local agent, then the same project build), the 300M instanced data centre took 109 s and the PointInstancer one 93 s; the office architecture model 6.5 s; the residential building 9.4 s. Each project's Fragments were then served to the viewer from the project folder.
+
+Not measured here: drawing the models in a real browser (the test container has no browser; the viewer code that opens the Fragments is the same as for IFC projects), a Blender render of a USD project (Blender was not installed in the test container; the jobs pass `checkJob` and are the same kind as for Navisworks exports), and USD from Omniverse connectors or SP3D, which may use other attribute names. Attribute names beyond `ifc:*`, `bim:*`, `revit:*`, `userProperties:*` and `assetInfo:*` are not read yet.
 
 ## Licences
 
