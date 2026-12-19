@@ -23,9 +23,9 @@ two engines, chosen by itself (`GET /api/chat/status` says which, and the panel 
 | Language model with tool calls | A model answers at `BIMJA_CHAT_URL` (default Ollama, `http://127.0.0.1:11434/v1`). The model is `BIMJA_CHAT_MODEL`, or the first installed of gpt-oss, qwen3, qwen2.5, llama3.x, mistral | Free on this PC with Ollama or LM Studio. A hosted endpoint bills you for tokens with your `BIMJA_CHAT_KEY` |
 | Built-in commands | No model found, or `BIMJA_CHAT=commands` | Free, no setup |
 
-Built-in commands: `projects`, `open <project>`, `go to <viewpoint>`, `play <walkthrough>`, `sun 9am` (5 to 20 h),
+Built-in commands: `sample` (makes and opens an invented pavilion), `projects`, `open <project>`, `go to <viewpoint>`, `play <walkthrough>`, `sun 9am` (5 to 20 h),
 `walk mode` / `fly mode` / `orbit mode`, `make <walls | IfcSlab | name> <preset>`, `hide <...>`, `unhide <...>`,
-`render` (also `render final`, `render video`, `render 360`, or names of viewpoints and walkthroughs), then
+`render` (stills; also `render video`, `render all`, `render final`, `render 360`, or names of viewpoints and walkthroughs), then
 `start render`, `status`, `engines`, `help`. `render` only prepares the jobs and shows the frames and estimated time;
 nothing starts until `start render`.
 

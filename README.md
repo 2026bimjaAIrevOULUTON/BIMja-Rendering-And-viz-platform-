@@ -99,7 +99,7 @@ npm run setup      # viewer packages (Fragments, web-ifc, three); Blender and FF
 npm start          # opens http://127.0.0.1:7788/#token=… in your browser
 ```
 
-Press **Chat** (bottom right) and type: `projects`, `open pavilion`, `go to Hero`, `play Approach`, `sun 6pm`, `make walls glass`, `hide furniture`, `render`, then `start render`. The page follows: projects open in the real-time viewer, the camera moves, the sun changes.
+Press **Chat** (bottom right) and type: `sample` (an invented pavilion to try it on), `projects`, `open pavilion`, `go to Hero`, `play Approach`, `sun 6pm`, `make walls glass`, `hide furniture`, `render`, then `start render`. The page follows: projects open in the real-time viewer, the camera moves, the sun changes.
 
 - **Free by default.** With [Ollama](https://ollama.com) on the PC (`ollama pull gpt-oss:20b`, or `qwen3:8b` on smaller machines) the chat understands free-form requests and uses all of BIMja Render's tools. Nothing leaves your PC. Without a model it still runs the built-in commands above.
 - **Any other model.** Set `BIMJA_CHAT_URL`, `BIMJA_CHAT_MODEL` and `BIMJA_CHAT_KEY` for any OpenAI-compatible server (LM Studio, OpenRouter, OpenAI and others) before `npm start`. The key stays in the app's process on your PC; you pay that provider for what you use.

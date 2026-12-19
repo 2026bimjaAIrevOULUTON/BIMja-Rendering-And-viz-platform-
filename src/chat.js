@@ -6,7 +6,8 @@
 //  - built-in commands when no model is reachable (or BIMJA_CHAT=commands): open a project, go to a viewpoint, play a
 //    walkthrough, set the sun, change materials, hide elements, prepare and start renders. Free, no setup.
 // Tools run on this PC through the same code as the MCP tools (src/mcp.js). Cloud renders are never started from the chat.
-import { join } from "node:path"; import { existsSync, readFileSync } from "node:fs";
+import { join, resolve, dirname } from "node:path"; import { existsSync, readFileSync } from "node:fs"; import { fileURLToPath } from "node:url";
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
 const DEFAULT_URL = "http://127.0.0.1:11434/v1"; // Ollama's OpenAI-compatible API
 const PREFERRED = [/gpt-oss/i, /qwen3/i, /qwen2\.5/i, /llama3\.[123]/i, /mistral-(small|nemo)/i, /command-r/i, /granite/i];
@@ -101,8 +102,8 @@ async function llmTurn(msgs, app, ctx, steps, cfg, model) {
 
 // ---------------------------------------------------------------- built-in commands (no model)
 export const COMMANDS_HELP = [
-  "projects: list the projects on this PC", "open <project>: open it in the viewer", "go to <viewpoint>, play <walkthrough>", "sun 9am (5 to 20), walk mode / fly mode / orbit mode",
-  "make <walls | IfcSlab | name> <glass | concrete | timber | ...>, hide <...>, unhide <...>", "render (or render final, render video): prepare the jobs and show the estimate, then start render", "status: render progress, engines: what can render here"];
+  "projects: list the projects on this PC", "sample: make and open the sample pavilion (an invented model)", "open <project>: open it in the viewer", "go to <viewpoint>, play <walkthrough>", "sun 9am (5 to 20), walk mode / fly mode / orbit mode",
+  "make <walls | IfcSlab | name> <glass | concrete | timber | ...>, hide <...>, unhide <...>", "render (stills), render video, render all, render final, render 360: prepare the jobs and show the estimate, then start render", "status: render progress, engines: what can render here"];
 const pending = new Map(); // project id -> job files prepared by "render", started by "start render"
 const norm = (s) => String(s).toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
 const best = (q, list) => { const n = norm(q); return list.find((x) => norm(x) === n) || list.find((x) => norm(x).startsWith(n)) || list.find((x) => norm(x).includes(n)) || (n.length > 3 && list.find((x) => n.includes(norm(x)))); };
@@ -118,8 +119,14 @@ async function commandTurn(text, app, ctx, steps) {
   const t = text.trim().replace(/[.!?]+$/, ""); const lo = t.toLowerCase(); let m;
   const pc = await projectContext(app, ctx.project); const needProject = () => out("Open a project first: say \"projects\" to list them, then \"open <name>\".");
   if (/^(help|\?|commands|what can (you|i) (do|say))/.test(lo) || !lo) return out(`I can do these without a language model:\n- ${COMMANDS_HELP.join("\n- ")}`);
-  if (/^(list |show |my )?projects?$|^what projects/.test(lo)) { const r = await run("studio_projects", {}); if (!r.projects?.length) return out(`No projects yet in ${r.root}. Import an IFC with the Import button in the viewer, or \`npm run import -- model.ifc\`.`);
+  if (/^(list |show |my )?projects?$|^what projects/.test(lo)) { const r = await run("studio_projects", {}); if (!r.projects?.length) return out(`No projects yet in ${r.root}. Say "sample" for the sample pavilion, import an IFC with the Import IFC button in the viewer, or run \`npm run import -- model.ifc\`.`);
     return out(`Projects on this PC:\n${r.projects.map((p) => `- ${p.id}${p.name && p.name !== p.id ? ` (${p.name})` : ""}: ${p.elements ?? "?"} elements, ${p.viewpoints?.length || 0} viewpoints, ${p.paths?.length || 0} walkthroughs`).join("\n")}`); }
+  if (/^(sample|demo|load (the )?sample|open (the )?sample)( pavilion| project)?$/.test(lo)) { const viz = await import("./viz.js"); const dir = join(app.projectsRoot, "sample-pavilion");
+    const { sceneToIfc } = await import("./ifc.js"); const { mkdirSync, writeFileSync } = await import("node:fs"); mkdirSync(join(dir, "source"), { recursive: true }); const ifc = join(dir, "source", "sample-pavilion.ifc");
+    writeFileSync(ifc, sceneToIfc(JSON.parse(readFileSync(join(ROOT, "examples", "pavilion.scene.json"), "utf8")), { name: "Sample pavilion" }).text); const r = await viz.updateProject(dir, ifc, { name: "Sample pavilion" }); const P = viz.loadProject(dir);
+    if (!Object.keys(P.viz.viewpoints).length) viz.editViz(dir, (v, scene) => viz.setViewpoint(v, scene, { name: "Hero", look_at: { all: true }, frame: true }));
+    steps.push({ tool: "viz_project_update", ok: true, summary: `${r.elements} elements` }); if (!r.fragments && !r.fragment_parts) return out("Made the sample pavilion project, but the real-time viewer needs the viewer packages: run `npm run setup`, restart the app and say \"open sample\".");
+    await run("studio_show", { project: "sample-pavilion" }); return out("Opened the sample pavilion (an invented model). Try \"go to Hero\", \"make columns steel\" or \"render\"."); }
   if ((m = lo.match(/^(open|load)\s+(?:project\s+)?(.+)/))) { const { projects } = await run("studio_projects", {}); const hit = best(m[2], projects.map((p) => p.id)) || projects.find((p) => p.name && norm(p.name).includes(norm(m[2])))?.id;
     if (!hit) return out(`I can't find a project called "${m[2]}". Projects: ${projects.map((p) => p.id).join(", ") || "none"}.`); await run("studio_show", { project: hit }); const p = projects.find((x) => x.id === hit);
     return out(`Opened ${hit}.${p.viewpoints?.length ? ` Viewpoints: ${p.viewpoints.join(", ")}.` : ""}${p.paths?.length ? ` Walkthroughs: ${p.paths.join(", ")}.` : ""}`); }
@@ -135,7 +142,7 @@ async function commandTurn(text, app, ctx, steps) {
     if (pc) { const hit = best(q, pc.viewpoints); if (hit) { await run("studio_show", { viewpoint: hit }); return out(`Here is ${hit}.`); } const path = best(q, pc.paths); if (path) { await run("studio_show", { path }); return out(`Playing ${path}.`); } }
     const { projects } = await run("studio_projects", {}); const p = best(q, projects.map((x) => x.id)); if (p) { await run("studio_show", { project: p }); return out(`Opened ${p}.`); }
     return pc ? out(`No viewpoint "${q}". Viewpoints: ${pc.viewpoints.join(", ") || "none yet"}. Save one with Save view.`) : needProject(); }
-  if (/^(what'?s in|summary|info|details|viewpoints|walkthroughs|describe)/.test(lo)) { if (!pc) return needProject();
+  if (/^(what('?s| is) in|summary|info|details|viewpoints|walkthroughs|describe|list (viewpoints|views|walkthroughs))/.test(lo)) { if (!pc) return needProject();
     return out(`${pc.id}: ${pc.elements} elements (${Object.entries(pc.by_class).sort((a, b) => b[1] - a[1]).slice(0, 6).map(([k, v]) => `${v} ${k}`).join(", ")}). Viewpoints: ${pc.viewpoints.join(", ") || "none"}. Walkthroughs: ${pc.paths.join(", ") || "none"}.`); }
   if ((m = t.match(/^(?:make|paint|set|turn|change|apply)\s+(.+?)\s+(?:to\s+|into\s+|as\s+|in\s+)?([a-z ]+?)(?:\s+material)?$/i))) { if (!pc) return needProject();
     const preset = [...pc.presets].sort((a, b) => b.length - a.length).find((p) => norm(`${m[1]} ${m[2]}`).endsWith(norm(p)));
@@ -146,7 +153,7 @@ async function commandTurn(text, app, ctx, steps) {
     const started = []; for (const f of files) { const r = await run("render_start", { job: JSON.parse(readFileSync(f, "utf8")) }); if (!r.error) started.push(r.id); else return out(`Could not start: ${r.error}`); } pending.delete(pc.id);
     return out(`Started ${started.length} render job(s) with Blender on this PC: ${started.join(", ")}. Say "status" for progress.`); }
   if ((m = lo.match(/^render\b(.*)/))) { if (!pc) return needProject(); const rest = m[1]; const a = { project: pc.folder, quality: /final|high|best/.test(rest) ? "final" : "draft", ...(/360|pano/.test(rest) ? { panorama: true } : {}) };
-    const vps = pc.viewpoints.filter((v) => rest.includes(norm(v))); const ps = pc.paths.filter((p) => rest.includes(norm(p))); if (vps.length) a.viewpoints = vps; if (ps.length) a.paths = ps; if (/\bvideo|walkthrough/.test(rest) && !ps.length) a.viewpoints = [];
+    const vps = pc.viewpoints.filter((v) => rest.includes(norm(v))); const ps = pc.paths.filter((p) => rest.includes(norm(p))); if (vps.length) a.viewpoints = vps; if (ps.length) a.paths = ps; if (ps.length && !vps.length) a.viewpoints = []; if (/\bvideo|walkthrough|film/.test(rest)) { if (!ps.length) a.viewpoints = []; } else if (!ps.length && !/\ball\b|everything/.test(rest)) a.paths = []; // stills by default; videos when asked
     const r = await run("viz_render_jobs", a); if (r.error) return out(r.error); const files = Object.values(r.jobs || {}); if (!files.length) return out("Nothing to render yet: save a viewpoint (Save view) or a walkthrough first.");
     pending.set(pc.id, files); const est = Object.entries(r.estimate || {}).map(([k, e]) => `${k}: ${e.frames} frame(s), about ${e.cpu_minutes} CPU minute(s)`).join("; ");
     return out(`Ready to render ${a.quality} (${est}). A GPU is usually 5 to 20 times faster than that CPU estimate. Say "start render" to start them with Blender on this PC.`); }

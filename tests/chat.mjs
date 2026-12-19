@@ -42,6 +42,7 @@ await until(() => events.some((e) => e.reload));
 r = await say("hide plates", "pavilion"); assert.match(r.reply, /Hidden in renders: 3/);
 r = await say("start render", "pavilion"); assert.match(r.reply, /Say "render" first/);
 r = await say("render", "pavilion"); assert.match(r.reply, /Ready to render draft/); assert.match(r.reply, /start render/);
+r = await say("sample"); assert.match(r.reply, /sample pavilion/); assert.ok(existsSync(join(projects, "sample-pavilion", "scene.json"))); assert.ok(viz.loadProject(join(projects, "sample-pavilion")).viz.viewpoints.Hero);
 r = await say("go to nowhere", "pavilion"); assert.match(r.reply, /No viewpoint "nowhere"/);
 r = await say("tell me a joke", "pavilion"); assert.match(r.reply, /didn't catch that/); assert.match(r.reply, /ollama pull/);
 r = await say("go to hero"); assert.match(r.reply, /Open a project first|Opened/);
