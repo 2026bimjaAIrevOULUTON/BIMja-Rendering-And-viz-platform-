@@ -6,6 +6,7 @@ import { autoShots, viewsFor } from "../studio/lib/shots.js"; import { chooseRen
 import { navisworksStatus, bridgeCall, viewpointsToShots, viewpointCamera, exportSelection, importExport, simplifyBody } from "./navisworks.js";
 import { NAVISWORKS_WALKTHROUGH_TOOLS } from "./navisworks-walkthrough.js"; import { NAVISWORKS_AUTO_TOOLS } from "./navisworks-auto.js";
 import * as viz from "./viz.js"; import { NAVISWORKS_RENDER_TOOLS } from "./navisworks-render.js";
+import { STUDIO_TOOLS } from "./studio.js";
 import { NAVISWORKS_REVIEW_TOOLS } from "./navisworks-review.js"; import { NAVISWORKS_PATH_TOOLS } from "./navisworks-paths.js"; import { NAVISWORKS_SCENE_TOOLS } from "./navisworks-scene.js";
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), ".."); const PKG = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8"));
 
@@ -76,6 +77,7 @@ export const TOOLS = [
   ...NAVISWORKS_PATH_TOOLS, // camera paths along a selected road, a redline or a plan image: src/navisworks-paths.js
   ...NAVISWORKS_SCENE_TOOLS, // components, sets, preview colours, data centre showcase, UI automation: src/navisworks-scene.js
 ];
+TOOLS.push(...STUDIO_TOOLS); // the web app: launch it and steer what the person sees (src/studio.js)
 
 const runningJobs = () => [...jobs.values()].filter((r) => ["starting", "rendering", "encoding"].includes(r.status)).length;
 /** Route a job for an MCP client: the agent is this PC, so Blender counts when it is installed here. */
@@ -88,20 +90,21 @@ export function routeJob({ job, device = "desktop", preference = "auto" }) {
   return { target: r.target, rule: r.rule, why: r.why, note, frames: e.frames, local_minutes: Math.round(r.localMinutes), cores: hardware.cores, rules: RULES.map((x) => x.id), settings: ROUTING };
 }
 
+/** One JSON-RPC message in, one reply out (null for notifications). Used by stdio (`bimja-render mcp`) and by POST /mcp on the web app. */
+export async function handleRpc(msg) {
+  const { id, method, params } = msg || {}; if (id === undefined) return null; // notifications
+  const reply = (result) => ({ jsonrpc: "2.0", id, result }); const err = (code, message) => ({ jsonrpc: "2.0", id, error: { code, message } });
+  if (method === "initialize") return reply({ protocolVersion: params?.protocolVersion || "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "bimja-render", version: PKG.version }, instructions: "BIMja Render: path-traced stills, videos and 360 panoramas of BIMja render scenes with Blender on this PC or in the cloud. Start with render_engines, then render_auto_shots on a scene, render_estimate, render_start and render_wait. From Navisworks: navisworks_status, then navisworks_send_scene into a viz project (sending again updates it and keeps the edits). In a project: viz_project, viz_find_elements, then viz_set_material, viz_set_visibility, viz_set_viewpoint, viz_plan and viz_sketch_path (draw a walkthrough over the plan) or viz_set_path, viz_set_section_box and viz_view_state, then viz_render_jobs and render_start / render_wait. Renders are presentation images, not survey or engineering outputs. The web app: studio_launch opens it (link with token) and studio_show steers what the person sees in it (project, viewpoint, walkthrough, sun)." });
+  if (method === "ping") return reply({});
+  if (method === "tools/list") return reply({ tools: TOOLS.map(({ run, ...t }) => t) });
+  if (method === "tools/call") { const t = TOOLS.find((x) => x.name === params?.name); if (!t) return err(-32602, `unknown tool ${params?.name}`);
+    try { const r = await t.run(params.arguments || {}); return reply({ content: [{ type: "text", text: JSON.stringify(r, null, 1) }], structuredContent: r }); }
+    catch (e) { return reply({ content: [{ type: "text", text: `${e.code === "bad_arg" ? "Invalid argument" : "Error"}: ${e.message}` }], isError: true }); } }
+  return err(-32601, `method not found: ${method}`);
+}
 export function serveMcp(input = process.stdin, output = process.stdout) {
-  const write = (m) => output.write(JSON.stringify(m) + "\n");
+  const write = (m) => output.write(JSON.stringify(m) + "\n"); output.on?.("error", () => {}); // the client went away
   const rl = createInterface({ input });
-  rl.on("line", async (line) => {
-    let msg; try { msg = JSON.parse(line); } catch { return; }
-    const { id, method, params } = msg; if (id === undefined) return; // notifications
-    const reply = (result) => write({ jsonrpc: "2.0", id, result }); const err = (code, message) => write({ jsonrpc: "2.0", id, error: { code, message } });
-    if (method === "initialize") return reply({ protocolVersion: params?.protocolVersion || "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "bimja-render", version: PKG.version }, instructions: "BIMja Render: path-traced stills, videos and 360 panoramas of BIMja render scenes with Blender on this PC or in the cloud. Start with render_engines, then render_auto_shots on a scene, render_estimate, render_start and render_wait. From Navisworks: navisworks_status, then navisworks_send_scene into a viz project (sending again updates it and keeps the edits). In a project: viz_project, viz_find_elements, then viz_set_material, viz_set_visibility, viz_set_viewpoint, viz_plan and viz_sketch_path (draw a walkthrough over the plan) or viz_set_path, viz_set_section_box and viz_view_state, then viz_render_jobs and render_start / render_wait. Renders are presentation images, not survey or engineering outputs." });
-    if (method === "ping") return reply({});
-    if (method === "tools/list") return reply({ tools: TOOLS.map(({ run, ...t }) => t) });
-    if (method === "tools/call") { const t = TOOLS.find((x) => x.name === params?.name); if (!t) return err(-32602, `unknown tool ${params?.name}`);
-      try { const r = await t.run(params.arguments || {}); return reply({ content: [{ type: "text", text: JSON.stringify(r, null, 1) }], structuredContent: r }); }
-      catch (e) { return reply({ content: [{ type: "text", text: `${e.code === "bad_arg" ? "Invalid argument" : "Error"}: ${e.message}` }], isError: true }); } }
-    return err(-32601, `method not found: ${method}`);
-  });
+  rl.on("line", async (line) => { let msg; try { msg = JSON.parse(line); } catch { return; } const r = await handleRpc(msg); if (r) write(r); });
   return rl;
 }

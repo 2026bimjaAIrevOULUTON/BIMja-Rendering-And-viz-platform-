@@ -5,6 +5,7 @@ import http from "node:http"; import { readFileSync, existsSync, statSync, creat
 import { join, resolve, dirname, extname, normalize, sep } from "node:path"; import { fileURLToPath } from "node:url"; import { randomBytes, timingSafeEqual } from "node:crypto";
 import { detectEngines } from "./engines.js"; import { detectHardware } from "./hardware.js"; import { startJob, jobs, publicJob, cancelJob } from "./blender.js"; import { estimate, checkJob } from "./job.js";
 import { updateProject, projectSummary, editViz, setPath, renderJobs, sketchProject, planProject, setViewpoint, setMaterial, clearMaterials, select } from "./viz.js";
+import { writeState, clearState, setLocalStudio } from "./studio.js";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), ".."); const STUDIO = join(ROOT, "studio");
 const PKG = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8"));
@@ -15,7 +16,7 @@ const PROJECT = /^[\w][\w.-]{0,63}$/;
 const bad = (m) => { throw Object.assign(new Error(m), { code: "bad_arg" }); };
 const runningJobs = () => [...jobs.values()].filter((r) => ["starting", "rendering", "encoding"].includes(r.status)).length;
 
-export function createAgent({ port = 7788, host = "127.0.0.1", token = process.env.BIMJA_RENDER_TOKEN || randomBytes(18).toString("base64url"), outRoot = join(ROOT, "renders"), projectsRoot = process.env.BIMJA_PROJECTS || join(ROOT, "projects") } = {}) {
+export function createAgent({ port = 7788, host = "127.0.0.1", token = process.env.BIMJA_RENDER_TOKEN || randomBytes(18).toString("base64url"), outRoot = join(ROOT, "renders"), projectsRoot = process.env.BIMJA_PROJECTS || join(ROOT, "projects"), state = false, chat } = {}) {
   if (!["127.0.0.1", "::1", "localhost"].includes(host) && !process.env.BIMJA_RENDER_ALLOW_REMOTE) throw new Error("The agent only listens on this PC (127.0.0.1). Use an SSH tunnel for remote access.");
   const scenes = join(outRoot, "_scenes"); mkdirSync(scenes, { recursive: true });
   const tok = Buffer.from(token);
@@ -23,6 +24,23 @@ export function createAgent({ port = 7788, host = "127.0.0.1", token = process.e
   const send = (res, code, body, type = "application/json") => { res.writeHead(code, { "Content-Type": type, "Cache-Control": "no-store" }); res.end(type === "application/json" ? JSON.stringify(body) : body); };
   const readBody = (req, limit = 512 * 1024 * 1024) => new Promise((ok, no) => { const ch = []; let n = 0; req.on("data", (d) => { n += d.length; if (n > limit) { no(Object.assign(new Error("body too large"), { status: 413 })); req.destroy(); } else ch.push(d); }); req.on("end", () => ok(Buffer.concat(ch))); req.on("error", no); });
   const fileUnder = (base, rel) => { const p = normalize(join(base, rel)); return p.startsWith(base + sep) ? p : null; };
+  // live link to the open studio tabs (server-sent events): the chat, MCP tools and the plugin steer what the person sees
+  const tabs = new Set(); let lastShow = null;
+  const broadcast = (cmd) => { const m = { ...cmd, at: Date.now() }; if (m.type === "show") lastShow = m; const line = `data: ${JSON.stringify(m)}\n\n`; for (const t of tabs) t.write(line); return { tabs: tabs.size }; };
+  const app = { broadcast, projectsRoot, outRoot, tabs: () => tabs.size, chat };
+  async function liveRoutes(req, res, url, p) { // chat box, studio commands and MCP over HTTP (Streamable HTTP, JSON responses)
+    if (p === "/api/events") { res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-store", Connection: "keep-alive" }); res.write(`retry: 2000\ndata: ${JSON.stringify({ type: "hello", tabs: tabs.size + 1 })}\n\n`);
+      tabs.add(res); const ping = setInterval(() => res.write(": ping\n\n"), 25000); req.on("close", () => { clearInterval(ping); tabs.delete(res); }); return true; }
+    if (p === "/api/studio/command" && req.method === "POST") { const b = JSON.parse((await readBody(req, 64 * 1024)).toString("utf8") || "{}"); const { showCommand } = await import("./studio.js");
+      send(res, 200, broadcast(b.type === "show" || !b.type ? await showCommand(b, projectsRoot) : bad("type: show"))); return true; }
+    if (p === "/api/studio/status") { const { chatStatus } = await import("./chat.js"); send(res, 200, { tabs: tabs.size, projects_root: projectsRoot, last_show: lastShow, chat: await chatStatus(chat) }); return true; }
+    if (p === "/api/chat/status") { const { chatStatus } = await import("./chat.js"); send(res, 200, await chatStatus(chat)); return true; }
+    if (p === "/api/chat" && req.method === "POST") { const { chatTurn } = await import("./chat.js"); const b = JSON.parse((await readBody(req, 2 * 1024 * 1024)).toString("utf8") || "{}"); send(res, 200, await chatTurn(b, app)); return true; }
+    if (p === "/mcp") { if (req.method !== "POST") { res.writeHead(405, { Allow: "POST" }); res.end(); return true; } const { handleRpc } = await import("./mcp.js");
+      const msg = JSON.parse((await readBody(req, 8 * 1024 * 1024)).toString("utf8")); const batch = Array.isArray(msg); const out = (await Promise.all((batch ? msg : [msg]).map((m) => handleRpc(m)))).filter(Boolean);
+      if (!out.length) { res.writeHead(202); res.end(); return true; } send(res, 200, batch ? out : out[0]); return true; }
+    return false;
+  }
 
   const server = http.createServer(async (req, res) => {
     const url = new URL(req.url, `http://${req.headers.host || host}`); const origin = req.headers.origin;
@@ -30,12 +48,14 @@ export function createAgent({ port = 7788, host = "127.0.0.1", token = process.e
     if (req.method === "OPTIONS") return send(res, 204, "", "text/plain");
     try {
       const p = url.pathname;
-      if (!p.startsWith("/api/")) { // the studio itself
+      if (!p.startsWith("/api/") && p !== "/mcp") { // the studio itself
         const f = fileUnder(STUDIO, p === "/" ? "index.html" : decodeURIComponent(p.slice(1))); if (!f || !existsSync(f) || statSync(f).isDirectory()) return send(res, 404, "not found", "text/plain");
         res.writeHead(200, { "Content-Type": TYPES[extname(f)] || "application/octet-stream" }); return createReadStream(f).pipe(res);
       }
       if (p === "/api/health") return send(res, 200, { ok: true, name: "bimja-render-agent", version: PKG.version });
+      if ((p === "/mcp" || p.startsWith("/api/")) && origin && !ALLOWED_ORIGINS.some((r) => r.test(origin))) return send(res, 403, { error: "origin not allowed" });
       if (!authed(req, url)) return send(res, 401, { error: "token required (Authorization: Bearer <token>)" });
+      if (await liveRoutes(req, res, url, p)) return;
       if (p === "/api/engines") return send(res, 200, { engines: detectEngines() });
       if (p === "/api/hardware") return send(res, 200, detectHardware({ busy: runningJobs() })); // used by the studio to pick PC or cloud
       if (p === "/api/scenes" && req.method === "POST") { const b = await readBody(req); const j = JSON.parse(b.toString("utf8")); if (j.format !== "bimja-render-scene") return send(res, 400, { error: "not a BIMja render scene (format: bimja-render-scene)" });
@@ -73,5 +93,9 @@ export function createAgent({ port = 7788, host = "127.0.0.1", token = process.e
       return send(res, 404, { error: "unknown endpoint" });
     } catch (e) { return send(res, e.status || (e.code === "bad_arg" ? 400 : 500), { error: e.message }); }
   });
-  return { server, token, listen: () => new Promise((ok) => server.listen(port, host, () => ok(`http://${host}:${server.address().port}/#token=${token}`))) };
+  const listen = () => new Promise((ok, no) => { server.once("error", no); server.listen(port, host, () => { server.off("error", no); const base = `http://${host}:${server.address().port}`; const link = `${base}/#token=${token}`;
+    if (state) { const s = { base, token, link, port: server.address().port, pid: process.pid, projects_root: projectsRoot, root: ROOT, started: new Date().toISOString() }; setLocalStudio({ ...s, broadcast }); writeState(s);
+      const bye = () => clearState(); process.once("exit", bye); server.once("close", () => { setLocalStudio(null); bye(); process.off("exit", bye); }); }
+    ok(link); }); });
+  return { server, token, broadcast, listen };
 }

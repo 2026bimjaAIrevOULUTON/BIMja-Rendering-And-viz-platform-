@@ -20,6 +20,7 @@ Repository: https://github.com/2026bimjaAIrevOULUTON/BIMja-Rendering-And-viz-pla
 9. **From Navisworks.** `navisworks_status` → `navisworks_send_scene` (the user selects items first; the project is the one linked by *BIMja: Connect*). Then `viz_project` to see classes and categories, and edit with `viz_set_material`, `viz_set_visibility`, `viz_set_viewpoint`, `viz_set_path`, `viz_set_section_box`; save looks with `viz_view_state`. To draw a walkthrough: `viz_plan {project, level}` for the plan and its coordinates, then `viz_sketch_path {project, name, points, stops}` (walls avoided, doors found, stops hold, `save: false` previews); details in docs/SKETCH-WALKTHROUGHS.md. `viz_render_jobs {project, state}` writes the Blender jobs; estimate and render them as above. Details: docs/NAVISWORKS-BRIDGE.md.
 
 10. **From an IFC.** `bimja-render import model.ifc` or `viz_project_update {project, from: "model.ifc"}`: scene, `model.frag`, auto viewpoints and walkthroughs (Drone, Approach, Interior per main floor), dressing and the `showcase` look. Real-time fly-through: `fragments.html` from `serve`. Paths recorded there come back as viz paths for Blender.
+11. **Show it in the web app.** `studio_launch` starts the app on the PC and returns the link; `studio_show {project, viewpoint, path, sun_hour, reload}` moves what the person sees in every open tab. The app's own chat box does the same from the browser (docs/CHAT-AND-PLUGIN.md).
 
 ## Practice
 - Delivery-focused captions only; no hype words on screen.

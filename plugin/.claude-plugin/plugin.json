@@ -1,0 +1,25 @@
+{
+  "name": "bimja-creative-studio",
+  "displayName": "BIMja Creative Studio",
+  "version": "0.1.0",
+  "description": "Launch the BIMja Render web app from your clone of the repository and talk to it: open projects, viewpoints and walkthroughs in your browser, change materials, prepare and start renders with Blender on your PC.",
+  "author": { "name": "BIMja" },
+  "repository": "https://github.com/2026bimjaAIrevOULUTON/BIMja-Rendering-And-viz-platform-",
+  "license": "MIT",
+  "keywords": ["bim", "rendering", "architecture", "visualisation", "navisworks", "blender"],
+  "mcpServers": {
+    "bimja-render": {
+      "command": "node",
+      "args": ["${CLAUDE_PLUGIN_ROOT}/server/launch.mjs"],
+      "env": { "BIMJA_RENDER_HOME": "${user_config.studio_dir}" }
+    }
+  },
+  "userConfig": {
+    "studio_dir": {
+      "type": "directory",
+      "title": "BIMja Render folder",
+      "description": "The folder where you cloned the BIMja Render repository (it holds bin/bimja-render.mjs). Leave empty when you run Claude Code inside that folder.",
+      "default": ""
+    }
+  }
+}

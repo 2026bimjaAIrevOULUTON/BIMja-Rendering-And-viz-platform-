@@ -240,3 +240,9 @@ const hashToken = new URLSearchParams(location.hash.slice(1)).get("token");
 if (hashToken) { history.replaceState(null, "", location.pathname); connect(location.origin, hashToken, true); }
 else { const s = store.get("agent"); if (s) connect(s.base, s.token, true); }
 $("loadSample").click();
+
+// chat box: the studio hands projects to the real-time viewer, where the chat keeps going (studio/lib/chat-panel.js)
+import("./lib/chat-panel.js").then(({ mountChat }) => mountChat({ agent: hashToken ? { base: location.origin, token: hashToken } : store.get("agent") || null, onShow: (c) => {
+  if (c.project || c.viewpoint || c.path) location.href = `fragments.html?project=${encodeURIComponent(c.project || "")}`;
+  else if (c.message) toast(c.message);
+} }));
