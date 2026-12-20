@@ -81,6 +81,8 @@ Both commits pass all four commands above on Linux (Fragments not installed loca
 
 ## Step 2. Three branded ribbon actions (#11 = #12 item 6)
 
+> Update (add-in 0.3.0, issue #32): the add-in now has its own **BIMja** tab with four buttons with icons (Connect, Export BIMja, Send / Update, Project; `navisworks/src/Navisworks/Ribbon.cs`, `navisworks/src/Ribbon/`), built in three fallback stages so that an API difference never costs the buttons. The owner asked for these four in issue #32, so the three-button design below is superseded for the buttons; the status window, heartbeat and the remaining points of this step are still open.
+
 **Root cause (main).** `navisworks/src/Navisworks/Plugins.cs` registers two `AddInPlugin` commands, *BIMja: Connect* and *BIMja: Send / Update scene*, which Navisworks puts on the generic *Tool add-ins* tab without icons. Feedback is a `MessageBox`. There is no status view, no heartbeat, and no way to open the studio from Navisworks. The automatic bridge start (`BridgePlugin`, an `EventWatcherPlugin`) is correct and must stay.
 
 **Approach.**

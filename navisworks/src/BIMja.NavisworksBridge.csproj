@@ -12,7 +12,12 @@
          older copy that Navisworks still finds somewhere can never stand in for this one. -->
     <AssemblyName>BIMja.RenderStudio</AssemblyName>
     <RootNamespace>BIMja.NavisworksBridge</RootNamespace>
-    <Version>0.2.0</Version>
+    <Version>0.3.0</Version>
+    <!-- The BIMja ribbon tab (Navisworks/Ribbon.cs) and the plain buttons that hide when it is shown. The installers build with
+         these first and fall back to fewer when a Navisworks release lacks the API types: pass -p:BimjaDefines= to build without. -->
+    <BimjaDefines Condition="'$(BimjaDefines)' == ''">BIMJA_RIBBON;BIMJA_HIDE</BimjaDefines>
+    <BimjaDefines Condition="'$(BimjaDefines)' == 'none'"></BimjaDefines>
+    <DefineConstants>$(DefineConstants);$(BimjaDefines)</DefineConstants>
     <NavisworksDir Condition="'$(NavisworksDir)' == ''">C:\Program Files\Autodesk\Navisworks Manage 2026</NavisworksDir>
     <GenerateDocumentationFile>false</GenerateDocumentationFile>
   </PropertyGroup>
@@ -22,12 +27,20 @@
   </ItemGroup>
   <ItemGroup>
     <Reference Include="System.Windows.Forms" />
+    <Reference Include="System.Drawing" />
     <!-- GZipStream for .bimja chunks (Core/BimjaWriter.cs) -->
     <Reference Include="System.IO.Compression" />
     <!-- Windows UI Automation (part of .NET Framework) for navisworks_ui_tree / navisworks_ui_invoke -->
     <Reference Include="UIAutomationClient" />
     <Reference Include="UIAutomationTypes" />
     <Reference Include="WindowsBase" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- The ribbon tab's layout and icons, copied next to the DLL the way Navisworks looks for them (see Ribbon/README.md). -->
+    <None Include="Ribbon\BIMjaRibbon.xaml" Link="BIMjaRibbon.xaml" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="Ribbon\BIMjaRibbon.xaml" Link="en-US\BIMjaRibbon.xaml" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="Ribbon\*.ico" Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="Ribbon\*.ico" Link="Images\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
   <!-- CI compile check only: -p:NavisworksStubs=true builds against navisworks/check (no Navisworks needed; the result is not usable). -->
   <ItemGroup Condition="'$(NavisworksStubs)' == 'true'">

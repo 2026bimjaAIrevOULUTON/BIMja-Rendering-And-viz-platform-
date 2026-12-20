@@ -23,7 +23,7 @@ BIMja Render is one of the BIMja platforms. [BIMja](https://github.com/2026bimja
 ## The main route: Navisworks → .bimja → local rendering studio
 
 ```
-Navisworks ──(BIMja: Export .bimja, whole or one file per model)──> .bimja ──(Library / Open / Add model)──> render.html on 127.0.0.1
+Navisworks ──(BIMja tab: Export BIMja, whole or one file per model)──> .bimja ──(Library / Open / Add model)──> render.html on 127.0.0.1
 ```
 
 - **.bimja** is BIMja's own model package: every item kept with its properties, repeated parts stored once, a light overview of
@@ -225,12 +225,16 @@ Each call prints JSON. Errors say which argument was wrong.
 
 ## From Navisworks to walkthroughs
 
-The Navisworks add-in in [`navisworks/`](navisworks/) adds two buttons to the *Tool add-ins* tab of Navisworks Manage and Simulate. Install it on Windows without admin with `navisworks\install.ps1`.
+The Navisworks add-in in [`navisworks/`](navisworks/) adds a **BIMja** tab with four buttons to the ribbon of Navisworks Manage and Simulate. Install it on Windows without admin with `navisworks\install.ps1`.
 
 The buttons:
 
-- **BIMja: Connect** links the open model to a project folder and copies the agent setup.
-- **BIMja: Send / Update scene** sends the selected items. BIMja Render turns them into a scene, IFC and That Open Company **Fragments** for fast web viewing. Sending again updates the geometry and keeps all viz edits.
+- **Connect** opens the local rendering studio and links Navisworks to it (Materials > Sync from Navisworks in the studio).
+- **Export BIMja** writes the selection or the whole model as `.bimja` files, whole or one per loaded model.
+- **Send / Update** exports again and updates the open studio page; studio edits are kept.
+- **Project** saves and opens a `.BIMjaApp` file: the Navisworks file, the export and the studio setup together. Its *Link agent folder* button links the model to a viz project folder and copies the agent setup.
+
+For agents, `navisworks_send_scene` sends the selected items to a viz project. BIMja Render turns them into a scene, IFC and That Open Company **Fragments** for fast web viewing. Sending again updates the geometry and keeps all viz edits.
 
 Then ask your agent for the visualisation in plain words: change materials, add viewpoints and camera angles, draw walkthrough paths, cut a section box, save view states. It writes Blender jobs for stills, walkthrough videos and panoramas.
 

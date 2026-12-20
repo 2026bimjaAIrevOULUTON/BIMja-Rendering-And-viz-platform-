@@ -11,7 +11,7 @@ you run, or a short prompt whose job is to copy files and add a few lines, never
 The route:
 
 ```
-Navisworks  --(add-in: BIMja: Export .bimja, whole or one file per model)-->  .bimja files
+Navisworks  --(add-in: BIMja tab > Export BIMja, whole or one file per model)-->  .bimja files
 .bimja files  --(the studio's Library, Open or Add model)-->  local rendering studio on http://127.0.0.1:7788/render.html
 ```
 

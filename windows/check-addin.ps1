@@ -36,6 +36,14 @@ $installed = @(Get-ChildItem -LiteralPath (Join-Path $bundle "Contents") -Direct
 if ($installed.Count -gt 0 -and -not (Test-Path -LiteralPath (Join-Path $bundle "PackageContents.xml"))) { Say "Installed:  the bundle has no PackageContents.xml; run INSTALL-NAVISWORKS-ADDIN.cmd again."; $installed = @() }
 if ($installed.Count -eq 0) { Say "Installed:  no. Close Navisworks and double-click INSTALL-NAVISWORKS-ADDIN.cmd first." }
 else { foreach ($i in $installed) { Say ("Installed:  yes, for {0} (built {1:yyyy-MM-dd HH:mm})" -f $i.For, $i.Dll.LastWriteTime) } }
+# The BIMja ribbon tab needs its layout and icons next to the DLL.
+$tabFiles = $true
+foreach ($i in $installed) {
+    $d = $i.Dll.DirectoryName
+    $have = (Test-Path -LiteralPath (Join-Path $d "en-US\BIMjaRibbon.xaml")) -and (Test-Path -LiteralPath (Join-Path $d "BIMjaConnect_32.ico"))
+    if (-not $have) { $tabFiles = $false }
+    Say ("BIMja tab:  {0} for {1}" -f $(if ($have) { "layout and icons are in place" } else { "layout or icons are MISSING (run INSTALL-NAVISWORKS-ADDIN.cmd again)" }), $i.For)
+}
 
 # 2. Navisworks running?
 $roamer = @(Get-Process -Name "Roamer" -ErrorAction SilentlyContinue)
@@ -95,19 +103,20 @@ elseif ($foreign.Count -gt 0) {
     $code = 1
     Say "Navisworks is using ANOTHER copy of the BIMja add-in, not the one this folder installed:"
     foreach ($f in $foreign) { Say "  $f" }
-    Say "That copy is older or comes with another add-in, so buttons such as 'BIMja: Export .bimja' can be missing."
+    Say "That copy is older or comes with another add-in, so the BIMja tab can be missing or show old buttons."
     Say "Close Navisworks, remove that copy (its whole folder; a copy under Program Files needs IT or administrator"
     Say "rights), start Navisworks and run this check again."
 }
 elseif ($answers) {
     Say "Navisworks has loaded the add-in."
-    Say "Its buttons are on the 'Tool add-ins' tab of the Navisworks ribbon (the last tabs on the right, after 'Render'"
-    Say "and 'BIM 360'; Navisworks may call it 'Tool add-ins 1'):"
-    Say "  BIMja: Connect, BIMja: Export .bimja, BIMja: Send / Update scene, BIMja: Render view"
-    Say "If one of the four is missing, Navisworks is running an older add-in: close every Navisworks window, run"
+    Say "Its buttons are on the 'BIMja' tab of the Navisworks ribbon:"
+    Say "  Connect, Export BIMja, Send / Update, Project"
+    Say "If there is no BIMja tab, the same four buttons are on the 'Tool add-ins' tab (the last tabs on the right;"
+    Say "Navisworks may call it 'Tool add-ins 1'). Seeing them there AND on the BIMja tab is harmless: report it."
+    if (-not $tabFiles) { Say "The BIMja tab's files are missing (see 'BIMja tab' above): close Navisworks and run INSTALL-NAVISWORKS-ADDIN.cmd again." }
+    Say "If the buttons are old or missing, Navisworks is running an older add-in: close every Navisworks window, run"
     Say "INSTALL-NAVISWORKS-ADDIN.cmd again, start Navisworks and run this check again."
-    if ($copies.Count -gt 0) { Say "Note: other copies of the add-in exist on this PC (listed above). If a button is missing, remove them." }
-    Say "There is no separate 'BIMja' tab yet. If the 'Tool add-ins' tab is missing while this says loaded, report that."
+    if ($copies.Count -gt 0) { Say "Note: other copies of the add-in exist on this PC (listed above). If the buttons are wrong, remove them." }
 } else {
     $code = 1
     $since = ($roamer | Sort-Object StartTime | Select-Object -First 1).StartTime
@@ -115,7 +124,7 @@ elseif ($answers) {
     if ($lastLoad -and $lastLoad -match '^(\S+) ') { try { $loadedNow = ([datetime]::Parse($Matches[1]).ToLocalTime() -ge $since.AddSeconds(-5)) } catch { } }
     if ($loadedNow) {
         Say "Navisworks loaded the add-in, but its local connection is not answering (see 'Last load' above)."
-        Say "The buttons should still be on the 'Tool add-ins' tab. Restart Navisworks; if it stays like this, report the lines above."
+        Say "The buttons should still be on the 'BIMja' tab (or 'Tool add-ins'). Restart Navisworks; if it stays like this, report the lines above."
     } else {
         Say "Navisworks is running but has NOT loaded the add-in."
         Say "Try, in this order:"

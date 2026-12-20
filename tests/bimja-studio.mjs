@@ -144,4 +144,40 @@ try {
     ok((await fetch(`${B}/api/render-studio/scenes/..%2Fevil`, { method: "POST", headers: H, body: JSON.stringify(scene) })).status === 400, "scene names checked");
     ok((await fetch(`${B}/api/render-studio/status`)).status === 401, "render routes need the token");
   } finally { a.server.close(); rmSync(t3, { recursive: true, force: true }); } console.log("  studio render routes OK"); }
-console.log(`bimja studio OK: ${checks} checks (cell planning, caches, batch offsets, sun, library, range reads, host-app handler, materials, model tree, video path, MP4 writer, render routes)`);
+// The live link from the Navisworks add-in: files it wrote join the Library for the session and the open studio pages are told; "Sync from Navisworks" goes through the add-in
+{ const t4 = mkdtempSync(join(tmpdir(), "bimja-live-")); const outside = join(t4, "exports", "tower-20260101"); mkdirSync(outside, { recursive: true });
+  const mk = (f) => { const w = new BimjaWriter({ generator: "test" }); const e = w.element({ id: "a", name: "Wall" }); w.addMesh(e, [0, 0, 0, 1, 0, 0, 0, 1, 0], [0, 1, 2], w.material({ name: "Concrete", color: "#999999" })); w.save(f); };
+  const f1 = join(outside, "01-arc.bimja"), f2 = join(outside, "02-str.bimja"); mk(f1); mk(f2); writeFileSync(join(outside, "notes.txt"), "not a model");
+  const a = createAgent({ port: 0, projectsRoot: join(t4, "p"), outRoot: join(t4, "r") }); const L = await a.listen(); const B = L.split("/#")[0]; const H = { Authorization: `Bearer ${a.token}`, "Content-Type": "application/json" };
+  const http = await import("node:http"); const seen = []; let bridge = null;
+  const events = (page) => new Promise((ok2) => { const req = http.get(`${B}/api/events?page=${page}&token=${a.token}`, (res) => { res.setEncoding("utf8"); res.on("data", (d) => { for (const line of d.split("\n")) if (line.startsWith("data: ")) seen.push({ page, ...JSON.parse(line.slice(6)) }); }); ok2(req); }); });
+  const post = async (body) => { const r = await fetch(`${B}/api/render-studio/live`, { method: "POST", headers: H, body: JSON.stringify(body) }); return { status: r.status, ...(await r.json()) }; };
+  try {
+    ok((await (await fetch(`${B}/api/render-studio/live`, { headers: H })).json()).tabs === 0, "no studio page open yet");
+    const tabRender = await events("render"), tabOther = await events(""); await new Promise((r) => setTimeout(r, 50));
+    ok((await (await fetch(`${B}/api/render-studio/live`, { headers: H })).json()).tabs === 1, "only rendering-studio pages count");
+    ok(!(await (await fetch(`${B}/api/bimja`, { headers: H })).json()).files.some((f) => f.name === "01-arc.bimja"), "the export folder is not in the Library before the add-in names it");
+    let r = await post({ action: "update", files: [f1, f2, join(outside, "notes.txt"), join(outside, "gone.bimja"), "relative.bimja"], project: "Tower A" });
+    ok(r.status === 200 && r.tabs === 1 && r.files === 2 && r.missing === 1, `files announced: ${JSON.stringify(r)}`); await new Promise((r2) => setTimeout(r2, 50));
+    const msg = seen.find((m) => m.type === "bimja"); ok(msg && msg.page === "render" && msg.action === "update" && msg.project === "Tower A" && msg.files.length === 2 && msg.files[0].name === "01-arc.bimja" && msg.files[0].size > 0 && !JSON.stringify(msg).includes(outside), "the page gets ids, names and sizes, never a path");
+    ok(!seen.some((m) => m.type === "bimja" && m.page === ""), "other pages are not told");
+    const got = await fetch(`${B}/api/bimja/file/${msg.files[0].id}`, { headers: { ...H, Range: "bytes=0-7" } }); ok(got.status === 206 && Buffer.from(await got.arrayBuffer()).length === 8, "the announced file is readable by range");
+    const lib = (await (await fetch(`${B}/api/bimja`, { headers: H })).json()).files; ok(lib.some((f) => f.name === "02-str.bimja") && !lib.some((f) => f.name === "notes.txt"), "the folder joined the Library; only .bimja files are listed");
+    r = await post({ action: "update", files: [f1] }); ok(r.files === 1 && (await (await fetch(`${B}/api/bimja`, { headers: H })).json()).files.filter((f) => f.name === "01-arc.bimja").length === 1, "a second send does not add the folder twice");
+    ok((await post({ action: "delete", files: [f1] })).status === 400 && (await post({ action: "save" })).status === 400 && (await post({ action: "save", project: "../x" })).status === 400, "unknown actions and bad project names refused");
+    ok((await post({ action: "save", project: "Tower A" })).tabs === 1, "save reaches the page");
+    ok((await fetch(`${B}/api/render-studio/live`, { method: "POST", body: "{}" })).status === 401, "the live route needs the token");
+    tabRender.destroy(); tabOther.destroy();
+    // Sync from Navisworks: no add-in running, then a stand-in for the add-in's local API
+    const env = { url: process.env.BIMJA_NAVISWORKS_URL, token: process.env.BIMJA_NAVISWORKS_TOKEN, file: process.env.BIMJA_NAVISWORKS_BRIDGE_FILE };
+    try {
+      delete process.env.BIMJA_NAVISWORKS_URL; process.env.BIMJA_NAVISWORKS_BRIDGE_FILE = join(t4, "no-bridge.json");
+      let m = await fetch(`${B}/api/render-studio/navisworks-materials`, { headers: H }); let j = await m.json(); ok(m.status === 503 && /Navisworks is not connected/.test(j.error) && j.code === "not_connected", `no add-in: ${m.status} ${JSON.stringify(j)}`);
+      let asked = null; bridge = http.createServer((req, res) => { asked = { url: req.url, auth: req.headers.authorization }; res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ document: "tower.nwd", scope: "all", items: 3, unnamed_items: 0, partial: false, materials: [{ name: "Concrete", color: "#999999", opacity: 1, items: 3, colours: [{ color: "#999999", opacity: 1, items: 3 }] }] })); });
+      await new Promise((r2) => bridge.listen(0, "127.0.0.1", r2)); process.env.BIMJA_NAVISWORKS_URL = `http://127.0.0.1:${bridge.address().port}`; process.env.BIMJA_NAVISWORKS_TOKEN = "bridge-token";
+      m = await fetch(`${B}/api/render-studio/navisworks-materials`, { headers: H }); j = await m.json();
+      ok(m.status === 200 && j.materials[0].name === "Concrete" && asked.url.startsWith("/api/materials?scope=all") && asked.auth === "Bearer bridge-token", `materials through the add-in: ${JSON.stringify(j).slice(0, 120)}`);
+    } finally { for (const [k, v] of [["BIMJA_NAVISWORKS_URL", env.url], ["BIMJA_NAVISWORKS_TOKEN", env.token], ["BIMJA_NAVISWORKS_BRIDGE_FILE", env.file]]) { if (v === undefined) delete process.env[k]; else process.env[k] = v; } }
+  } finally { bridge?.close(); a.server.closeAllConnections?.(); a.server.close(); rmSync(t4, { recursive: true, force: true }); } console.log("  live link and material sync OK"); }
+console.log(`bimja studio OK: ${checks} checks (cell planning, caches, batch offsets, sun, library, range reads, host-app handler, materials, model tree, video path, MP4 writer, render routes, live link from Navisworks, material sync)`);

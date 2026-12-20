@@ -101,7 +101,7 @@ export const materialHooks = { library: null };
 function materialFor(model, id) {
   if (id >= 1_000_000 && materialHooks.library) { const m = materialHooks.library(id); if (m) return m; }
   const key = `${model.id}:${id}`; let m = fileMats.get(key); if (m) return m; const src = model.manifest.materials[id] || { color: "#bfbfbf", opacity: 1 };
-  m = fileMaterial(fileMaterialName(src, id), src); fileMats.set(key, m); return m;
+  m = fileMaterial(fileMaterialName(src, id), src, model.manifest.created); fileMats.set(key, m); return m;
 }
 
 // ---------------------------------------------------------------- the runtime
@@ -259,4 +259,4 @@ setScale(1, true); setSun(); resize(); requestAnimationFrame(loop);
 // Scripted use (the browser smoke test in CI, and the plugin): open files and wait for detail.
 window.bimjaStudio = { runtime, sun, hemi, controls, frameHooks, materialHooks, selection, select, clearSelection, openSources, newScene, removeModel, librarySource, aim, frameAll, setSun, setMode, currentView, allViews, state, renderer, scene, camera, composer, dirty, api, THREE };
 const auto = new URLSearchParams(location.search).get("open"); // ?open=<library id>,<library id>: open these from the Library at start
-if (auto) (async () => { const r = await (await api("/bimja")).json(); const want = auto.split(","); const files = r.files.filter((f) => want.includes(f.id) || want.includes(f.name)); if (files.length) await openSources(files.map((f) => librarySource(f.id, f.name, f.size))); })().catch((e) => info(e.message));
+if (auto && !new URLSearchParams(location.search).get("project")) (async () => { const r = await (await api("/bimja")).json(); const want = auto.split(","); const files = r.files.filter((f) => want.includes(f.id) || want.includes(f.name)); if (files.length) await openSources(files.map((f) => librarySource(f.id, f.name, f.size))); })().catch((e) => info(e.message));

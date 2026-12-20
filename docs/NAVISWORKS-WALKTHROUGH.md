@@ -147,7 +147,7 @@ The tools Codex used before (a separate Navisworks MCP host, not in this repo) l
    powershell -ExecutionPolicy Bypass -File navisworks\install.ps1 -Version 2026 -Product Manage
    ```
 2. **Start Navisworks** and open the model. The bridge starts with Navisworks.
-3. **Point Codex at BIMja Render's MCP server**, if it isn't already. *Tool add-ins → BIMja: Connect* copies the command (as JSON, for other agents). For Codex, put it in `%USERPROFILE%\.codex\config.toml`, with your path to this repo:
+3. **Point Codex at BIMja Render's MCP server**, if it isn't already. *BIMja tab → Project → Link agent folder* copies the command (as JSON, for other agents). For Codex, put it in `%USERPROFILE%\.codex\config.toml`, with your path to this repo:
    ```toml
    [mcp_servers.bimja-render]
    command = "node"

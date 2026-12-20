@@ -42,5 +42,5 @@ if (-not $SkipAddin) {
 Write-Host "4/4  Checking"
 Push-Location $Dir; try { node tests/bimja.mjs; node tests/bimja-studio.mjs } finally { Pop-Location }
 if ($NoStart) { Write-Host "Done. Start the studio with: node `"$Dir\bin\bimja-render.mjs`" studio"; return }
-Write-Host "Starting the rendering studio (Ctrl+C stops it). In Navisworks: Tool add-ins > BIMja: Export .bimja, then Library in the studio."
+Write-Host "Starting the rendering studio (Ctrl+C stops it). In Navisworks: BIMja tab > Export BIMja, then Library in the studio."
 node (Join-Path $Dir "bin\bimja-render.mjs") studio --port $Port

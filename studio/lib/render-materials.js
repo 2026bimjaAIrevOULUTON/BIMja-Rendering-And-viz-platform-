@@ -72,12 +72,21 @@ function applyAppearance(m, base, edit) {
 }
 
 /** A three.js material for one of the model's own materials: { name, color, opacity, roughness, metalness } from the .bimja file. */
-export function fileMaterial(name, src) {
+export function fileMaterial(name, src, created) {
   const glass = (src.opacity ?? 1) < 0.95; const base = { color: src.color || "#bfbfbf", opacity: src.opacity ?? 1, roughness: glass ? 0.08 : src.roughness ?? 0.8, metalness: src.metalness ?? 0 };
+  base.created = Date.parse(created) || 0; if (syncApplies(synced[name], base)) Object.assign(base, synced[name].base); // changed in Navisworks since the export (Sync from Navisworks)
   const m = new THREE.MeshStandardMaterial({ side: THREE.DoubleSide }); m.name = name; m.userData.file = true; return track(name, m, base);
 }
-/** Change where a material starts from (Sync from Navisworks): the editor's own changes stay on top. False when nothing is drawn with that name. */
-export function rebase(name, base) { const list = live.get(name); if (!list?.length) return false; for (const x of list) { Object.assign(x.base, base); applyAppearance(x.mat, x.base, currentEdits[name]); } onChange(); return true; }
+/** Change where a material starts from (Sync from Navisworks): the editor's own changes stay on top. keep(base) true leaves that one as it is. Returns how many were changed. */
+export function rebase(name, base, keep) { const list = live.get(name); if (!list?.length) return 0; let n = 0; for (const x of list) { if (keep && keep(x.base)) continue; Object.assign(x.base, base); applyAppearance(x.mat, x.base, currentEdits[name]); n++; } if (n) onChange(); return n; }
+// Sync from Navisworks, kept by name: { base: the material as it is in Navisworks now, now: every colour it has there, at: when it was read }.
+// A model exported after the sync is newer than it and keeps its own colours.
+// Materials are made when a cell that uses them streams in, so one made after the sync has to start from Navisworks' colour too.
+let synced = {};
+export const sameLook = (a, b) => String(a.color).toLowerCase() === String(b.color).toLowerCase() && Math.abs((a.opacity ?? 1) - (b.opacity ?? 1)) < 0.02;
+/** Use these synced materials (state.materials.synced): the ones on screen change now, the others when they are made. */
+export const syncApplies = (s, base) => !!s && !(base.created && s.at && base.created >= s.at) && !s.now.some((v) => sameLook(v, base));
+export function setSynced(map) { synced = map || {}; for (const [name, s] of Object.entries(synced)) rebase(name, s.base, (base) => !syncApplies(s, base)); }
 /** Where a material started from (for the editor): its base appearance, or null. */
 export const baseOf = (name) => live.get(name)?.[0]?.base || (ALL[name] ? { ...ALL[name], pattern: ALL[name].pattern || (name === "asphalt" ? "concrete" : null) } : null);
 

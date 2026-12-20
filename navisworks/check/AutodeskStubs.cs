@@ -106,6 +106,7 @@ namespace Autodesk.Navisworks.Api
     public sealed class Document
     {
         public string FileName = "", Title = "";
+        public void OpenFile(string fileName) { }
         public Units Units;
         public Selection CurrentSelection = new Selection();
         public SavedViewpoints SavedViewpoints = new SavedViewpoints();
@@ -121,10 +122,24 @@ namespace Autodesk.Navisworks.Api.Plugins
     public sealed class PluginAttribute : Attribute { public PluginAttribute(string name, string developerId) { } public string DisplayName { get; set; } public string ToolTip { get; set; } }
     public enum AddInLocation { None, AddIn, Help, Export, Import }
     [AttributeUsage(AttributeTargets.Class)]
-    public sealed class AddInPluginAttribute : Attribute { public AddInPluginAttribute(AddInLocation location) { } }
+    public sealed class AddInPluginAttribute : Attribute { public AddInPluginAttribute(AddInLocation location) { } public bool LoadForCanExecute { get; set; } public CallCanExecute CallCanExecute { get; set; } public string Icon { get; set; } public string LargeIcon { get; set; } }
+    public enum CallCanExecute { Always, DocumentNotClear, DocumentNotClearAndNotBusy }
+    public sealed class CommandState { public bool IsVisible { get; set; } public bool IsEnabled { get; set; } public bool IsChecked { get; set; } }
     public abstract class Plugin { }
     public abstract class EventWatcherPlugin : Plugin { public abstract void OnLoaded(); public abstract void OnUnloading(); }
-    public abstract class AddInPlugin : Plugin { public abstract int Execute(params string[] parameters); }
+    public abstract class AddInPlugin : Plugin { public abstract int Execute(params string[] parameters); public virtual CommandState CanExecute() => new CommandState(); }
+    // The custom ribbon tab (Navisworks/Ribbon.cs): a command handler with a XAML layout, a tab and its commands.
+    [AttributeUsage(AttributeTargets.Class)]
+    public sealed class RibbonLayoutAttribute : Attribute { public RibbonLayoutAttribute(string layoutFile) { } }
+    [AttributeUsage(AttributeTargets.Class, AllowMultiple = true)]
+    public sealed class RibbonTabAttribute : Attribute { public RibbonTabAttribute(string id) { } public string DisplayName { get; set; } public bool LoadForCanExecute { get; set; } }
+    [AttributeUsage(AttributeTargets.Class, AllowMultiple = true)]
+    public sealed class CommandAttribute : Attribute { public CommandAttribute(string id) { } public string DisplayName { get; set; } public string Icon { get; set; } public string LargeIcon { get; set; } public string ToolTip { get; set; } public string ExtendedToolTip { get; set; } public bool LoadForCanExecute { get; set; } public CallCanExecute CallCanExecute { get; set; } }
+    public abstract class CommandHandlerPlugin : Plugin
+    {
+        public abstract int ExecuteCommand(string commandId, params string[] parameters);
+        public virtual CommandState CanExecuteCommand(string commandId) => new CommandState();
+    }
 }
 
 namespace Autodesk.Navisworks.Api.Interop.ComApi

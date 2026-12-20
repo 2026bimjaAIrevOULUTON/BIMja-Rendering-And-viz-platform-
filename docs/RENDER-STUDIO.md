@@ -29,6 +29,20 @@ node bin/bimja-render.mjs studio     # prints and opens http://127.0.0.1:7788/re
 
 Models exported with different origin offsets are moved by the difference of their offsets, so they line up in place.
 
+### From the Navisworks buttons
+
+The add-in's buttons on the **BIMja** tab talk to the studio page that is open (this PC only, same token as the page):
+
+- **Connect** opens the studio, starting it from the installed BIMja folder when it is not running.
+- **Export BIMja** ends with *Show them in the rendering studio now?*; **Send / Update** exports again with the same
+  choices and shows the result without asking. In both cases the new files are added, and an open model with the same
+  batch name (the same loaded Navisworks file) from an earlier export is removed, so a model is updated in place.
+  Materials, rules, light, views and videos stay.
+- **Project** saves and opens `.BIMjaApp` files (see [Projects](#projects)).
+
+Behind this: `POST /api/render-studio/live` (`open`, `add`, `update`, `save`; the export folders named in the call are
+readable for this session only) and `studio/lib/render-live.js`, which listens on the studio's event stream.
+
 ## What happens while it loads
 
 1. The overview of every file loads first (about 2 million triangles for the whole model at most) and is always drawn.
@@ -70,7 +84,8 @@ Every open model with its branches, as in Navisworks' selection tree (file, leve
 - Branches with very many rows show 250 at a time (**Show more**).
 
 The tree comes from each element's `path` in the .bimja file. Files exported with the add-in up to version 0.2 carry only the
-four nearest levels; export again with the current add-in for the whole tree.
+four nearest levels; export again with the current add-in (0.3 and later) for the whole tree and the Navisworks material
+names.
 
 ## Materials (workspace)
 
@@ -87,8 +102,13 @@ names when the export has them, else one entry per colour).
   The view changes as you drag. **Reset** takes the edit away. **Select its elements** selects what is drawn with it.
 - A material of the model that you edited is drawn as edited: automatic materials leave it alone.
 - Click an element, then **Edit its material**, to open the material it is drawn with.
-- **Sync from Navisworks**: reads the materials as they are now in the open Navisworks model (through the add-in, when
-  Navisworks is running and connected) and uses them as the starting point. Your edits stay on top.
+- **Sync from Navisworks**: reads the materials as they are now in the open Navisworks model (through the add-in; Navisworks
+  has to be running with that model open, press **Connect** on its BIMja tab once). A material whose colour or transparency
+  changed in Navisworks since the export takes the new one; materials that did not change are left alone, and so are your
+  edits. The message says how many changed. It also holds for parts that stream in later, and a model exported after
+  the sync keeps its own colours (it is newer). With **Auto apply materials** on, parts that have an automatic material
+  keep it: press **Navisworks colours** to see the model's own. When Navisworks is not reachable it says so and changes
+  nothing.
 - **Rules (advanced)**: pick elements by Navisworks material, category, class, layer, name, source file, batch, tree branch
   or element id ("contains", `*` for all) and give them a library material, optionally with your own colour, or hide them.
   Later rules win; rules win over everything else.
@@ -141,6 +161,13 @@ under a name on this PC (`projects/_studio/<name>.json`). **Projects** lists the
 Library when they are still there and tells you which ones to add by hand. The studio also remembers the last settings for
 each set of models in this browser and restores them when the same files are opened again.
 
+A **BIMja project** (`.BIMjaApp`, written by the add-in's **Project** button) is one small file that names the Navisworks
+file, the last export's .bimja files and the studio project of the same name. *Save project as* in that dialog writes it
+and has the open studio page save its setup under that name; *Open project* opens the Navisworks file, starts the studio
+when needed and opens the studio project (or, when there is none yet, the exported files). The file holds paths and
+names only, no geometry, and stays on this PC. It is opened from the Project dialog; double-clicking it in Explorer is
+not set up.
+
 ## Limits
 
 - Selecting, highlighting and material edits show on cells in detail, not on the overview.
@@ -150,5 +177,6 @@ each set of models in this browser and restores them when the same files are ope
 - Render speed depends on the graphics card: a 4K image with 16 samples draws the scene 16 times at 4K; a 60-second video at
   30 frames a second is 1,800 frames. A long 4K video is held in memory until it is written.
 - Tested in headless Chrome with software WebGL in CI (`tests/studio-browser.mjs`: opening, adding and removing models, the
-  tree, the material editor, JPG and PNG images, an MP4 that plays back), and on invented models only. Frame rates on a real
+  tree, the material editor, JPG and PNG images, an MP4 that plays back, an update from the add-in, project open and save,
+  material sync through a stand-in for Navisworks), and on invented models only. Frame rates on a real
   graphics card and a real heavy model have to be measured on that PC (docs/handover/04-acceptance.md has the table).

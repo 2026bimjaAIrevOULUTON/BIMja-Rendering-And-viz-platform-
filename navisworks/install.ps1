@@ -15,6 +15,7 @@
 #   %APPDATA%\Autodesk\ApplicationPlugins\BIMja.RenderStudio.bundle\
 #       PackageContents.xml                       which Navisworks release loads which DLL
 #       Contents\v23\BIMja.RenderStudio.dll       v23 = Navisworks 2026 (release number = year - 2003)
+#       Contents\v23\BIMjaRibbon.xaml, en-US\BIMjaRibbon.xaml, *.ico, Images\*.ico   the BIMja ribbon tab and its icons
 # Earlier versions of this script copied BIMja.NavisworksBridge.dll to
 #   %APPDATA%\Autodesk Navisworks <Product> <Version>\Plugins\BIMja.NavisworksBridge\
 # That folder is removed here, so the old and the new add-in never load together.
@@ -59,7 +60,7 @@ function Write-PackageContents {
     }
     $xml = @(
         '<?xml version="1.0" encoding="utf-8"?>',
-        '<ApplicationPackage SchemaVersion="1.0" AutodeskProduct="Navisworks" ProductType="Application" Name="BIMja Render Studio" Description="Export the Navisworks selection to the BIMja rendering studio" AppVersion="0.2.0" FriendlyVersion="0.2.0" ProductCode="{6A7D7C5E-2B1F-4B7A-9C55-B1A7A0D26F01}" UpgradeCode="{C0E1B7F4-83A2-4C0D-A0D3-5E8F0B1D2A02}">',
+        '<ApplicationPackage SchemaVersion="1.0" AutodeskProduct="Navisworks" ProductType="Application" Name="BIMja Render Studio" Description="Export the Navisworks selection to the BIMja rendering studio" AppVersion="0.3.0" FriendlyVersion="0.3.0" ProductCode="{6A7D7C5E-2B1F-4B7A-9C55-B1A7A0D26F01}" UpgradeCode="{C0E1B7F4-83A2-4C0D-A0D3-5E8F0B1D2A02}">',
         '  <CompanyDetails Name="BIMja" Url="https://github.com/2026bimjaAIrevOULUTON/BIMja-Rendering-And-viz-platform-" />'
     ) + $blocks + '</ApplicationPackage>'
     Set-Content -LiteralPath (Join-Path $bundle "PackageContents.xml") -Value $xml -Encoding UTF8
@@ -88,8 +89,21 @@ if (-not $SkipBuild) {
     if (-not (Get-Command dotnet -ErrorAction SilentlyContinue)) {
         throw "The .NET SDK is not installed. Install the .NET SDK 8 or later, then run this again."
     }
-    dotnet build $project -c Release "-p:NavisworksDir=$NavisworksDir" -o $out
-    if ($LASTEXITCODE -ne 0) { throw "The build failed (see the messages above)." }
+    # The BIMja ribbon tab needs API types that a Navisworks release may name differently: build with the tab and the
+    # self-hiding plain buttons first, then with the tab only, then with the plain buttons only (always compiles).
+    $built = $false
+    foreach ($defines in "", "BIMJA_RIBBON", "none") {
+        $more = @(); if ($defines) { $more = @("-p:BimjaDefines=$defines") }
+        dotnet build $project -c Release "-p:NavisworksDir=$NavisworksDir" -o $out @more
+        if ($LASTEXITCODE -eq 0) {
+            $built = $true
+            if ($defines -eq "none") { Write-Host "Built without the BIMja ribbon tab (this Navisworks lacks the API for it): the buttons are on the Tool add-ins tab." -ForegroundColor Yellow }
+            elseif ($defines) { Write-Host "Built with the BIMja ribbon tab; the plain buttons on the Tool add-ins tab stay visible as well." -ForegroundColor Yellow }
+            break
+        }
+        Write-Host "That build failed; trying a simpler one." -ForegroundColor Yellow
+    }
+    if (-not $built) { throw "The build failed (see the messages above)." }
 }
 
 $dll = if ($DllPath) { $DllPath } else { Join-Path $out "$name.dll" }
@@ -101,6 +115,15 @@ New-Item -ItemType Directory -Force -Path $target | Out-Null
 Copy-Item $dll $target -Force
 $pdb = Join-Path $out "$name.pdb"
 if (Test-Path $pdb) { Copy-Item $pdb $target -Force }
+# The BIMja ribbon tab: Navisworks reads the layout from the DLL's folder or its en-US folder, and the icons from the
+# DLL's folder or its Images folder. Both places are filled, so either way of looking finds them.
+$ribbon = Join-Path $PSScriptRoot "src\Ribbon"
+if (Test-Path (Join-Path $ribbon "BIMjaRibbon.xaml")) {
+    foreach ($d in (Join-Path $target "en-US"), (Join-Path $target "Images")) { New-Item -ItemType Directory -Force -Path $d | Out-Null }
+    Copy-Item (Join-Path $ribbon "BIMjaRibbon.xaml") $target -Force
+    Copy-Item (Join-Path $ribbon "BIMjaRibbon.xaml") (Join-Path $target "en-US") -Force
+    Get-ChildItem -LiteralPath $ribbon -Filter "*.ico" | ForEach-Object { Copy-Item $_.FullName $target -Force; Copy-Item $_.FullName (Join-Path $target "Images") -Force }
+} else { Write-Host "The ribbon files (navisworks\src\Ribbon) are missing: the buttons will be on the Tool add-ins tab." -ForegroundColor Yellow }
 Write-PackageContents | Out-Null
 # Files copied from a download can be marked as coming from the internet, and Navisworks then won't load them.
 if ($env:OS -eq "Windows_NT") { Get-ChildItem $bundle -Recurse -File | Unblock-File }
@@ -108,7 +131,6 @@ if ($env:OS -eq "Windows_NT") { Get-ChildItem $bundle -Recurse -File | Unblock-F
 Write-Host ""
 Write-Host "Installed $name for Navisworks $Version in $bundle"
 Write-Host "Next:"
-Write-Host "  1. Start Navisworks $Product $Version. The buttons are on the Tool add-ins tab. 'BIMja: Export .bimja' works on its own."
-Write-Host "  2. Open the exported .bimja files in the local rendering studio (START-RENDERING-STUDIO.cmd, or: node bin\bimja-render.mjs studio)."
-Write-Host "  Only 'BIMja: Send / Update scene' needs this repository's command line: run 'npm install' and 'npm link' here,"
-Write-Host "  or set BIMJA_RENDER_CLI to the full path of bin\bimja-render.mjs, then restart Navisworks."
+Write-Host "  1. Start Navisworks $Product $Version. The buttons are on the BIMja tab of the ribbon: Connect, Export BIMja, Send / Update, Project."
+Write-Host "     (If there is no BIMja tab, the same four buttons are on the Tool add-ins tab.)"
+Write-Host "  2. Export BIMja writes .bimja files; the rendering studio opens them (START-RENDERING-STUDIO.cmd, or: node bin\bimja-render.mjs studio)."

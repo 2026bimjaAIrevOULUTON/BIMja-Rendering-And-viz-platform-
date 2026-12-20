@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The BIMja tab on the Navisworks ribbon. Navisworks reads this file at start (it is not compiled): the tab and command
+     ids match the attributes on BIMjaRibbon in Navisworks/Ribbon.cs, which also give each button its name, icon and tooltip.
+     Installed next to BIMja.RenderStudio.dll and in its en-US folder. -->
+<RibbonControl x:Uid="BIMjaRibbon"
+               xmlns="clr-namespace:Autodesk.Windows;assembly=AdWindows"
+               xmlns:wpf="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+               xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+               xmlns:local="clr-namespace:Autodesk.Navisworks.Gui.Roamer.AIRLook;assembly=navisworks.gui.roamer">
+  <RibbonTab Id="ID_BIMja_Tab" Title="BIMja" KeyTip="BJ">
+    <RibbonPanel x:Uid="BIMja_Panel_Studio">
+      <RibbonPanelSource x:Uid="BIMja_PanelSource_Studio" Title="Render Studio" KeyTip="R">
+        <local:NWRibbonButton x:Uid="BIMja_Button_Connect" Id="ID_BIMja_Connect" Text="Connect" Size="Large" ShowText="True" Orientation="Vertical" />
+        <local:NWRibbonButton x:Uid="BIMja_Button_Export" Id="ID_BIMja_Export" Text="Export BIMja" Size="Large" ShowText="True" Orientation="Vertical" />
+        <local:NWRibbonButton x:Uid="BIMja_Button_Send" Id="ID_BIMja_Send" Text="Send / Update" Size="Large" ShowText="True" Orientation="Vertical" />
+      </RibbonPanelSource>
+    </RibbonPanel>
+    <RibbonPanel x:Uid="BIMja_Panel_Project">
+      <RibbonPanelSource x:Uid="BIMja_PanelSource_Project" Title="Project" KeyTip="P">
+        <local:NWRibbonButton x:Uid="BIMja_Button_Project" Id="ID_BIMja_Project" Text="Project" Size="Large" ShowText="True" Orientation="Vertical" />
+      </RibbonPanelSource>
+    </RibbonPanel>
+  </RibbonTab>
+</RibbonControl>

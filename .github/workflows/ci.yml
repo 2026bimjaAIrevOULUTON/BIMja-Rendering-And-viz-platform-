@@ -58,13 +58,22 @@ jobs:
           python -m py_compile scripts/usd_to_export.py
           BIMJA_PYTHON=python BIMJA_REQUIRE_USD=1 BIMJA_REQUIRE_FRAGMENTS=1 node tests/usd.mjs
       - name: Compile check of the add-in (stand-ins for the Autodesk API; the result is not usable in Navisworks)
-        run: dotnet build navisworks/src/BIMja.NavisworksBridge.csproj -p:NavisworksStubs=true -o navisworks/src/bin/Release/net48
+        run: |
+          # the three builds the installers try in turn: plain buttons only, the BIMja ribbon tab, and (last, the one installed below) the tab with the plain buttons hiding
+          dotnet build navisworks/src/BIMja.NavisworksBridge.csproj -p:NavisworksStubs=true -p:BimjaDefines=none -o "$RUNNER_TEMP/addin-plain"
+          dotnet build navisworks/src/BIMja.NavisworksBridge.csproj -p:NavisworksStubs=true -p:BimjaDefines=BIMJA_RIBBON -o "$RUNNER_TEMP/addin-tab"
+          dotnet build navisworks/src/BIMja.NavisworksBridge.csproj -p:NavisworksStubs=true -o navisworks/src/bin/Release/net48
+          grep -q BIMjaRibbon navisworks/src/bin/Release/net48/BIMja.RenderStudio.dll || { echo "the ribbon tab is not in the default build"; exit 1; }
+          if grep -q BIMjaRibbon "$RUNNER_TEMP/addin-plain/BIMja.RenderStudio.dll"; then echo "the plain build still has the ribbon tab"; exit 1; fi
+          test -f navisworks/src/bin/Release/net48/en-US/BIMjaRibbon.xaml && test -f navisworks/src/bin/Release/net48/Images/BIMjaExport_32.ico
+          python3 -c "import xml.dom.minidom as m; d = m.parse('navisworks/src/Ribbon/BIMjaRibbon.xaml'); ids = sorted(e.getAttribute('Id') for e in d.getElementsByTagName('local:NWRibbonButton')); assert ids == ['ID_BIMja_Connect', 'ID_BIMja_Export', 'ID_BIMja_Project', 'ID_BIMja_Send'], ids"
       - name: Install script dry run (copies the compile-check DLL into a temporary plug-ins folder)
         shell: pwsh
         run: |
           ./navisworks/install.ps1 -SkipBuild -AppDataRoot "$env:RUNNER_TEMP/plugins"
           $b = "$env:RUNNER_TEMP/plugins/Autodesk/ApplicationPlugins/BIMja.RenderStudio.bundle"
           if (-not (Test-Path "$b/Contents/v23/BIMja.RenderStudio.dll")) { throw "not installed" }
+          foreach ($f in "BIMjaRibbon.xaml", "en-US/BIMjaRibbon.xaml", "BIMjaConnect_32.ico", "Images/BIMjaProject_16.ico") { if (-not (Test-Path "$b/Contents/v23/$f")) { throw "the ribbon tab's file is not installed: $f" } }
           [xml]$x = Get-Content "$b/PackageContents.xml" -Raw
           $c = $x.ApplicationPackage.Components
           if ($c.RuntimeRequirements.SeriesMin -ne "Nw23" -or $c.ComponentEntry.AppType -ne "ManagedPlugin" -or $c.ComponentEntry.ModuleName -ne "./Contents/v23/BIMja.RenderStudio.dll") { throw "PackageContents.xml is wrong: $($x.OuterXml)" }
@@ -97,8 +106,12 @@ jobs:
         shell: cmd
         run: |
           cd /d "%RUNNER_TEMP%\x\bimja-render"
-          call INSTALL-NAVISWORKS-ADDIN.cmd -Compiler csc -Yes -NoPause -NavisworksDir "%RUNNER_TEMP%\Navisworks Manage 2026" -PluginsBase "%RUNNER_TEMP%\appdata" -ApiReferences "%RUNNER_TEMP%\stubs\AutodeskNavisworksStubs.dll"
-          if errorlevel 1 exit /b 1
+          call INSTALL-NAVISWORKS-ADDIN.cmd -Compiler csc -Yes -NoPause -NavisworksDir "%RUNNER_TEMP%\Navisworks Manage 2026" -PluginsBase "%RUNNER_TEMP%\appdata" -DataBase "%RUNNER_TEMP%\localdata" -ApiReferences "%RUNNER_TEMP%\stubs\AutodeskNavisworksStubs.dll" > "%RUNNER_TEMP%\first.log" 2>&1
+          set RC=%ERRORLEVEL%
+          type "%RUNNER_TEMP%\first.log"
+          if not "%RC%"=="0" exit /b 1
+          findstr /c:"trying a simpler build" "%RUNNER_TEMP%\first.log" >nul && (echo the build with the BIMja ribbon tab did not compile & exit /b 1)
+          exit /b 0
       - name: Check the installed add-in
         run: |
           $bundle = "$env:RUNNER_TEMP\appdata\Autodesk\ApplicationPlugins\BIMja.RenderStudio.bundle"
@@ -111,6 +124,14 @@ jobs:
           Write-Host "$($n.FullName), PE machine $machine"
           if ("$machine" -ne "Amd64") { throw "the add-in must be x64" }
           if (Get-Item $dll -Stream Zone.Identifier -ErrorAction SilentlyContinue) { throw "the downloaded mark was not removed" }
+          if ($n.Version.ToString() -ne "0.3.0.0") { throw "add-in version is $($n.Version)" }
+          $text = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($dll))
+          foreach ($t in "BIMjaRibbon", "FallbackState", "ID_BIMja_Export") { if (-not $text.Contains($t)) { throw "the installed add-in was built without the BIMja ribbon tab ($t)" } }
+          $v = "$bundle\Contents\v23"
+          foreach ($f in "BIMjaRibbon.xaml", "en-US\BIMjaRibbon.xaml", "BIMjaConnect_16.ico", "BIMjaExport_32.ico", "Images\BIMjaSend_32.ico", "Images\BIMjaProject_32.ico") { if (-not (Test-Path "$v\$f")) { throw "the ribbon tab's file is not installed: $f" } }
+          $note = Get-Content "$env:RUNNER_TEMP\localdata\BIMja\install.json" -Raw | ConvertFrom-Json
+          if ($note.root -ne "$env:RUNNER_TEMP\x\bimja-render" -or $note.version -ne "0.3.0") { throw "install.json is wrong: $($note | ConvertTo-Json -Compress)" }
+          if (-not (Test-Path (Join-Path $note.root "START-RENDERING-STUDIO.cmd"))) { throw "install.json does not point at the folder with the studio" }
           if (Get-Item "$env:RUNNER_TEMP\x\bimja-render\navisworks\src\Core\BimjaWriter.cs" -Stream Zone.Identifier -ErrorAction SilentlyContinue) { throw "source files still marked" }
       - name: CHECK-NAVISWORKS-ADDIN.cmd reports the install (Navisworks not running here)
         run: |
@@ -128,11 +149,16 @@ jobs:
             New-Item -ItemType Directory -Force $d | Out-Null; Set-Content "$d\BIMja.NavisworksBridge.dll" "old"
           }
           Set-Content "$old\ApplicationPlugins\Other.Vendor.bundle\Contents\Other.dll" "theirs"
+          # stand-ins for the earlier rendering add-in: recognised by its two button names inside its files (as attribute text, and as strings in code)
+          New-Item -ItemType Directory -Force "$old\Plugins\Legacy.Studio\en-US", "$old\ApplicationPlugins\Legacy.Viz.bundle\Contents" | Out-Null
+          [IO.File]::WriteAllBytes("$old\Plugins\Legacy.Studio\Legacy.Studio.dll", [byte[]](0x4d, 0x5a) + (New-Object byte[] 200) + [Text.Encoding]::UTF8.GetBytes("Export to Rendering Studio") + (New-Object byte[] 200))
+          Set-Content "$old\Plugins\Legacy.Studio\en-US\Legacy.xaml" "layout"
+          [IO.File]::WriteAllBytes("$old\ApplicationPlugins\Legacy.Viz.bundle\Contents\Viz.dll", [byte[]](0x4d, 0x5a) + (New-Object byte[] 200) + [Text.Encoding]::Unicode.GetBytes("Open Rendering Studio") + (New-Object byte[] 200))
       - name: Run it again (cached compiler, replaces the add-in, removes the older copies), then uninstall
         shell: cmd
         run: |
           cd /d "%RUNNER_TEMP%\x\bimja-render"
-          call INSTALL-NAVISWORKS-ADDIN.cmd -Compiler csc -NoPause -NavisworksDir "%RUNNER_TEMP%\Navisworks Manage 2026" -PluginsBase "%RUNNER_TEMP%\appdata" -ApiReferences "%RUNNER_TEMP%\stubs\AutodeskNavisworksStubs.dll" -SearchRoots "%RUNNER_TEMP%\oldplugins" > "%RUNNER_TEMP%\again.log" 2>&1
+          call INSTALL-NAVISWORKS-ADDIN.cmd -Compiler csc -NoPause -NavisworksDir "%RUNNER_TEMP%\Navisworks Manage 2026" -PluginsBase "%RUNNER_TEMP%\appdata" -DataBase "%RUNNER_TEMP%\localdata" -ApiReferences "%RUNNER_TEMP%\stubs\AutodeskNavisworksStubs.dll" -SearchRoots "%RUNNER_TEMP%\oldplugins" > "%RUNNER_TEMP%\again.log" 2>&1
           set RC=%ERRORLEVEL%
           type "%RUNNER_TEMP%\again.log"
           if not "%RC%"=="0" exit /b 1
@@ -142,6 +168,11 @@ jobs:
           if not exist "%RUNNER_TEMP%\oldplugins\ApplicationPlugins\Other.Vendor.bundle\Contents\BIMja.NavisworksBridge.dll" (echo a copy inside another add-in was deleted & exit /b 1)
           findstr /c:"ATTENTION: an older copy" "%RUNNER_TEMP%\again.log" >nul || (echo the copy left in place was not reported & exit /b 1)
           if exist "%RUNNER_TEMP%\appdata\Autodesk Navisworks Manage 2026\Plugins\BIMja.NavisworksBridge" (echo the earlier install location was not cleaned & exit /b 1)
+          if exist "%RUNNER_TEMP%\oldplugins\Plugins\Legacy.Studio" (echo the earlier rendering add-in was not moved out & exit /b 1)
+          if exist "%RUNNER_TEMP%\oldplugins\ApplicationPlugins\Legacy.Viz.bundle" (echo the earlier rendering add-in bundle was not moved out & exit /b 1)
+          dir /s /b "%RUNNER_TEMP%\localdata\BIMja\removed-addins" | findstr /c:"Legacy.Studio\en-US\Legacy.xaml" >nul || (echo the moved add-in is not in the removed-addins folder & exit /b 1)
+          dir /s /b "%RUNNER_TEMP%\localdata\BIMja\removed-addins" | findstr /c:"Legacy.Viz.bundle\Contents\Viz.dll" >nul || (echo the moved bundle is not in the removed-addins folder & exit /b 1)
+          findstr /c:"The earlier rendering add-in was moved out of Navisworks" "%RUNNER_TEMP%\again.log" >nul || (echo the move was not reported & exit /b 1)
           if not exist "%RUNNER_TEMP%\appdata\Autodesk\ApplicationPlugins\BIMja.RenderStudio.bundle\Contents\v23\BIMja.RenderStudio.dll" (echo the new add-in is missing & exit /b 1)
           if not exist "%RUNNER_TEMP%\appdata\Autodesk\ApplicationPlugins\BIMja.RenderStudio.bundle\PackageContents.xml" (echo PackageContents.xml is missing & exit /b 1)
           call UNINSTALL-NAVISWORKS-ADDIN.cmd -NoPause -PluginsBase "%RUNNER_TEMP%\appdata"
