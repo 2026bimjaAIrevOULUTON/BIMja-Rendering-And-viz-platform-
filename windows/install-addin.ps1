@@ -78,7 +78,7 @@ $AppData = if ($PluginsBase) { $PluginsBase } else { $env:APPDATA }
 if (-not $AppData) { throw "APPDATA is not set." }
 # %LOCALAPPDATA%\BIMja: where the add-in and the studio keep their notes. Tests pass -DataBase; a test run without it writes nothing there.
 $DataDir = if ($DataBase) { Join-Path $DataBase "BIMja" } elseif (-not $PluginsBase -and $env:LOCALAPPDATA) { Join-Path $env:LOCALAPPDATA "BIMja" } else { $null }
-$AddinVersion = "0.3.1"
+$AddinVersion = "0.3.2"
 
 Step "BIMja add-in for Navisworks ($(if ($Uninstall) { 'uninstall' } else { 'install' }))"
 Say "Folder: $Root"

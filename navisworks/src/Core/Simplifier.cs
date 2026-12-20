@@ -41,6 +41,9 @@ namespace BIMja.NavisworksBridge.Core
             return o;
         }
 
+        /// <summary>Is an item of this box (model frame, metres) too small to keep? Needs no geometry, so it is asked before reading it.</summary>
+        public bool TooSmall(double[] boxM) => MinSizeM > 0 && boxM != null && Simplifier.Size(boxM) < MinSizeM;
+
         public Dictionary<string, object> Describe() => new Dictionary<string, object>
         {
             ["preset"] = Preset, ["instances"] = Instances, ["min_size_m"] = MinSizeM, ["detail_m"] = DetailM,
@@ -72,7 +75,7 @@ namespace BIMja.NavisworksBridge.Core
         public SimplifyOptions Options => _o;
 
         /// <summary>Is an item of this box (model frame, metres: minX, minY, minZ, maxX, maxY, maxZ) too small to keep? Cheap test before reading geometry.</summary>
-        public bool TooSmall(double[] boxM) => _o.MinSizeM > 0 && boxM != null && Size(boxM) < _o.MinSizeM;
+        public bool TooSmall(double[] boxM) => _o.TooSmall(boxM);
         public static double Size(double[] b) => Math.Max(b[3] - b[0], Math.Max(b[4] - b[1], b[5] - b[2]));
 
         /// <summary>Count an item left out before its geometry was read.</summary>

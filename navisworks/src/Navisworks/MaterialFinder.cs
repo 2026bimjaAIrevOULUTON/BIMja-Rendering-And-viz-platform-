@@ -64,7 +64,8 @@ namespace BIMja.NavisworksBridge.Navisworks
             return false;
         }
 
-        string AssignedName(ModelItem node)
+        /// <summary>The Autodesk material on this node itself (not above it), or null.</summary>
+        internal string AssignedName(ModelItem node)
         {
             if (_nodes != null && (_nodes.Count == 0 || (_lookup && !_nodes.Contains(node)))) return null;
             if (!_names.TryGetValue(node, out var n)) _names[node] = n = Prop(node, Assigned, "Name") ?? "";

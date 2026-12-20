@@ -211,6 +211,27 @@ For agents nothing changed: `navisworks_send_scene` exports the selection to `<p
 | `GET /api/export/status?request_id=` | `running`, `done` (with `result`), `failed` (with `error`) or `cancelled`. Without an id: the running or last export. 404 for an id it has no record of. |
 | `POST /api/export/cancel` | Body `{request_id}`: the running export stops at its next item |
 
+### Export speed
+
+Reading a model out of Navisworks is the slow part of an export: everything goes through Navisworks' API on its main thread, one call at a time. Since 0.3.2 the export makes far fewer calls and does the rest of the work elsewhere:
+
+- **One walk down the selection tree** (`navisworks/src/Navisworks/TreeWalk.cs`). Before, every item asked Navisworks for its ancestors about four times (is something above it hidden, which model file, which branch carries its Autodesk material, its tree path). Now the tree is walked once from the top and those answers are carried down, so every branch is asked once. A hidden branch is not walked at all. What Navisworks says about one item (id, colour, transparency, box) is read once and used for both the "what changed" check of Send / Update and the export. *Sync from Navisworks* uses the same walk.
+- **A part that repeats is read once** (`navisworks/src/Core/SharedGeometry.cs`). For an item whose geometry is shared (the same bolt, rack or fitting placed many times), Navisworks lists the fragments of every copy. The first copy is read; its triangles are kept with the matrices of the other copies, and those are placed from memory when they come up. Each item placed this way is checked against Navisworks' own bounding box for it, and read itself when the two differ by more than 2 %. At most 12 million triangles are kept at a time.
+- **Corners are read in one step** (`navisworks/src/Core/ComNumbers.cs`): a triangle corner comes as a COM array, which was read number by number.
+- **A writer thread** (`navisworks/src/Core/ExportPipeline.cs`). Welding, instancing, simplifying, compressing and writing the file need no Navisworks, so they run on a second thread while the main thread keeps reading. Items are written in the order they were read, so the file is the same. `BIMJA_EXPORT_SINGLE=1` (an environment variable, set before Navisworks starts) puts everything back on one thread.
+- **The .bimja writer** packs and compresses its pages on several threads and reads meshes back from its temporary file without refilling a large buffer for each one.
+
+Measured without Navisworks (`navisworks/tests`, .NET 8, a 4-core Linux machine; the add-in itself runs on .NET Framework 4.8, so take these as proportions):
+
+| What | Before | Now |
+|---|---|---|
+| Reading the corners of 5 million triangles out of COM-style arrays | 1.97 s | 0.15 s |
+| Saving a .bimja of 10,000 meshes, 5 million triangles | 3.7 s | 1.0 s |
+| Calls into the tree for 2,316 items of an invented federated model (items, model file, material, tree path) | 83,419 | 7,452 |
+| 200 copies of one part: geometry reads, fragments looked at | 420 and 80,020 | 24 and 820 |
+
+None of this was timed in Navisworks itself. So the export says where its own time went: the message at the end has a line like `Time: 48 s (geometry from Navisworks 31 s, properties 9 s, ...)`, the result of `POST /api/export` has `timing` (seconds per stage: selection tree, finding materials, what changed, properties, geometry from Navisworks, waiting for the writer, welding, instances and simplifying, writing the file, total) and `repeated_parts` (parts read once, copies not read again). The stages on the writer thread overlap the reading, so they add up to more than the total.
+
 ### Connection, timeouts and retries
 
 A large export holds Navisworks' main thread for minutes, so a client can time out, or lose the connection, while the export carries on. The rules below make sure a caller can always find out what happened, and that one request never exports twice.
@@ -307,6 +328,7 @@ Tested in CI and on Linux:
 - The add-in's non-Autodesk code (JSON, matrix handling, mesh welding, GLB writer, file rules, the local API and its security checks, export request ids, cancel and status while an export holds the server) runs in `navisworks/tests` with .NET 8.
 - The Node client's transport (error codes, stale bridge file, busy heartbeat, reconcile after a timeout or dropped connection, one export per request id) runs against a stand-in bridge in `tests/navisworks-transport.mjs`.
 - The whole add-in compiles against stand-in Autodesk types (`navisworks/check/`, compile check only).
+- The add-in's tree walk, material finder and geometry read run on an invented model built from those stand-in types (`navisworks/tests/WalkTests.cs`): the same items in the same order, the same model file, material and tree path as the way they were found before, and a repeated part read once with the same meshes as when every copy is read.
 - A GLB written by the C# code is read correctly by Node.
 - Navisworks-style exports convert to scene, IFC and Fragments; viz edits apply; render jobs pass the job checks.
 - Blender rendered a viz state with a section box and material overrides, and a walkthrough MP4 from converted viewpoints.
@@ -319,6 +341,7 @@ Not tested yet:
 - `studio/fragments.html` in a browser. Its imports were checked against the published packages, but no browser has opened it yet.
 - The online Studio on GitHub Pages: its deploy fails until Pages is turned on for the repo (Settings → Pages → Source: GitHub Actions).
 - Very large models from a real Navisworks file. The streaming path was measured with the public Schependomlaan sample repeated up to 44 million triangles (see [Heavy models](#heavy-models)), not with a real federated NWD, and the parts have not been opened in a browser yet.
+- The export speed-ups of 0.3.2 in Navisworks itself (see [Export speed](#export-speed)): they were checked against the old way of working on an invented model made of stand-in types, which says the results are the same and the calls are fewer, not how many seconds a real model saves. In particular, that Navisworks lists the fragments of every copy of a shared part in the same order for each copy is assumed; an item for which that does not hold fails its bounding-box check and is read itself.
 - Simplify on a real Navisworks file. It was measured on an invented data centre of 302 million triangles (see [Scale test](#scale-test)), not on a real NWD.
 
 ## Licences and third-party terms
