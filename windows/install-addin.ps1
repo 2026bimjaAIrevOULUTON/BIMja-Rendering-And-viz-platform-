@@ -230,4 +230,7 @@ Say "  1. Start Navisworks and open your model. The buttons are on the 'Tool add
 Say "  2. Select what to export (or nothing for the whole model), press BIMja: Export .bimja, and choose"
 Say "     Yes = one file per loaded model (batches) or No = one file for everything."
 Say "  3. Double-click START-RENDERING-STUDIO.cmd in this folder and open the .bimja files in the studio."
+Say ""
+Say "The 'Tool add-ins' tab is at the right end of the Navisworks ribbon; there is no separate BIMja tab."
+Say "If the buttons are not there, keep Navisworks open and double-click CHECK-NAVISWORKS-ADDIN.cmd."
 Done 0

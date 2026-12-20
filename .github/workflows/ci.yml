@@ -104,6 +104,14 @@ jobs:
           if ("$machine" -ne "Amd64") { throw "the add-in must be x64" }
           if (Get-Item $dll -Stream Zone.Identifier -ErrorAction SilentlyContinue) { throw "the downloaded mark was not removed" }
           if (Get-Item "$env:RUNNER_TEMP\x\bimja-render\navisworks\src\Core\BimjaWriter.cs" -Stream Zone.Identifier -ErrorAction SilentlyContinue) { throw "source files still marked" }
+      - name: CHECK-NAVISWORKS-ADDIN.cmd reports the install (Navisworks not running here)
+        run: |
+          $root = "$env:RUNNER_TEMP\x\bimja-render"
+          $out = & cmd /c "`"$root\CHECK-NAVISWORKS-ADDIN.cmd`" -NoPause -PluginsBase `"$env:RUNNER_TEMP\appdata`" -DataBase `"$env:RUNNER_TEMP\localdata`"" 2>&1 | Out-String
+          Write-Host $out
+          if ($LASTEXITCODE -ne 0) { throw "the check failed with exit code $LASTEXITCODE" }
+          if ($out -notmatch "Installed:\s+yes, for Navisworks Manage 2026") { throw "the check did not find the installed add-in" }
+          if ($out -notmatch "Start Navisworks, open a model") { throw "the check should say Navisworks is not running" }
       - name: Run it again (cached compiler, replaces the add-in), then uninstall
         shell: cmd
         run: |

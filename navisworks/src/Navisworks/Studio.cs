@@ -260,7 +260,7 @@ namespace BIMja.NavisworksBridge.Navisworks
         {
             var doc = Doc; var code = ViewpointWriteRequest.ConfirmCode(documentKey, body); var summary = q.Summary();
             var root = doc.SelectionSets.RootItem;
-            var folder = root.Children.Cast<SavedItem>().OfType<GroupItem>().FirstOrDefault(c => !(c is SelectionSet) && c.DisplayName == q.Folder);
+            var folder = root.Children.Cast<SavedItem>().OfType<GroupItem>().FirstOrDefault(c => c.DisplayName == q.Folder);
             var clashes = folder == null ? new List<string>() : folder.Children.Cast<SavedItem>().Where(c => q.Sets.Any(x => x.Name == c.DisplayName)).Select(c => c.DisplayName).ToList();
             var counts = new List<object>(); var warnings = new List<string>();
             foreach (var s in q.Sets)
@@ -287,7 +287,7 @@ namespace BIMja.NavisworksBridge.Navisworks
                 if (folder == null)
                 {
                     doc.SelectionSets.AddCopy(root, new FolderItem { DisplayName = q.Folder });
-                    folder = root.Children.Cast<SavedItem>().OfType<GroupItem>().LastOrDefault(c => !(c is SelectionSet) && c.DisplayName == q.Folder) ?? throw new BridgeException(500, "Navisworks did not keep the folder in the Sets window");
+                    folder = root.Children.Cast<SavedItem>().OfType<GroupItem>().LastOrDefault(c => c.DisplayName == q.Folder) ?? throw new BridgeException(500, "Navisworks did not keep the folder in the Sets window");
                 }
                 foreach (var s in q.Sets)
                 {
