@@ -1,0 +1,43 @@
+{
+  "format": "bimja-handover-manifest",
+  "version": 1,
+  "note": "Exactly which files to copy into your host app, by group. copy-to-host.ps1 reads this list. Paths keep their place under the destination folder, so relative imports keep working.",
+  "groups": [
+    {
+      "name": "studio",
+      "purpose": "The rendering studio page and its scripts (browser). Opens .bimja, streams detail, draws the overview.",
+      "files": [
+        { "path": "studio/render.html", "role": "the page" },
+        { "path": "studio/render.css", "role": "its layout" },
+        { "path": "studio/studio.css", "role": "shared colours and controls" },
+        { "path": "studio/lib/render-studio.js", "role": "the studio: scene, sun and sky, navigation, picking, library" },
+        { "path": "studio/lib/bimja-runtime.js", "role": "streaming: overview first, detail by cells, the no-empty-areas swap" },
+        { "path": "studio/lib/bimja-worker.js", "role": "decodes cells in a Web Worker" },
+        { "path": "studio/lib/bimja-decode.js", "role": "the .bimja reader (shared with Node)" },
+        { "path": "studio/lib/bimja-plan.js", "role": "which cells to hold in detail; the sun position" },
+        { "path": "studio/samples/pavilion.bimja", "role": "a small invented model for the acceptance checks" }
+      ]
+    },
+    {
+      "name": "server",
+      "purpose": "Node pieces for a host app that serves the studio itself (mounted under a path).",
+      "files": [
+        { "path": "src/bimja-host-routes.js", "role": "one handler: studio files, three.js, the library and range reads" },
+        { "path": "src/bimja-library.js", "role": "lists .bimja files in the allowed folders, by opaque id" },
+        { "path": "src/bimja.js", "role": "the .bimja writer and reader (used by the library to recognise files; also compiles)" }
+      ]
+    },
+    {
+      "name": "addin",
+      "purpose": "Only for a host that already has its own Navisworks add-in and wants the .bimja writer inside it. Otherwise install BIMja's add-in as it is (navisworks/install.ps1): it is a separate plug-in and does not touch other add-ins.",
+      "files": [
+        { "path": "navisworks/src/Core/BimjaWriter.cs", "role": ".bimja writer (cells, pages, overview)" },
+        { "path": "navisworks/src/Core/Simplifier.cs", "role": "instances, small parts, detail; writes to any ISceneSink" },
+        { "path": "navisworks/src/Core/GlbWriter.cs", "role": "ItemMesh and colour helpers the writer uses" },
+        { "path": "navisworks/src/Core/MeshBuilder.cs", "role": "turns Navisworks fragments into welded meshes" },
+        { "path": "navisworks/src/Core/Json.cs", "role": "JSON writer with no dependencies" },
+        { "path": "navisworks/src/Navisworks/Geometry.cs", "role": "reads an item's triangles from Navisworks (COM API)" }
+      ]
+    }
+  ]
+}

@@ -20,6 +20,10 @@ const help = `bimja-render — BIMja Render & Viz platform
   import <model.ifc|model.usd*> [--project dir] [--name n] [--no-fragments] [--no-auto] [--simplify none|light|strong|auto] [--no-instances]   IFC or OpenUSD -> viz project: scene, Fragments, auto walkthroughs, dressing
   import <a.glb> [b.glb ...] [--project dir] [--name n] [--add] [--materials model|presentation]   GLB / glTF (Unreal after Datasmith, Twinmotion, Blender) -> viz project; several files federate; --add adds to the project's GLBs
   gltf inspect <model.glb|model.gltf>   what a GLB holds and whether it can be used: elements, triangles, instancing, merged meshes, textures, cameras, fixes
+  bimja compile <export-folder|project|scene.json|a.glb ...> -o out.bimja [--batch-each] [--cell-triangles n] [--overview-triangles n]   existing work -> .bimja for the rendering studio
+  bimja inspect <file.bimja>   what a .bimja holds (batch, triangles, cells, overview, viewpoints)
+  bimja list                   .bimja files on this PC the studio can open (projects, the add-in's export folder, BIMJA_FILES)
+  studio [--port 7788]         the local rendering studio (render.html) with the link to open; same as serve, opens the studio page
   usd status | usd convert <model.usd*> <out-dir> [--simplify ...]   OpenUSD support (Python + usd-core) and USD -> export folder
   viz update <project> --from <model.ifc|model.usd*|model.glb|export-folder|scene.json> [--fragments|--no-fragments] [--materials ...]   create or update a viz project
   viz show <project>         what is in a viz project and its edits (materials, viewpoints, paths, section box, states)
@@ -59,6 +63,14 @@ else if (cmd === "import" && arg && /\.(glb|gltf)$/i.test(arg)) { const viz = aw
   const files = [arg]; for (const r of rest) { if (r.startsWith("--")) break; files.push(r); } // the files come first, then the options
   const dir = opt("--project", join(process.env.BIMJA_PROJECTS || "projects", basename(arg).replace(/\.(glb|gltf)$/i, "").replace(/[^\w.-]+/g, "-")));
   out(await viz.updateProject(dir, files, { name: opt("--name"), add: rest.includes("--add"), materials: opt("--materials"), fragments: rest.includes("--no-fragments") ? false : undefined, auto: rest.includes("--no-auto") ? false : undefined })); }
+else if (cmd === "bimja" && arg === "compile" && rest[0]) { const { compileBimja } = await import("../src/bimja-compile.js"); const files = []; for (const r of rest) { if (r.startsWith("-")) break; files.push(r); }
+  const num = (k) => (opt(k) ? Number(opt(k)) : undefined); out(compileBimja(files, opt("-o", opt("--out")), { batch_each: rest.includes("--batch-each"), ...(num("--cell-triangles") ? { cell_triangles: num("--cell-triangles") } : {}), ...(num("--overview-triangles") ? { overview_triangles: num("--overview-triangles") } : {}) })); }
+else if (cmd === "bimja" && arg === "inspect" && rest[0]) { const { inspectBimja } = await import("../src/bimja.js"); out(await inspectBimja(rest[0])); }
+else if (cmd === "bimja" && arg === "list") { const { listBimja, bimjaRoots } = await import("../src/bimja-library.js"); out(listBimja(bimjaRoots({ projectsRoot: process.env.BIMJA_PROJECTS || "projects" }))); }
+else if (cmd === "studio") { const { createAgent } = await import("../src/agent.js"); const a = createAgent({ port: +(opt("--port", 7788)), state: true }); const link = await a.listen(); const page = link.replace("/#", "/render.html#");
+  console.log(`BIMja Rendering Studio: ${page}\n(open it in Chrome or Edge on this PC; the token in the link protects the local API) Stop with Ctrl+C.`);
+  if (!process.argv.includes("--no-open")) { const { openBrowser } = await import("../src/studio.js"); openBrowser(page); }
+  for (const sig of ["SIGINT", "SIGTERM"]) process.once(sig, () => process.exit(0)); }
 else if (cmd === "gltf" && arg === "inspect" && rest[0]) { const { inspectGltf } = await import("../src/gltf-import.js"); out(inspectGltf(rest[0])); }
 else if (cmd === "import" && arg) { const viz = await import("../src/viz.js"); const { basename } = await import("node:path"); const flag = (k) => rest.includes(k);
   const dir = opt("--project", join(process.env.BIMJA_PROJECTS || "projects", basename(arg).replace(/\.(ifc|usd|usda|usdc|usdz)$/i, "").replace(/[^\w.-]+/g, "-")));

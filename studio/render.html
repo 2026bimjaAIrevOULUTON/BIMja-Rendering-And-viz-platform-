@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>BIMja Rendering Studio</title>
+<meta name="description" content="The local BIMja rendering studio: open .bimja files from Navisworks (whole or in batches), move through very large models in real time, set materials, sun, sky and cameras, and render stills and walkthrough videos on this PC. No AI and no internet needed.">
+<link rel="stylesheet" href="studio.css">
+<link rel="stylesheet" href="render.css">
+<!-- three.js from this PC (node_modules, after npm install) or, if it is not installed, the same version from the CDN: see src/agent.js /vendor/three/ -->
+<script type="importmap">{"imports":{"three":"./vendor/three/build/three.module.js","three/addons/":"./vendor/three/examples/jsm/"}}</script>
+</head>
+<body class="rs">
+<header class="top">
+  <div class="brand"><strong>BIMja</strong> Rendering Studio</div>
+  <label class="btn file" title="Open one or more .bimja files from this PC. Batches of one export (one file per model) open together, in place.">Open .bimja<input type="file" id="open" accept=".bimja" multiple hidden></label>
+  <button class="btn quiet" id="libraryBtn" title=".bimja files in the projects folder and the Navisworks add-in's export folder on this PC">Library</button>
+  <div class="project" id="title">No model open</div>
+  <a class="btn quiet" href="./" title="The Blender studio">Studio</a>
+</header>
+<main class="rs-main">
+  <aside class="rs-left" id="left">
+    <section>
+      <h2>Models</h2>
+      <div id="models" class="list"><p class="hint">Open .bimja files, or pick them in the Library. Export them from Navisworks with <b>BIMja: Export .bimja</b>.</p></div>
+    </section>
+    <section>
+      <h2>Views</h2>
+      <div class="row wrap"><select id="mode" title="Navigation"><option value="orbit">Orbit</option><option value="fly">Fly</option><option value="walk">Walk (eye height)</option></select></div>
+      <div id="viewpoints" class="list"></div>
+      <div class="row"><button class="btn small" id="frameAll">Whole model</button><button class="btn small" id="saveView">Save view</button></div>
+    </section>
+    <section>
+      <h2>Sun and sky</h2>
+      <label>Time of day <output id="timeOut"></output></label><input type="range" id="time" min="5" max="20" step="0.05" value="10.5">
+      <label>Date <output id="dateOut"></output></label><input type="range" id="day" min="1" max="365" step="1" value="172">
+      <div class="row"><label class="grow">Latitude<input type="number" id="lat" value="28.6" step="0.1" min="-89" max="89"></label><label class="grow">North (°)<input type="number" id="north" value="0" step="1"></label></div>
+      <label>Look</label><select id="quality"><option value="high">High: shadows and ambient occlusion</option><option value="medium">Medium: shadows</option><option value="fast">Fast: very heavy models</option></select>
+    </section>
+    <section>
+      <h2>Detail</h2>
+      <label>Triangles in full detail <output id="budgetOut"></output></label><input type="range" id="budget" min="2" max="80" step="1" value="15">
+      <p class="hint">The overview is always drawn; detail fills in near the camera within this budget. Lower it on a laptop.</p>
+    </section>
+  </aside>
+  <div class="rs-view"><canvas id="view"></canvas><pre id="hud">no model</pre><p id="info" class="rs-info"></p></div>
+  <aside class="rs-right" id="right">
+    <section id="propsBox"><h2>Selected element</h2><div id="props"><p class="hint">Click an element (in detail) to see its properties.</p></div></section>
+  </aside>
+</main>
+<dialog id="library" class="rs-dialog"><h2>.bimja files on this PC</h2><div id="libList" class="list"></div><p class="hint" id="libRoots"></p>
+  <div class="row end"><button class="btn quiet" id="libClose">Close</button><button class="btn" id="libOpen">Open selected</button></div></dialog>
+<script type="module" src="lib/render-studio.js"></script>
+</body>
+</html>

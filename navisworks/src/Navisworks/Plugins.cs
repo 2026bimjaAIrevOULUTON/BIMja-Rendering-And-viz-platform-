@@ -5,6 +5,8 @@
 //    folder, and copies the agent setup to the clipboard.
 //  - Tool add-ins tab, "BIMja: Send / Update scene": exports the selection into the project's source folder and runs BIMja
 //    Render's converter, so the project's scene.json and model.frag are replaced while the viz edits (viz.json) stay.
+//  - Tool add-ins tab, "BIMja: Export .bimja": writes the selection as .bimja files (whole, or one per loaded model) for
+//    the local rendering studio (docs/BIMJA-FORMAT.md, docs/RENDER-STUDIO.md); no converter or agent is needed.
 //  - Tool add-ins tab, "BIMja: Render view" (Renderer.cs): renders the current view with Navisworks' Autodesk renderer.
 //  - Site facts (Site.cs) and writing saved viewpoints and animations (ViewpointWriter.cs) for automatic walkthroughs.
 // Plugin names have no dots: Navisworks builds each plugin's id as "<name>.<developer id>".
@@ -113,7 +115,8 @@ namespace BIMja.NavisworksBridge.Navisworks
                         var o = new ExportOptions { Name = Json.GetString(b, "name"), OutDir = Json.GetString(b, "out_dir"), ExactDir = Json.GetString(b, "dir"), IncludeHidden = Json.GetBool(b, "include_hidden"), Properties = props,
                             MaxTriangles = (long)Json.GetNumber(b, "max_triangles", 150000000), Simplify = Json.GetString(b, "simplify", "none"),
                             MinSizeM = b.ContainsKey("min_size_m") ? Json.GetNumber(b, "min_size_m", 0) : (double?)null, DetailM = b.ContainsKey("detail_m") ? Json.GetNumber(b, "detail_m", 0) : (double?)null,
-                            Instances = !b.ContainsKey("instances") || Json.GetBool(b, "instances") };
+                            Instances = !b.ContainsKey("instances") || Json.GetBool(b, "instances"),
+                            Format = Json.GetString(b, "format", "glb"), Batches = Json.GetString(b, "batches", "whole"), BatchMaxItems = (int)Json.GetNumber(b, "batch_max_items", 200000) };
                         return OnMain(() => Exporter.Export(o));
                     }
                 default:
@@ -155,6 +158,37 @@ namespace BIMja.NavisworksBridge.Navisworks
                 Clipboard.SetText("BIMja project: " + folder + Environment.NewLine + "MCP server for your agent (Claude, Codex, Cursor, Gemini, ...):" + Environment.NewLine + mcp);
                 MessageBox.Show($"Bridge: {Bridge.Status}\nProject folder: {folder}\nConverter: {(file == null ? "not found: set BIMJA_RENDER_CLI to bin\\bimja-render.mjs, or run npm link in the repo" : "found")}\n\n" +
                     "The project folder and the agent's MCP setup are on the clipboard. Next: select items and press \"BIMja: Send / Update scene\".", "BIMja Render");
+                return 0;
+            }
+            catch (Exception e) { MessageBox.Show(e.Message, "BIMja Render"); return 1; }
+        }
+    }
+
+    [Plugin("BIMjaExportBimja", "BIMJ", DisplayName = "BIMja: Export .bimja", ToolTip = "Export the selected items as .bimja files for the BIMja rendering studio (whole, or one file per loaded model)")]
+    [AddInPlugin(AddInLocation.AddIn)]
+    public sealed class ExportBimjaCommand : AddInPlugin
+    {
+        public override int Execute(params string[] parameters)
+        {
+            try
+            {
+                var ask = MessageBox.Show("Export the selection as .bimja for the BIMja rendering studio.\n\nYes: one file per loaded model (batches, opened together in the studio)\nNo: one file for the whole selection\nCancel: stop",
+                    "BIMja: Export .bimja", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question);
+                if (ask == DialogResult.Cancel) return 0;
+                string outDir;
+                using (var pick = new FolderBrowserDialog { Description = "Folder for the .bimja files (a new dated folder is made inside it)", ShowNewFolderButton = true,
+                    SelectedPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "BIMja", "navisworks-exports") })
+                {
+                    Directory.CreateDirectory(pick.SelectedPath);
+                    if (pick.ShowDialog() != DialogResult.OK) return 0;
+                    outDir = pick.SelectedPath;
+                }
+                var r = Exporter.Export(new ExportOptions { Format = "bimja", Batches = ask == DialogResult.Yes ? "models" : "whole", OutDir = outDir, Simplify = "auto" });
+                var files = (List<object>)r["files"]; var warnings = (List<object>)r["warnings"];
+                var list = string.Join("\n", files.Cast<Dictionary<string, object>>().Select(f => $"  {Path.GetFileName((string)f["file"])}: {f["items"]:N0} items, {f["triangles"]:N0} triangles"));
+                MessageBox.Show($"Wrote {files.Count} .bimja file(s) to\n{r["dir"]}\n\n{list}\n\nOpen them in the BIMja rendering studio (render.html): Open .bimja, and pick all files of the folder to see the batches together." +
+                    (warnings.Count > 0 ? "\n\nCheck: " + string.Join("\n", warnings.Take(8)) : ""), "BIMja Render");
+                try { Process.Start("explorer.exe", "\"" + r["dir"] + "\""); } catch (Exception) { }
                 return 0;
             }
             catch (Exception e) { MessageBox.Show(e.Message, "BIMja Render"); return 1; }

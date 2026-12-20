@@ -1,7 +1,8 @@
 // Scale test for the simplify step (MIT licence, see LICENSE). An invented data centre of about 300 million triangles,
 // fed item by item through the same Simplifier and GlbWriter the add-in's export uses, the way Navisworks hands items
 // over (world coordinates, metres, z up). No Navisworks and no real model involved.
-// Run: dotnet run -c Release --project navisworks/tests -- --scale <folder> [--racks 16800] [--simplify auto|none|light|strong]
+// Run: dotnet run -c Release --project navisworks/tests -- --scale <folder> [--racks 16800] [--simplify auto|none|light|strong] [--format glb|bimja]
+// --format bimja writes <folder>/model.bimja with the same BimjaWriter the "Export .bimja" button uses (cells, pages, overview).
 // Writes <folder>/model.glb, manifest.json and viewpoints.json, an export folder Node can import (bimja-render navisworks import).
 using System;
 using System.Collections.Generic;
@@ -65,17 +66,18 @@ static class ScaleTest
 
     public static int Run(string[] args)
     {
-        string dir = null, preset = "auto"; int racks = 16800;
-        for (int i = 0; i < args.Length; i++) { if (args[i] == "--scale") dir = args[++i]; else if (args[i] == "--racks") racks = int.Parse(args[++i]); else if (args[i] == "--simplify") preset = args[++i]; }
+        string dir = null, preset = "auto", format = "glb"; int racks = 16800;
+        for (int i = 0; i < args.Length; i++) { if (args[i] == "--scale") dir = args[++i]; else if (args[i] == "--racks") racks = int.Parse(args[++i]); else if (args[i] == "--simplify") preset = args[++i]; else if (args[i] == "--format") format = args[++i]; }
         Directory.CreateDirectory(dir); var sw = Stopwatch.StartNew();
         var rackShapes = new[] { Rack(0), Rack(1), Rack(2) }; var crahs = new[] { Crah(0), Crah(1) }; var gen = Genset(); var bolt = Bolt();
         const int perRow = 100; int rows = (racks + perRow - 1) / perRow; const int rowsPerHall = 36;
         int items = racks * 29 + rows * 2 + rows / 3 + 24; // racks, 28 small fixings each, trays, cooling units, generators
         var so = SimplifyOptions.From(preset, null, null, true, items);
         long placedIn = 0, smallPre = 0; int done = 0;
-        using (var glb = new GlbWriter(dir))
+        var bimja = format == "bimja";
+        using (var sink = bimja ? (IDisposable)new BimjaWriter(dir) : new GlbWriter(dir))
         {
-            var simp = new Simplifier(glb, so);
+            var simp = new Simplifier((ISceneSink)sink, so);
             void Item(string name, string id, string cat, Shape s, int turns, double x, double y, double z, double[] col)
             {
                 placedIn += s.Triangles; done++;
@@ -104,15 +106,18 @@ static class ScaleTest
             }
             for (int g = 0; g < 24; g++) Item($"Generator {g + 1}", $"gen-{g + 1}", "Electrical Equipment", gen, 0, 80 + (g % 2) * 16, g / 2 * 10.0, 0, grey);
             var report = simp.Report();
-            glb.Save(Path.Combine(dir, "model.glb"));
-            var t = sw.Elapsed.TotalSeconds; var bytes = new FileInfo(Path.Combine(dir, "model.glb")).Length;
+            Dictionary<string, object> bimjaStats = null;
+            if (bimja) bimjaStats = ((BimjaWriter)sink).Save(Path.Combine(dir, "model.bimja"), new Dictionary<string, object> { ["source"] = new Dictionary<string, object> { ["from"] = "navisworks", ["file"] = "invented-data-centre.nwd" }, ["simplify"] = simp.Report(),
+                ["viewpoints"] = new List<object> { new Dictionary<string, object> { ["name"] = "Hot Aisle", ["position"] = new object[] { -3.0, 1.5, 1.7 }, ["rotation"] = new object[] { 0.5, -0.5, -0.5, 0.5 }, ["fov_v_deg"] = 55.0 } } });
+            else ((GlbWriter)sink).Save(Path.Combine(dir, "model.glb"));
+            var t = sw.Elapsed.TotalSeconds; var bytes = new FileInfo(Path.Combine(dir, bimja ? "model.bimja" : "model.glb")).Length;
             var manifest = new Dictionary<string, object>
             {
                 ["format"] = "bimja-navisworks-export", ["version"] = 1, ["source"] = new Dictionary<string, object> { ["file"] = "invented-data-centre.nwd" },
                 ["units"] = new Dictionary<string, object> { ["source"] = "Meters", ["to_metres"] = 1 }, ["origin_offset_m"] = new[] { 0.0, 0, 0 },
                 ["items"] = simp.ItemsOut, ["triangles"] = simp.TrianglesPlaced, ["simplify"] = report, ["warnings"] = new List<object>(),
                 ["scale_test"] = new Dictionary<string, object> { ["racks"] = racks, ["items_in"] = done, ["triangles_in"] = placedIn, ["seconds"] = Math.Round(t, 1), ["glb_bytes"] = bytes,
-                    ["peak_memory_mb"] = Process.GetCurrentProcess().PeakWorkingSet64 / 1048576, ["plain_glb_estimate_bytes"] = placedIn * 19 }
+                    ["peak_memory_mb"] = Process.GetCurrentProcess().PeakWorkingSet64 / 1048576, ["plain_glb_estimate_bytes"] = placedIn * 19, ["format"] = format, ["bimja"] = bimjaStats }
             };
             File.WriteAllText(Path.Combine(dir, "manifest.json"), Json.Write(manifest));
             // cameras: down the first aisle, across a hall, and from above
