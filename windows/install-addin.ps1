@@ -37,7 +37,7 @@ $Root = Split-Path $PSScriptRoot -Parent
 $Name = "BIMja.NavisworksBridge"
 $RoslynVersion = "4.11.0"
 # SHA-512 of microsoft.net.compilers.toolset.4.11.0.nupkg as served by nuget.org (checked after every download).
-$RoslynSha512 = ""
+$RoslynSha512 = "af26e52b26f1e7f03bb6d3bdbc919814e45bc2e0d337d8e163cddb82743c3fdeefb12363c14f4bad0284d0d4aa723597ea3a09c923e566ea035b92d78a9f4203"
 $RoslynUrl = "https://www.nuget.org/api/v2/package/Microsoft.Net.Compilers.Toolset/$RoslynVersion"
 
 function Say($text) { Write-Host $text }
@@ -186,14 +186,14 @@ function Build-WithCsc($csc, $t, $outDir) {
     $info = Join-Path $outDir "AssemblyInfo.g.cs"
     Set-Content -LiteralPath $info -Encoding UTF8 -Value '[assembly: System.Reflection.AssemblyVersion("0.1.0.0")] [assembly: System.Reflection.AssemblyFileVersion("0.1.0.0")] [assembly: System.Reflection.AssemblyTitle("BIMja add-in for Navisworks")]'
     $dll = Join-Path $outDir "$Name.dll"
-    $rsp = @("/noconfig", "/nologo", "/target:library", "/platform:x64", "/langversion:9.0", "/optimize+", "/deterministic", "/debug:portable",
+    $rsp = @("/nologo", "/target:library", "/platform:x64", "/langversion:9.0", "/optimize+", "/deterministic", "/debug:portable",
         "/nowarn:1701,1702", "/lib:`"$fw`"", "/lib:`"$(Join-Path $fw 'WPF')`"", "/out:`"$dll`"")
     $rsp += $framework | ForEach-Object { "/r:$_" }
     $rsp += $api | ForEach-Object { "/r:`"$_`"" }
     $rsp += $info, $src | ForEach-Object { $_ } | ForEach-Object { "`"$_`"" }
     $rspFile = Join-Path $outDir "build.rsp"
     Set-Content -LiteralPath $rspFile -Encoding ASCII -Value $rsp
-    & $csc "@$rspFile" | Out-Host
+    & $csc /noconfig "@$rspFile" | Out-Host   # /noconfig only counts on the command line
     if ($LASTEXITCODE -ne 0) { throw "Compiling the add-in for Navisworks $($t.Product) $($t.Version) failed (messages above)." }
     return $dll
 }

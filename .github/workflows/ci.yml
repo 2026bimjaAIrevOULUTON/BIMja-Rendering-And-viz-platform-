@@ -98,8 +98,10 @@ jobs:
         run: |
           $dll = "$env:RUNNER_TEMP\appdata\Autodesk Navisworks Manage 2026\Plugins\BIMja.NavisworksBridge\BIMja.NavisworksBridge.dll"
           if (-not (Test-Path $dll)) { throw "not installed: $dll" }
-          $n = [Reflection.AssemblyName]::GetAssemblyName($dll); Write-Host "$($n.FullName) $($n.ProcessorArchitecture)"
-          if ("$($n.ProcessorArchitecture)" -ne "Amd64") { throw "the add-in must be x64" }
+          $n = [Reflection.AssemblyName]::GetAssemblyName($dll); $fs = [IO.File]::OpenRead($dll)
+          try { $machine = ([System.Reflection.PortableExecutable.PEReader]::new($fs)).PEHeaders.CoffHeader.Machine } finally { $fs.Dispose() }
+          Write-Host "$($n.FullName), PE machine $machine"
+          if ("$machine" -ne "Amd64") { throw "the add-in must be x64" }
           if (Get-Item $dll -Stream Zone.Identifier -ErrorAction SilentlyContinue) { throw "the downloaded mark was not removed" }
           if (Get-Item "$env:RUNNER_TEMP\x\bimja-render\navisworks\src\Core\BimjaWriter.cs" -Stream Zone.Identifier -ErrorAction SilentlyContinue) { throw "source files still marked" }
       - name: Run it again (cached compiler, replaces the add-in), then uninstall
