@@ -1,7 +1,7 @@
 # Says whether Navisworks has loaded the BIMja add-in, and where its buttons are. Changes nothing. MIT licence, see LICENSE.
 #
 # Normally started by double-clicking CHECK-NAVISWORKS-ADDIN.cmd at the top of the extracted folder, with Navisworks open.
-# It looks at: the installed DLL (%APPDATA%\Autodesk Navisworks <Product> <Version>\Plugins\BIMja.NavisworksBridge\),
+# It looks at: the installed bundle (%APPDATA%\Autodesk\ApplicationPlugins\BIMja.RenderStudio.bundle\),
 # whether Navisworks is running, the add-in's load log and bridge file in %LOCALAPPDATA%\BIMja, and whether the add-in
 # answers on this PC (GET /api/ping, which needs no token). The token is never read out or printed.
 param(
@@ -11,7 +11,7 @@ param(
     [string]$DataBase
 )
 $ErrorActionPreference = "Stop"
-$Name = "BIMja.NavisworksBridge"
+$Name = "BIMja.RenderStudio"
 function Say($text) { Write-Host $text }
 function Step($text) { Write-Host ""; Write-Host "== $text" -ForegroundColor Cyan }
 function Done($code) {
@@ -28,10 +28,12 @@ $data = Join-Path $local "BIMja"
 Step "BIMja add-in for Navisworks (check)"
 
 # 1. Installed?
-$installed = @(Get-ChildItem -LiteralPath $appData -Directory -Filter "Autodesk Navisworks *" -ErrorAction SilentlyContinue | ForEach-Object {
-    $dll = Join-Path $_.FullName "Plugins\$Name\$Name.dll"
-    if (Test-Path -LiteralPath $dll) { [pscustomobject]@{ For = $_.Name -replace '^Autodesk ', ''; Dll = Get-Item -LiteralPath $dll } }
+$bundle = Join-Path $appData "Autodesk\ApplicationPlugins\$Name.bundle"
+$installed = @(Get-ChildItem -LiteralPath (Join-Path $bundle "Contents") -Directory -Filter "v*" -ErrorAction SilentlyContinue | ForEach-Object {
+    $dll = Join-Path $_.FullName "$Name.dll"
+    if ((Test-Path -LiteralPath $dll) -and $_.Name -match '^v(\d+)$') { [pscustomobject]@{ For = "Navisworks $([int]$Matches[1] + 2003)"; Dll = Get-Item -LiteralPath $dll } }
 })
+if ($installed.Count -gt 0 -and -not (Test-Path -LiteralPath (Join-Path $bundle "PackageContents.xml"))) { Say "Installed:  the bundle has no PackageContents.xml; run INSTALL-NAVISWORKS-ADDIN.cmd again."; $installed = @() }
 if ($installed.Count -eq 0) { Say "Installed:  no. Close Navisworks and double-click INSTALL-NAVISWORKS-ADDIN.cmd first." }
 else { foreach ($i in $installed) { Say ("Installed:  yes, for {0} (built {1:yyyy-MM-dd HH:mm})" -f $i.For, $i.Dll.LastWriteTime) } }
 
@@ -50,7 +52,9 @@ foreach ($f in $loadedFrom) { Say ("In use:     {0} (built {1:yyyy-MM-dd HH:mm})
 # Other copies on disk, loaded or not
 $places = @()
 if ($env:ProgramFiles) { $places += Get-ChildItem -LiteralPath (Join-Path $env:ProgramFiles "Autodesk") -Directory -Filter "Navisworks *" -ErrorAction SilentlyContinue | ForEach-Object { Join-Path $_.FullName "Plugins" } }
-if (-not $PluginsBase) { foreach ($b in $env:APPDATA, $env:ProgramData, $env:ProgramFiles) { if ($b) { $places += Join-Path $b "Autodesk\ApplicationPlugins" } } }
+if (-not $PluginsBase) { foreach ($b in $env:ProgramData, $env:ProgramFiles) { if ($b) { $places += Join-Path $b "Autodesk\ApplicationPlugins" } } }
+$places += Join-Path $appData "Autodesk\ApplicationPlugins"
+$places += Get-ChildItem -LiteralPath $appData -Directory -Filter "Autodesk Navisworks *" -ErrorAction SilentlyContinue | ForEach-Object { Join-Path $_.FullName "Plugins" }
 $copies = @()
 foreach ($pl in $places) { if (Test-Path -LiteralPath $pl) { $copies += @(Get-ChildItem -LiteralPath $pl -Recurse -Filter "BIMja*.dll" -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName }) } }
 $copies = @($copies | Where-Object { $expected -notcontains $_ } | Sort-Object -Unique)

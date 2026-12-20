@@ -62,9 +62,14 @@ jobs:
       - name: Install script dry run (copies the compile-check DLL into a temporary plug-ins folder)
         shell: pwsh
         run: |
-          ./navisworks/install.ps1 -SkipBuild -PluginsRoot "$env:RUNNER_TEMP/plugins"
-          if (-not (Test-Path "$env:RUNNER_TEMP/plugins/BIMja.NavisworksBridge/BIMja.NavisworksBridge.dll")) { throw "not installed" }
-          ./navisworks/install.ps1 -Uninstall -PluginsRoot "$env:RUNNER_TEMP/plugins"
+          ./navisworks/install.ps1 -SkipBuild -AppDataRoot "$env:RUNNER_TEMP/plugins"
+          $b = "$env:RUNNER_TEMP/plugins/Autodesk/ApplicationPlugins/BIMja.RenderStudio.bundle"
+          if (-not (Test-Path "$b/Contents/v23/BIMja.RenderStudio.dll")) { throw "not installed" }
+          [xml]$x = Get-Content "$b/PackageContents.xml" -Raw
+          $c = $x.ApplicationPackage.Components
+          if ($c.RuntimeRequirements.SeriesMin -ne "Nw23" -or $c.ComponentEntry.AppType -ne "ManagedPlugin" -or $c.ComponentEntry.ModuleName -ne "./Contents/v23/BIMja.RenderStudio.dll") { throw "PackageContents.xml is wrong: $($x.OuterXml)" }
+          ./navisworks/install.ps1 -Uninstall -AppDataRoot "$env:RUNNER_TEMP/plugins"
+          if (Test-Path $b) { throw "the bundle was not removed" }
   windows-zip:
     # The zip-and-run setup (START-HERE.md) on a real Windows runner: GitHub-style zip of the repository with the
     # "downloaded" mark on every file, INSTALL-NAVISWORKS-ADDIN.cmd compiling the add-in with Microsoft's C# compiler
@@ -96,8 +101,11 @@ jobs:
           if errorlevel 1 exit /b 1
       - name: Check the installed add-in
         run: |
-          $dll = "$env:RUNNER_TEMP\appdata\Autodesk Navisworks Manage 2026\Plugins\BIMja.NavisworksBridge\BIMja.NavisworksBridge.dll"
+          $bundle = "$env:RUNNER_TEMP\appdata\Autodesk\ApplicationPlugins\BIMja.RenderStudio.bundle"
+          $dll = "$bundle\Contents\v23\BIMja.RenderStudio.dll"
           if (-not (Test-Path $dll)) { throw "not installed: $dll" }
+          [xml]$x = Get-Content "$bundle\PackageContents.xml" -Raw
+          if ($x.ApplicationPackage.Components.ComponentEntry.ModuleName -ne "./Contents/v23/BIMja.RenderStudio.dll") { throw "PackageContents.xml does not point at the DLL" }
           $n = [Reflection.AssemblyName]::GetAssemblyName($dll); $fs = [IO.File]::OpenRead($dll)
           try { $machine = ([System.Reflection.PortableExecutable.PEReader]::new($fs)).PEHeaders.CoffHeader.Machine } finally { $fs.Dispose() }
           Write-Host "$($n.FullName), PE machine $machine"
@@ -110,12 +118,13 @@ jobs:
           $out = & cmd /c "`"$root\CHECK-NAVISWORKS-ADDIN.cmd`" -NoPause -PluginsBase `"$env:RUNNER_TEMP\appdata`" -DataBase `"$env:RUNNER_TEMP\localdata`"" 2>&1 | Out-String
           Write-Host $out
           if ($LASTEXITCODE -ne 0) { throw "the check failed with exit code $LASTEXITCODE" }
-          if ($out -notmatch "Installed:\s+yes, for Navisworks Manage 2026") { throw "the check did not find the installed add-in" }
+          if ($out -notmatch "Installed:\s+yes, for Navisworks 2026") { throw "the check did not find the installed add-in" }
           if ($out -notmatch "Start Navisworks, open a model") { throw "the check should say Navisworks is not running" }
       - name: Plant older copies of the add-in where Navisworks would also look
         run: |
           $old = "$env:RUNNER_TEMP\oldplugins"
-          foreach ($d in "$old\Plugins\BIMja.NavisworksBridge", "$old\ApplicationPlugins\BIMja.Render.bundle\Contents\v23", "$old\ApplicationPlugins\Other.Vendor.bundle\Contents") {
+          $roaming = "$env:RUNNER_TEMP\appdata\Autodesk Navisworks Manage 2026\Plugins\BIMja.NavisworksBridge"   # where earlier versions installed
+          foreach ($d in $roaming, "$old\Plugins\BIMja.NavisworksBridge", "$old\ApplicationPlugins\BIMja.Render.bundle\Contents\v23", "$old\ApplicationPlugins\Other.Vendor.bundle\Contents") {
             New-Item -ItemType Directory -Force $d | Out-Null; Set-Content "$d\BIMja.NavisworksBridge.dll" "old"
           }
           Set-Content "$old\ApplicationPlugins\Other.Vendor.bundle\Contents\Other.dll" "theirs"
@@ -132,10 +141,12 @@ jobs:
           if not exist "%RUNNER_TEMP%\oldplugins\ApplicationPlugins\Other.Vendor.bundle\Contents\Other.dll" (echo another add-in was touched & exit /b 1)
           if not exist "%RUNNER_TEMP%\oldplugins\ApplicationPlugins\Other.Vendor.bundle\Contents\BIMja.NavisworksBridge.dll" (echo a copy inside another add-in was deleted & exit /b 1)
           findstr /c:"ATTENTION: an older copy" "%RUNNER_TEMP%\again.log" >nul || (echo the copy left in place was not reported & exit /b 1)
-          if not exist "%RUNNER_TEMP%\appdata\Autodesk Navisworks Manage 2026\Plugins\BIMja.NavisworksBridge\BIMja.NavisworksBridge.dll" (echo the new add-in is missing & exit /b 1)
+          if exist "%RUNNER_TEMP%\appdata\Autodesk Navisworks Manage 2026\Plugins\BIMja.NavisworksBridge" (echo the earlier install location was not cleaned & exit /b 1)
+          if not exist "%RUNNER_TEMP%\appdata\Autodesk\ApplicationPlugins\BIMja.RenderStudio.bundle\Contents\v23\BIMja.RenderStudio.dll" (echo the new add-in is missing & exit /b 1)
+          if not exist "%RUNNER_TEMP%\appdata\Autodesk\ApplicationPlugins\BIMja.RenderStudio.bundle\PackageContents.xml" (echo PackageContents.xml is missing & exit /b 1)
           call UNINSTALL-NAVISWORKS-ADDIN.cmd -NoPause -PluginsBase "%RUNNER_TEMP%\appdata"
           if errorlevel 1 exit /b 1
-          if exist "%RUNNER_TEMP%\appdata\Autodesk Navisworks Manage 2026\Plugins\BIMja.NavisworksBridge" exit /b 1
+          if exist "%RUNNER_TEMP%\appdata\Autodesk\ApplicationPlugins\BIMja.RenderStudio.bundle" exit /b 1
       - name: START-RENDERING-STUDIO.cmd serves the studio and three.js offline
         run: |
           $root = "$env:RUNNER_TEMP\x\bimja-render"

@@ -231,14 +231,15 @@ You need Navisworks Manage or Simulate 2025 (other recent versions should work; 
 
 1. **Build and install the add-in.** Close Navisworks, then in this repo:
    ```powershell
-   powershell -ExecutionPolicy Bypass -File navisworks\install.ps1 -Version 2025 -Product Manage
+   powershell -ExecutionPolicy Bypass -File navisworks\install.ps1 -Version 2026 -Product Manage
    ```
-   The script checks that Navisworks and the .NET SDK are there, builds the add-in against your Navisworks folder, and copies it to your own user plug-in folder, so it needs no admin:
-   `%APPDATA%\Autodesk Navisworks Manage 2025\Plugins\BIMja.NavisworksBridge\BIMja.NavisworksBridge.dll`
+   The script checks that Navisworks and the .NET SDK are there, builds the add-in against your Navisworks folder, and installs it as an Autodesk application bundle in your own user folder, so it needs no admin:
+   `%APPDATA%\Autodesk\ApplicationPlugins\BIMja.RenderStudio.bundle\` (`PackageContents.xml` and `Contents\v23\BIMja.RenderStudio.dll`; `v23` is Navisworks 2026, the year minus 2003).
+   Until version 0.2.0 the DLL was `BIMja.NavisworksBridge.dll` in `%APPDATA%\Autodesk Navisworks <Product> <Version>\Plugins\BIMja.NavisworksBridge\`; the script removes that folder. On the first live test (Navisworks Manage 2026) the add-in in that folder did not show its buttons, while add-ins installed as bundles did.
    Use `-Product Simulate` for Simulate, `-NavisworksDir` if Navisworks is installed elsewhere, and `-Uninstall` to remove it. The Autodesk DLLs are referenced from your Navisworks folder and are not copied into the output.
 
-   To do it by hand instead: `cd navisworks\src`, `dotnet build -c Release -p:NavisworksDir="C:\Program Files\Autodesk\Navisworks Manage 2025"`, then copy `bin\Release\net48\BIMja.NavisworksBridge.dll` into a folder with the same name as the DLL, either the user folder above or `C:\Program Files\Autodesk\Navisworks Manage 2025\Plugins\` (that one needs admin).
-2. **Find the buttons.** Start Navisworks. The buttons are on the *Tool add-ins* tab of the ribbon: *BIMja: Connect* and *BIMja: Send / Update scene*. If they don't appear, check that the folder and DLL names match exactly and that Windows hasn't blocked the DLL (right-click → Properties → Unblock; the script does this for you).
+   To do it by hand instead: `cd navisworks\src`, `dotnet build -c Release -p:NavisworksDir="C:\Program Files\Autodesk\Navisworks Manage 2025"`, then copy `bin\Release\net48\BIMja.RenderStudio.dll` into the bundle's `Contents\v23\` folder and write a `PackageContents.xml` like the one `install.ps1` writes.
+2. **Find the buttons.** Start Navisworks. The buttons are on the *Tool add-ins* tab of the ribbon: *BIMja: Connect*, *BIMja: Export .bimja*, *BIMja: Send / Update scene* and *BIMja: Render view*. If they don't appear, keep Navisworks open and run `CHECK-NAVISWORKS-ADDIN.cmd`: it says whether Navisworks loaded the add-in and from which folder.
 3. **Set up BIMja Render.** In this repo: `npm install` (optional; adds Fragments, three and web-ifc for `model.frag`) and `npm link` so the add-in finds `bimja-render`. Or set `BIMJA_RENDER_CLI` to `<repo>\bin\bimja-render.mjs`.
 4. **Test.**
    1. Open a model in Navisworks. *Tool add-ins → BIMja: Connect*, pick a folder.
@@ -302,6 +303,7 @@ Tested in CI and on Linux:
 
 Not tested yet:
 
+- Whether Navisworks 2026 loads the add-in from the application bundle (the installer changed to it after the first live test showed no buttons from the per-product `Plugins` folder; not yet confirmed on a PC).
 - Navisworks itself: the API calls, cancel and status during a real export, the stale-file check after a real crash, the transform convention of real models, the buttons on the Tool add-ins tab, the clipboard and dialogs, the user plug-in folder, and `install.ps1` on a real Navisworks machine (CI runs it as a dry run).
 - `studio/fragments.html` in a browser. Its imports were checked against the published packages, but no browser has opened it yet.
 - The online Studio on GitHub Pages: its deploy fails until Pages is turned on for the repo (Settings → Pages → Source: GitHub Actions).

@@ -27,11 +27,12 @@ download Microsoft's C# compiler package (Microsoft.Net.Compilers.Toolset, about
    a folder of your own, for example `C:\BIMja\bimja-render`. Keep the whole folder together.
 
 2. **Install the Navisworks add-in.** Close Navisworks. Double-click **`INSTALL-NAVISWORKS-ADDIN.cmd`**.
-   It finds every Navisworks Manage / Simulate on the PC, compiles the add-in for each, and copies it to
-   `%APPDATA%\Autodesk Navisworks <Product> <Version>\Plugins\BIMja.NavisworksBridge\`.
-   Answer `y` if it asks to download the compiler package. Safe to run again; it replaces the add-in.
-   It also removes older copies of the BIMja add-in from the other folders Navisworks loads plug-ins from, so the new
-   buttons show. A copy it cannot remove (inside another add-in, or needing administrator rights) is listed at the end.
+   It finds every Navisworks Manage / Simulate on the PC, compiles the add-in for each, and installs it as an Autodesk
+   application bundle: `%APPDATA%\Autodesk\ApplicationPlugins\BIMja.RenderStudio.bundle\`.
+   Answer `y` if it asks to download the compiler package. Safe to run again.
+   Every run is a clean reinstall: it first removes every copy of the BIMja add-in from the folders Navisworks loads
+   add-ins from (also the older `BIMja.NavisworksBridge` one), so an old copy can never show in place of the new one.
+   A copy it cannot remove (inside another add-in, or needing administrator rights) is listed at the end.
    To see whether Navisworks picked it up: start Navisworks, then double-click **`CHECK-NAVISWORKS-ADDIN.cmd`**.
 
 3. **Only if Node.js is not installed** (check: open Command Prompt and type `node -v`):
@@ -71,7 +72,7 @@ Double-click **`UNINSTALL-NAVISWORKS-ADDIN.cmd`** (close Navisworks first), then
 | What you see | What to do |
 |---|---|
 | Windows protected your PC / "unknown publisher" when double-clicking a `.cmd` | The zip was not unblocked. Click **More info > Run anyway**, or delete the folder, unblock the zip (step 1) and extract again. |
-| `running scripts is disabled on this system` or `is not digitally signed` | Your PC's policy blocks PowerShell scripts even with Bypass. Ask IT to allow it for this folder, or build the add-in on a PC that can, and copy `navisworks\build\<Product>-<Version>\BIMja.NavisworksBridge.dll` into `%APPDATA%\Autodesk Navisworks <Product> <Version>\Plugins\BIMja.NavisworksBridge\` by hand. The studio launcher does not use PowerShell. |
+| `running scripts is disabled on this system` or `is not digitally signed` | Your PC's policy blocks PowerShell scripts even with Bypass. Ask IT to allow it for this folder, or build the add-in on a PC that can, and copy the whole `%APPDATA%\Autodesk\ApplicationPlugins\BIMja.RenderStudio.bundle` folder from that PC to the same place on yours (same Navisworks year). The studio launcher does not use PowerShell. |
 | `Navisworks is running` | Save, close Navisworks (check Task Manager for `Roamer.exe`), run the installer again. |
 | `No Navisworks Manage or Simulate found` | Navisworks is installed somewhere else. In Command Prompt, in this folder: `INSTALL-NAVISWORKS-ADDIN.cmd -NavisworksDir "D:\Apps\Navisworks Manage 2026"` |
 | `The download failed` (compiler package) | Your network blocks nuget.org. On any PC, download https://www.nuget.org/api/v2/package/Microsoft.Net.Compilers.Toolset/4.11.0 , put the `.nupkg` file in this folder's `tools` folder, and run the installer again. |

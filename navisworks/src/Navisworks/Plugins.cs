@@ -184,14 +184,14 @@ namespace BIMja.NavisworksBridge.Navisworks
         }
     }
 
-    [Plugin("BIMjaBridge", "BIMJ", DisplayName = "BIMja Render bridge", ToolTip = "Lets BIMja Render export the selection and read saved viewpoints, from this PC only")]
+    [Plugin("BIMjaBridge", "BMJR", DisplayName = "BIMja Render bridge", ToolTip = "Lets BIMja Render export the selection and read saved viewpoints, from this PC only")]
     public sealed class BridgePlugin : EventWatcherPlugin
     {
         public override void OnLoaded() => Bridge.Start();
         public override void OnUnloading() => Bridge.Stop();
     }
 
-    [Plugin("BIMjaConnect", "BIMJ", DisplayName = "BIMja: Connect", ToolTip = "Connect this model to a BIMja Render project and set up AI agents")]
+    [Plugin("BIMjaConnect", "BMJR", DisplayName = "BIMja: Connect", ToolTip = "Connect this model to a BIMja Render project and set up AI agents")]
     [AddInPlugin(AddInLocation.AddIn)]
     public sealed class ConnectCommand : AddInPlugin
     {
@@ -222,7 +222,7 @@ namespace BIMja.NavisworksBridge.Navisworks
         }
     }
 
-    [Plugin("BIMjaExportBimja", "BIMJ", DisplayName = "BIMja: Export .bimja", ToolTip = "Export the selected items as .bimja files for the BIMja rendering studio (whole, or one file per loaded model)")]
+    [Plugin("BIMjaExportBimja", "BMJR", DisplayName = "BIMja: Export .bimja", ToolTip = "Export the selected items as .bimja files for the BIMja rendering studio (whole, or one file per loaded model)")]
     [AddInPlugin(AddInLocation.AddIn)]
     public sealed class ExportBimjaCommand : AddInPlugin
     {
@@ -254,7 +254,7 @@ namespace BIMja.NavisworksBridge.Navisworks
         }
     }
 
-    [Plugin("BIMjaSend", "BIMJ", DisplayName = "BIMja: Send / Update scene", ToolTip = "Send the selected items to the linked BIMja project, replacing the last send; viz edits are kept")]
+    [Plugin("BIMjaSend", "BMJR", DisplayName = "BIMja: Send / Update scene", ToolTip = "Send the selected items to the linked BIMja project, replacing the last send; viz edits are kept")]
     [AddInPlugin(AddInLocation.AddIn)]
     public sealed class SendCommand : AddInPlugin
     {
