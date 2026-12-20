@@ -17,8 +17,9 @@
 #      with the .NET SDK if it is installed, otherwise with Microsoft's C# compiler package (Microsoft.Net.Compilers.Toolset
 #      from nuget.org, about 10 MB, kept in %LOCALAPPDATA%\BIMja\tools). It asks before downloading it; with no internet,
 #      download the .nupkg on another PC and put it in the tools folder, or pass -CompilerPackage.
-#   4. Copies BIMja.NavisworksBridge.dll to %APPDATA%\Autodesk Navisworks <Product> <Version>\Plugins\BIMja.NavisworksBridge\
-#      (navisworks\install.ps1 does this step).
+#   4. Installs it as an Autodesk application bundle, the per-user place Navisworks loads add-ins from:
+#      %APPDATA%\Autodesk\ApplicationPlugins\BIMja.RenderStudio.bundle\ (PackageContents.xml + Contents\v<NN>\BIMja.RenderStudio.dll;
+#      navisworks\install.ps1 does this step). Every run is a clean reinstall: step 1 removes what was there first.
 # Safe to run again: it replaces the add-in with the current version.
 param(
     [string]$Version = "",
@@ -29,7 +30,7 @@ param(
     [switch]$Yes,
     [switch]$Uninstall,
     [switch]$NoPause,
-    # For tests: a stand-in for %APPDATA% (the add-in goes to <PluginsBase>\Autodesk Navisworks <Product> <Version>\Plugins)
+    # For tests: a stand-in for %APPDATA% (the add-in goes to <PluginsBase>\Autodesk\ApplicationPlugins\BIMja.RenderStudio.bundle)
     # and DLLs to compile against instead of the three Navisworks API DLLs.
     [string]$PluginsBase,
     [string[]]$ApiReferences,
@@ -38,7 +39,8 @@ param(
 )
 $ErrorActionPreference = "Stop"
 $Root = Split-Path $PSScriptRoot -Parent
-$Name = "BIMja.NavisworksBridge"
+$Name = "BIMja.RenderStudio"          # the add-in DLL and bundle (0.2.0 on)
+$OldName = "BIMja.NavisworksBridge"    # the DLL of earlier versions, removed wherever Navisworks could load it from
 $RoslynVersion = "4.11.0"
 # SHA-512 of microsoft.net.compilers.toolset.4.11.0.nupkg as served by nuget.org (checked after every download).
 $RoslynSha512 = "af26e52b26f1e7f03bb6d3bdbc919814e45bc2e0d337d8e163cddb82743c3fdeefb12363c14f4bad0284d0d4aa723597ea3a09c923e566ea035b92d78a9f4203"
@@ -81,57 +83,54 @@ if (Get-Process -Name "Roamer" -ErrorAction SilentlyContinue) {
 
 # 1b. Older copies of this add-in in the other places Navisworks loads plug-ins from. Navisworks loads only one copy, and an
 #     older one wins over the one installed here: its buttons show and the new ones (BIMja: Export .bimja) do not.
-#     Only this add-in's own folders are removed: a folder named BIMja.NavisworksBridge, or a BIMja*.bundle. A copy that
+#     Only this add-in's own folders are removed: a folder named BIMja.NavisworksBridge or BIMja.RenderStudio, or a BIMja*.bundle. A copy that
 #     sits inside another add-in's folder is reported, never deleted.
 function Find-OldCopies {
     $roots = @()
-    if ($SearchRoots) { $roots = $SearchRoots }
+    if ($SearchRoots) { $roots += $SearchRoots }
     elseif (-not $PluginsBase) {
         foreach ($b in @($env:ProgramFiles, $env:ProgramW6432) | Where-Object { $_ } | Select-Object -Unique) {
             $roots += Get-ChildItem -LiteralPath (Join-Path $b "Autodesk") -Directory -Filter "Navisworks *" -ErrorAction SilentlyContinue | ForEach-Object { Join-Path $_.FullName "Plugins" }
             $roots += Join-Path $b "Autodesk\ApplicationPlugins"
         }
         if ($env:LOCALAPPDATA) { $roots += Get-ChildItem -LiteralPath $env:LOCALAPPDATA -Directory -Filter "Autodesk Navisworks *" -ErrorAction SilentlyContinue | ForEach-Object { Join-Path $_.FullName "Plugins" } }
-        foreach ($b in @($env:APPDATA, $env:ProgramData, $env:CommonProgramFiles) | Where-Object { $_ }) { $roots += Join-Path $b "Autodesk\ApplicationPlugins" }
+        foreach ($b in @($env:ProgramData, $env:CommonProgramFiles) | Where-Object { $_ }) { $roots += Join-Path $b "Autodesk\ApplicationPlugins" }
     }
+    # This user's own folders: the earlier install location (per Navisworks product) and the bundle folder used now.
+    $roots += Get-ChildItem -LiteralPath $AppData -Directory -Filter "Autodesk Navisworks *" -ErrorAction SilentlyContinue | ForEach-Object { Join-Path $_.FullName "Plugins" }
+    $roots += Join-Path $AppData "Autodesk\ApplicationPlugins"
     $found = @()
     foreach ($r in $roots | Select-Object -Unique) {
-        if (Test-Path -LiteralPath $r) { $found += @(Get-ChildItem -LiteralPath $r -Recurse -File -Filter "$Name*.dll" -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName }) }
+        if (Test-Path -LiteralPath $r) { foreach ($n in $OldName, $Name) { $found += @(Get-ChildItem -LiteralPath $r -Recurse -File -Filter "$n*.dll" -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName }) } }
     }
     return @($found | Sort-Object -Unique)
 }
-$script:OldLeft = @()
+$script:OldLeft = @(); $script:OldRemoved = 0
 function Remove-OldCopies {
     $old = @(Find-OldCopies)
     if ($old.Count -eq 0) { return }
-    Step "Older copies of the add-in"
+    Step "Removing what is installed now (clean reinstall)"
     foreach ($dll in $old) {
         if (-not (Test-Path -LiteralPath $dll)) { continue }   # went with a folder removed just before
         $dir = Split-Path $dll -Parent
         $bundle = $null; $d = $dir
         while ($d) { if ((Split-Path $d -Leaf) -like "BIMja*.bundle") { $bundle = $d; break }; $up = Split-Path $d -Parent; if ($up -eq $d) { break }; $d = $up }
-        $target = if ($bundle) { $bundle } elseif ((Split-Path $dir -Leaf) -eq $Name) { $dir } else { $null }
+        $target = if ($bundle) { $bundle } elseif (@($Name, $OldName) -contains (Split-Path $dir -Leaf)) { $dir } else { $null }
         if (-not $target) {
             Say "Found inside another add-in's folder, left in place: $dll"
             $script:OldLeft += "$dll (inside another add-in: remove or update that add-in)"
             continue
         }
-        try { Remove-Item -LiteralPath $target -Recurse -Force -ErrorAction Stop; Say "Removed the older copy: $target" }
+        try { Remove-Item -LiteralPath $target -Recurse -Force -ErrorAction Stop; Say "Removed: $target"; $script:OldRemoved++ }
         catch {
             Say "Could not remove $target ($($_.Exception.Message))"
             $script:OldLeft += "$target (needs administrator rights: ask IT to delete this folder)"
         }
     }
 }
-Remove-OldCopies
-
 if ($Uninstall) {
-    $removed = 0
-    Get-ChildItem -LiteralPath $AppData -Directory -Filter "Autodesk Navisworks *" -ErrorAction SilentlyContinue | ForEach-Object {
-        $t = Join-Path $_.FullName "Plugins\$Name"
-        if (Test-Path $t) { Remove-Item $t -Recurse -Force; Say "Removed $t"; $removed++ }
-    }
-    if ($removed -eq 0) { Say "The add-in was not installed for this Windows user." } else { Say "Done. Start Navisworks again; the BIMja buttons are gone." }
+    Remove-OldCopies
+    if ($script:OldRemoved -eq 0) { Say "The add-in was not installed for this Windows user." } else { Say "Done. Start Navisworks again; the BIMja buttons are gone." }
     if ($script:OldLeft.Count -gt 0) { Say ""; Say "Still on this PC (BIMja buttons from these can remain):"; $script:OldLeft | ForEach-Object { Say "  $_" } }
     Done 0
 }
@@ -235,7 +234,7 @@ function Build-WithCsc($csc, $t, $outDir) {
     if (-not $src) { throw "The add-in's source (navisworks\src) is missing from this folder. Extract the whole zip." }
     New-Item -ItemType Directory -Force -Path $outDir | Out-Null
     $info = Join-Path $outDir "AssemblyInfo.g.cs"
-    Set-Content -LiteralPath $info -Encoding UTF8 -Value '[assembly: System.Reflection.AssemblyVersion("0.1.0.0")] [assembly: System.Reflection.AssemblyFileVersion("0.1.0.0")] [assembly: System.Reflection.AssemblyTitle("BIMja add-in for Navisworks")]'
+    Set-Content -LiteralPath $info -Encoding UTF8 -Value '[assembly: System.Reflection.AssemblyVersion("0.2.0.0")] [assembly: System.Reflection.AssemblyFileVersion("0.2.0.0")] [assembly: System.Reflection.AssemblyTitle("BIMja add-in for Navisworks")]'
     $dll = Join-Path $outDir "$Name.dll"
     $rsp = @("/nologo", "/target:library", "/platform:x64", "/langversion:9.0", "/optimize+", "/deterministic", "/debug:portable",
         "/nowarn:1701,1702", "/lib:`"$fw`"", "/lib:`"$(Join-Path $fw 'WPF')`"", "/out:`"$dll`"")
@@ -254,14 +253,14 @@ if ($Compiler -eq "dotnet" -and -not (Have-DotnetSdk)) { throw "-Compiler dotnet
 $csc = $null
 if (-not $useDotnet) { Step "Compiler"; $csc = Get-Csc; Say "Using $csc" } else { Say "Using the .NET SDK (dotnet)." }
 
-# 4. Build and install for each Navisworks found.
+# 4. Clean reinstall: remove every copy of the add-in Navisworks could load, then build and install for each Navisworks found.
+Remove-OldCopies
 $installer = Join-Path $Root "navisworks\install.ps1"
 $ok = @()
 foreach ($t in $targets) {
     Step "Navisworks $($t.Product) $($t.Version)"
-    $plugins = if ($PluginsBase) { Join-Path $PluginsBase "Autodesk Navisworks $($t.Product) $($t.Version)\Plugins" } else { $null }
     $common = @{ Version = $t.Version; Product = $t.Product }
-    if ($plugins) { $common.PluginsRoot = $plugins }
+    if ($PluginsBase) { $common.AppDataRoot = $PluginsBase }
     if ($useDotnet) {
         & $installer @common -NavisworksDir $t.Dir
     } else {

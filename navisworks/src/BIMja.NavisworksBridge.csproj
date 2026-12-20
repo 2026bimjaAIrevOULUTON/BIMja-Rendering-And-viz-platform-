@@ -1,17 +1,19 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <!--
     The BIMja add-in for Autodesk Navisworks Manage / Simulate (Windows, .NET Framework 4.8).
-    Build on the PC that has Navisworks:  dotnet build -c Release -p:NavisworksDir="C:\Program Files\Autodesk\Navisworks Manage 2025"
+    Build on the PC that has Navisworks:  dotnet build -c Release -p:NavisworksDir="C:\Program Files\Autodesk\Navisworks Manage 2026"
     The three Autodesk DLLs are referenced from your Navisworks install and are not copied or redistributed.
   -->
   <PropertyGroup>
     <TargetFramework>net48</TargetFramework>
     <LangVersion>9.0</LangVersion>
     <PlatformTarget>x64</PlatformTarget>
-    <AssemblyName>BIMja.NavisworksBridge</AssemblyName>
+    <!-- The DLL's name. It was BIMja.NavisworksBridge until 0.2.0: a new name (and new plug-in ids, developer id BMJR) so an
+         older copy that Navisworks still finds somewhere can never stand in for this one. -->
+    <AssemblyName>BIMja.RenderStudio</AssemblyName>
     <RootNamespace>BIMja.NavisworksBridge</RootNamespace>
-    <Version>0.1.0</Version>
-    <NavisworksDir Condition="'$(NavisworksDir)' == ''">C:\Program Files\Autodesk\Navisworks Manage 2025</NavisworksDir>
+    <Version>0.2.0</Version>
+    <NavisworksDir Condition="'$(NavisworksDir)' == ''">C:\Program Files\Autodesk\Navisworks Manage 2026</NavisworksDir>
     <GenerateDocumentationFile>false</GenerateDocumentationFile>
   </PropertyGroup>
   <ItemGroup>

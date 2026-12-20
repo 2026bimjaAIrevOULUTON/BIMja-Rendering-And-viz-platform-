@@ -353,7 +353,7 @@ namespace BIMja.NavisworksBridge.Navisworks
         internal static string Describe(RenderJob j) => $"{j.Request.Kind} job {j.Id}: {j.State}, {j.Done} of {j.Total}";
     }
 
-    [Plugin("BIMjaRender", "BIMJ", DisplayName = "BIMja: Render view", ToolTip = "Render the current view with Navisworks' Autodesk renderer (1920 x 1080 PNG) into the linked BIMja project")]
+    [Plugin("BIMjaRender", "BMJR", DisplayName = "BIMja: Render view", ToolTip = "Render the current view with Navisworks' Autodesk renderer (1920 x 1080 PNG) into the linked BIMja project")]
     [AddInPlugin(AddInLocation.AddIn)]
     public sealed class RenderViewCommand : AddInPlugin
     {
