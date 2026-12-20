@@ -36,7 +36,7 @@ The add-in's buttons on the **BIMja** tab talk to the studio page that is open (
 - **Connect** opens the studio, starting it from the installed BIMja folder when it is not running.
 - **Export BIMja** ends with *Show them in the rendering studio now?*; **Send / Update** looks again at what was
   sent from this model before, plus what is selected now, exports only the model files that are new or changed (an item
-  added or removed, a colour, a material, a refreshed source file) and shows the result without asking. In both cases
+  added, removed or moved, a colour, a material, a refreshed source file) and shows the result without asking. In both cases
   the new files are added, and an open model with the same batch name (the same Navisworks model file) from an earlier
   export is removed, so a model is updated in place. Materials, rules, light, views and videos stay.
 - **Project** saves and opens `.BIMjaApp` files (see [Projects](#projects)).
@@ -133,7 +133,9 @@ materials in use. Each has a small picture of how it is drawn.
     export* and saved with the project;
   - a material whose colour or transparency changed in Navisworks since the export takes the new one.
 
-  Materials that did not change are left alone, and so are your edits and your own material changes (they win). The message
+  A material taken off a branch in Navisworks is taken off here too when the sync read that branch. With **Navisworks
+  colours** an assigned material is drawn in the colour Navisworks has for it. Materials that did not change are left
+  alone, and so are your edits and your own material changes (they win). The message
   says what was read and what changed. A model exported after the sync keeps what its file says (it is newer). When
   Navisworks is not reachable, or stopped reading early, it says so.
 - **Rules (advanced)**: pick elements by Navisworks material, category, class, layer, name, source file, batch, tree branch

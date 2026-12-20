@@ -31,7 +31,8 @@ function register(name, change, label) { const ch = change && Object.keys(change
   if (id === undefined) { id = 2_000_000 + custom.length; custom.push({ name, change: ch || {}, label: label || null }); customKey.set(k, id); } return id; }
 /** The material an assignment from Navisworks is drawn with: the library's look for its name under its Navisworks name, else the colour Navisworks has for it. */
 function navId(name) { const l = lookForName(name); const src = state.materials.synced?.[name]?.base; const own = src ? { color: src.color, opacity: src.opacity ?? 1 } : null;
-  if (l) return register(l.preset, l.keep && own ? own : {}, name); return own ? register("white", { ...own, roughness: 0.7 }, name) : -1; }
+  if (l && (state.materials.auto || !own)) return register(l.preset, l.keep && own ? own : {}, name); // Navisworks colours: the colour Navisworks has for it, not the library's look
+  return own ? register("white", { ...own, roughness: 0.7 }, name) : -1; }
 /** The name the material editor knows a material id by. */
 const idName = (id) => (id >= 2_000_000 ? custom[id - 2_000_000]?.label || custom[id - 2_000_000]?.name : LIBRARY[id - LIBRARY_BASE]) || null;
 materialHooks.library = (id) => (id >= 2_000_000 ? (custom[id - 2_000_000] ? libraryMaterial(custom[id - 2_000_000].name, custom[id - 2_000_000].change, custom[id - 2_000_000].label) : null) : LIBRARY[id - LIBRARY_BASE] ? libraryMaterial(LIBRARY[id - LIBRARY_BASE]) : null);
@@ -148,7 +149,12 @@ export async function syncFromNavisworks({ quiet = false } = {}) {
   const rows = (r.assignments || []).filter((a) => a && typeof a.tree === "string" && a.material).map((a) => ({ tree: a.tree, ...(a.item != null ? { item: String(a.item) } : {}), material: String(a.material), at }));
   const keyOf = (a) => `${a.tree.toLowerCase()}\u0001${a.item != null ? a.item.toLowerCase() : "\u0002"}`; const hit = new Map(); let parts = 0;
   for (const m of runtime.models) { const look = navLookup(rows, { manifest: {} }); if (!look) break; const els = await runtime.elements(m); for (const el of els) { if (!el) continue; const a = look(el); if (a && a.material !== el.material) { hit.set(keyOf(a), a); parts++; } } }
-  const whole = r.scope !== "selection" && !r.partial && !r.assignments_truncated; const old = whole ? [] : (state.materials.nav || []).filter((a) => !rows.some((b) => keyOf(a) === keyOf(b))); // a full read replaces what was known; a read of the selection replaces those branches only
+  // a full read of the whole model replaces what was known. Any other read replaces the branches it reports, and forgets what it covered
+  // and no longer reports (a material taken off a branch in Navisworks): the add-in names the branches it read (covered).
+  const whole = r.scope === "all" && !r.partial && !r.assignments_truncated; const reported = new Set(rows.map(keyOf));
+  const roots = !whole && r.covered_complete && !r.assignments_truncated && Array.isArray(r.covered) ? r.covered.filter((c) => typeof c === "string" && c).map((c) => c.toLowerCase()) : [];
+  const under = (a) => { const full = (a.item != null ? `${a.tree} / ${a.item}` : a.tree).toLowerCase(); return roots.some((c) => full === c || full.startsWith(`${c} / `)); };
+  const old = whole ? [] : (state.materials.nav || []).filter((a) => !reported.has(keyOf(a)) && !under(a));
   const before = (state.materials.nav || []).length; state.materials.nav = [...old, ...hit.values()]; state.materials.synced = S; state.materials.navInfo = info2; setSynced(S);
   const assigned = [...new Set([...hit.values()].map((a) => a.material))]; if (hit.size || before) await applyMaterials(); else { listMaterials(); dirty(); saveLocal(); }
   const read = (r.materials || []).length; const where = r.scope_note ? `, from ${r.scope_note}` : ""; const tail = r.partial ? ` ${r.note || "Navisworks stopped reading early: select less there and sync again."}` : "";

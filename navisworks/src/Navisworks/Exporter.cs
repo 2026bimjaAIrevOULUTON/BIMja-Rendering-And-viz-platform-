@@ -126,6 +126,9 @@ namespace BIMja.NavisworksBridge.Navisworks
             else if (selected > 0) { used = "selection"; roots = doc.CurrentSelection.SelectedItems; }
             else { used = "all"; roots = doc.Models.RootItems; }
             var finder = new MaterialFinder(doc, key); var list = new MaterialList(); var assigned = new MaterialAssignments();
+            // what this read covers, as tree paths ("File / Layer / Node"): the studio forgets an assignment under one of them that is no longer reported
+            var covered = new List<object>(); bool coveredAll = true;
+            if (used != "all") foreach (ModelItem root in roots) { if (covered.Count >= 400) { coveredAll = false; break; } covered.Add(string.Join(" / ", root.AncestorsAndSelf.Take(33).Select(a => a.DisplayName ?? "").Reverse())); }
             var places = new Dictionary<ModelItem, KeyValuePair<List<string>, string>>(); // node with a material -> (tree path, item name when it is one item)
             var seen = new HashSet<ModelItem>(); var started = DateTime.UtcNow; bool partial = false; long read = 0;
             try
@@ -168,6 +171,7 @@ namespace BIMja.NavisworksBridge.Navisworks
                 ["scope_note"] = used == "selection" ? "the items selected in Navisworks" : used == "export" ? "what was exported to the studio from this model" : "the whole model",
                 ["items"] = list.Items, ["unnamed_items"] = list.Unnamed, ["partial"] = partial, ["seconds"] = Math.Round((DateTime.UtcNow - started).TotalSeconds, 1),
                 ["materials"] = list.ToJson(), ["assignments"] = rows, ["assignments_truncated"] = truncated, ["autodesk_material_nodes"] = finder.AssignedNodes,
+                ["covered"] = used == "all" ? null : covered, ["covered_complete"] = coveredAll && !partial,
                 ["note"] = partial ? $"Navisworks read {list.Items:N0} items in {maxSeconds:0} s and stopped there. To read the rest fast: select the part you changed in Navisworks, then press Sync again (it then reads only the selection)." : null,
             };
         }
@@ -404,11 +408,14 @@ namespace BIMja.NavisworksBridge.Navisworks
                 sig.Add(FileStamp(doc, ModelRoot(b.Node)));
                 var box = Geometry.Box(b.Node.BoundingBox()); if (box != null) foreach (var v in box) sig.Add(v);
             }
+            var stamped = new HashSet<ModelItem>();
             foreach (var it in b.Items)
             {
                 var col = it.Geometry.ActiveColor; string mat = null;
                 if (o.Finder != null) o.Finder.AssignedNode(it, out mat); // another Autodesk material on the item or on a branch above it is a change too
                 sig.AddItem((it.InstanceGuid != Guid.Empty ? it.InstanceGuid.ToString() : it.DisplayName) + "\u0001" + (mat ?? ""), col.R, col.G, col.B, it.Geometry.ActiveTransparency);
+                var ib = Geometry.Box(it.BoundingBox()); if (ib != null) foreach (var v in ib) sig.Add(v); else sig.Add(-1L); // an item that moved or got other geometry has another box
+                if (b.Node == null) { var top = ModelRoot(it); if (stamped.Add(top)) sig.Add(FileStamp(doc, top)); } // one file for everything, or parts by item count: the source files of the items
             }
             return sig.Value;
         }
