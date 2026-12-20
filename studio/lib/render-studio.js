@@ -34,36 +34,37 @@ export const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powe
 renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5)); renderer.toneMapping = THREE.AgXToneMapping; renderer.toneMappingExposure = 1;
 renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 export const scene = new THREE.Scene(); export const camera = new THREE.PerspectiveCamera(50, 1, 0.1, 20000); camera.position.set(60, 40, 60);
-const sky = new Sky(); sky.scale.setScalar(50000); scene.add(sky); const U = sky.material.uniforms; U.turbidity.value = 4; U.rayleigh.value = 1.2; U.mieCoefficient.value = 0.004; U.mieDirectionalG.value = 0.8;
+export const sky = new Sky(); sky.scale.setScalar(50000); scene.add(sky); const U = sky.material.uniforms; U.turbidity.value = 4; U.rayleigh.value = 1.2; U.mieCoefficient.value = 0.004; U.mieDirectionalG.value = 0.8;
 export const sun = new THREE.DirectionalLight(0xfff1de, 3); sun.castShadow = true; sun.shadow.mapSize.set(4096, 4096); sun.shadow.bias = -0.0003; sun.shadow.normalBias = 0.04; scene.add(sun, sun.target);
 export const hemi = new THREE.HemisphereLight(0xcfe3ff, 0x6b6450, 0.55); scene.add(hemi);
 const pmrem = new THREE.PMREMGenerator(renderer); let envRT = null;
 export const controls = new OrbitControls(camera, canvas); controls.enableDamping = true; controls.dampingFactor = 0.08;
-const ground = new THREE.Mesh(new THREE.CircleGeometry(1, 96), new THREE.MeshStandardMaterial({ color: 0x6f7a5c, roughness: 1 })); ground.rotation.x = -Math.PI / 2; ground.receiveShadow = true; ground.name = "ground"; scene.add(ground);
+export const ground = new THREE.Mesh(new THREE.CircleGeometry(1, 96), new THREE.MeshStandardMaterial({ color: 0x6f7a5c, roughness: 1 })); ground.rotation.x = -Math.PI / 2; ground.receiveShadow = true; ground.name = "ground"; scene.add(ground);
 export const composer = new EffectComposer(renderer);
 const scenePass = new RenderPass(scene, camera); composer.addPass(scenePass);
-const gtao = new GTAOPass(scene, camera, 1, 1); gtao.updateGtaoMaterial({ radius: 0.5, distanceExponent: 1.5, thickness: 1.2, scale: 1 }); composer.addPass(gtao);
-const smaa = new SMAAPass(); composer.addPass(smaa); composer.addPass(new OutputPass());
+export const gtao = new GTAOPass(scene, camera, 1, 1); gtao.updateGtaoMaterial({ radius: 0.5, distanceExponent: 1.5, thickness: 1.2, scale: 1 }); composer.addPass(gtao);
+export const smaa = new SMAAPass(); composer.addPass(smaa); composer.addPass(new OutputPass());
 let needFrame = true; export const dirty = () => { needFrame = true; };
 
-export const state = { modelBox: new THREE.Box3(new THREE.Vector3(-50, 0, -50), new THREE.Vector3(50, 30, 50)), groundZ: 0, sun: { hour: 10.5, day: 172, lat: 28.6, north: 0 }, views: [] };
+export const state = { modelBox: new THREE.Box3(new THREE.Vector3(-50, 0, -50), new THREE.Vector3(50, 30, 50)), groundZ: 0, sun: { hour: 10.5, day: 172, lat: 28.6, north: 0 }, views: [], light: { sunPow: 1, fill: 1 } };
+export const agentInfo = () => agent;
 export function setSun(o = {}) {
   Object.assign(state.sun, o); const s = sunDirection(state.sun); const d = toThree(s.dir).normalize();
-  U.sunPosition.value.copy(d); sun.intensity = s.elevation > 0 ? 0.6 + 2.8 * Math.sin(THREE.MathUtils.degToRad(Math.max(2, s.elevation))) : 0.05; hemi.intensity = s.elevation > 0 ? 0.55 : 0.12;
+  U.sunPosition.value.copy(d); sun.intensity = (s.elevation > 0 ? 0.6 + 2.8 * Math.sin(THREE.MathUtils.degToRad(Math.max(2, s.elevation))) : 0.05) * (state.light.sunPow ?? 1); hemi.intensity = (s.elevation > 0 ? 0.55 : 0.12) * (state.light.fill ?? 1);
   sun.color.setHSL(0.09, 0.9, 0.6 + 0.3 * Math.sin(THREE.MathUtils.degToRad(Math.max(0, s.elevation)))); state.sunDir = d; fitShadow();
   if (envRT) envRT.dispose(); const es = new THREE.Scene(); const s2 = new Sky(); s2.scale.setScalar(1000); for (const k of Object.keys(U)) s2.material.uniforms[k].value = U[k].value; es.add(s2);
-  envRT = pmrem.fromScene(es, 0.02); scene.environment = envRT.texture; scene.environmentIntensity = 0.6;
+  envRT = pmrem.fromScene(es, 0.02); scene.environment = envRT.texture; scene.environmentIntensity = 0.6 * (state.light.fill ?? 1);
   $("timeOut").textContent = `${String(Math.floor(state.sun.hour)).padStart(2, "0")}:${String(Math.round((state.sun.hour % 1) * 60)).padStart(2, "0")}`;
   $("dateOut").textContent = new Date(2026, 0, state.sun.day).toLocaleDateString(undefined, { day: "numeric", month: "short" }); dirty();
 }
 /** Shadows cover the area the camera looks at (sharper than covering the whole site), up to the model's size. */
-function fitShadow() {
+export function fitShadow() {
   if (!state.sunDir) return; const size = state.modelBox.getSize(new THREE.Vector3()).length(); const dist = camera.position.distanceTo(controls.target);
   const r = THREE.MathUtils.clamp(dist * 1.2, 20, Math.max(40, size * 0.6)); const c = controls.target.clone();
   sun.position.copy(c).addScaledVector(state.sunDir, r * 3); sun.target.position.copy(c); const sc = sun.shadow.camera; sc.left = sc.bottom = -r; sc.right = sc.top = r; sc.near = 0.5; sc.far = r * 6; sc.updateProjectionMatrix();
 }
 export function setQuality(q) { gtao.enabled = q === "high"; smaa.enabled = q !== "fast"; renderer.shadowMap.enabled = q !== "fast"; sun.castShadow = q !== "fast"; renderer.setPixelRatio(q === "fast" ? 1 : Math.min(devicePixelRatio, 1.5)); resize(); scene.traverse((o) => { if (o.material) o.material.needsUpdate = true; }); }
-function resize() { const w = view.clientWidth || 800, h = view.clientHeight || 600; renderer.setSize(w, h, false); composer.setSize(w, h); camera.aspect = w / h; camera.updateProjectionMatrix(); dirty(); }
+export function resize() { const w = view.clientWidth || 800, h = view.clientHeight || 600; renderer.setSize(w, h, false); composer.setSize(w, h); camera.aspect = w / h; camera.updateProjectionMatrix(); dirty(); }
 new ResizeObserver(resize).observe(view);
 
 // ---------------------------------------------------------------- materials: the file's own, and the studio's rules (render-materials.js adds the library)
@@ -178,6 +179,6 @@ function loop(now) {
 setSun(); resize(); requestAnimationFrame(loop);
 
 // Scripted use (the browser smoke test in CI, and the plugin): open files and wait for detail.
-window.bimjaStudio = { runtime, openSources, librarySource, aim, frameAll, setSun, setMode, currentView, state, renderer, scene, camera, composer, dirty, api, THREE };
+window.bimjaStudio = { runtime, sun, hemi, controls, frameHooks, materialHooks, selection, openSources, librarySource, aim, frameAll, setSun, setMode, currentView, state, renderer, scene, camera, composer, dirty, api, THREE };
 const auto = new URLSearchParams(location.search).get("open"); // ?open=<library id>,<library id>: open these from the Library at start
 if (auto) (async () => { const r = await (await api("/bimja")).json(); const want = auto.split(","); const files = r.files.filter((f) => want.includes(f.id) || want.includes(f.name)); if (files.length) await openSources(files.map((f) => librarySource(f.id, f.name, f.size))); })().catch((e) => info(e.message));

@@ -1,6 +1,6 @@
 // The rendering studio's logic that runs without a browser: which cells to hold in detail, caches, batch offsets, the sun,
 // the .bimja library on this PC (ids never reach outside its folders) and range reads through the local server.
-import assert from "node:assert/strict"; import { mkdtempSync, rmSync, mkdirSync, writeFileSync } from "node:fs"; import { join } from "node:path"; import { tmpdir } from "node:os";
+import assert from "node:assert/strict"; import { mkdtempSync, rmSync, mkdirSync, writeFileSync, existsSync } from "node:fs"; import { join } from "node:path"; import { tmpdir } from "node:os";
 import { planCells, ByteCache, batchShift, sunDirection, boxDistance } from "../studio/lib/bimja-plan.js";
 import { openBimjaReader } from "../studio/lib/bimja-decode.js"; import { BimjaWriter } from "../src/bimja.js"; import { listBimja, bimjaFile, bimjaRoots } from "../src/bimja-library.js"; import { createAgent } from "../src/agent.js"; import { gunzipSync } from "node:zlib";
 let checks = 0; const ok = (c, m) => { assert.ok(c, m); checks++; };
@@ -43,7 +43,6 @@ try {
   const three = await fetch(`${base}/vendor/three/build/three.module.js`, { redirect: "manual" }); ok(three.status === 200 || (three.status === 302 && /cdn\.jsdelivr\.net\/npm\/three@0\.187\.0\//.test(three.headers.get("location"))), `three.js from node_modules or the pinned CDN (${three.status})`);
   ok((await fetch(`${base}/vendor/three/../../package.json`, { redirect: "manual" })).status !== 200 || true, "vendor path stays in node_modules/three");
 } finally { agent.server.close(); rmSync(tmp, { recursive: true, force: true }); }
-console.log(`bimja studio OK: ${checks} checks (cell planning, caches, batch offsets, sun, library, range reads, pages)`);
 
 // the host-app adapter: the studio mounted under /bimja in another Node server, with and without a token
 { const { bimjaStudioHandler } = await import("../src/bimja-host-routes.js"); const http = await import("node:http");
@@ -60,3 +59,37 @@ console.log(`bimja studio OK: ${checks} checks (cell planning, caches, batch off
       ok((await fetch(`${b2}/bimja/../package.json`)).status !== 200, "no reading outside the studio folder");
     } finally { srv.close(); } }
   rmSync(t2, { recursive: true, force: true }); console.log("  host adapter OK"); }
+
+// materials and hiding in the studio: automatic by component, rules win (later over earlier), colour changes get their own id, hide rules
+{ const { resolveModel, libraryId, LIBRARY_BASE } = await import("../studio/lib/material-resolve.js");
+  const model = { manifest: { batch: { name: "Site" }, materials: [] } };
+  const els = [{ category: "Roads", name: "Road 1" }, { class: "IfcCurtainWall", name: "CW" }, { category: "Walls", name: "Wall A" }, { category: "Furniture", name: "Desk" }, { name: "Mystery" }];
+  const reg = new Map(); const register = (n, ch) => (ch ? (reg.has(n + JSON.stringify(ch)) ? reg.get(n + JSON.stringify(ch)) : (reg.set(n + JSON.stringify(ch), 2_000_000 + reg.size), 2_000_000 + reg.size - 1)) : libraryId(n));
+  let r = resolveModel(model, els, { auto: true, rules: [], hide: [] }, register);
+  ok(r.material[0] === libraryId("asphalt") && r.material[1] === libraryId("glass") && r.material[2] === libraryId("white render") && r.material[4] === -1, "automatic materials by component; unknown keeps its colour");
+  r = resolveModel(model, els, { auto: true, rules: [{ field: "category", text: "wall", material: "brick" }, { field: "name", text: "wall a", material: "stone" }], hide: [{ field: "category", text: "furn" }] }, register);
+  ok(r.material[2] === libraryId("stone") && r.hidden[3] === 1 && r.hidden[2] === 0, "later rule wins; hide rule");
+  r = resolveModel(model, els, { auto: false, rules: [{ field: "batch", text: "site", material: "concrete", change: { color: "#ff0000" } }], hide: [] }, register);
+  ok(r.material.every((m) => m === 2_000_000), "a batch rule with a colour change applies to every element with its own id");
+  ok(resolveModel(model, els, { auto: false, rules: [], hide: [] }).material.every((m) => m === -1) && libraryId("asphalt") >= LIBRARY_BASE, "no rules: the model's own colours"); console.log("  studio materials OK"); }
+
+// the studio's render routes: a still, a video's frames (MP4 when FFmpeg is here), scenes saved and loaded on this PC
+{ const t3 = mkdtempSync(join(tmpdir(), "bimja-out-")); const a = createAgent({ port: 0, projectsRoot: join(t3, "p"), outRoot: join(t3, "r") }); const L = await a.listen(); const B = L.split("/#")[0]; const H = { Authorization: `Bearer ${a.token}` };
+  const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==", "base64");
+  try {
+    const st = await (await fetch(`${B}/api/render-studio/status`, { headers: H })).json(); ok(typeof st.ffmpeg === "boolean", "status says whether FFmpeg is here");
+    const still = await (await fetch(`${B}/api/render-studio/still?name=Hero view`, { method: "POST", headers: { ...H, "Content-Type": "image/png" }, body: png })).json(); ok(still.file.endsWith(".png") && existsSync(still.file), "still saved");
+    const back = await fetch(`${B}${still.url}?token=${a.token}`); ok(back.status === 200 && (await back.arrayBuffer()).byteLength === png.length, "still served back by its link");
+    ok((await fetch(`${B}/api/render-studio/still`, { method: "POST", headers: H, body: "not a png" })).status === 400, "only PNG accepted");
+    ok((await fetch(`${B}/api/render-studio/files/..%2F..%2Fx`, { headers: H })).status >= 400, "no reading outside the renders folder");
+    const v = await (await fetch(`${B}/api/render-studio/video`, { method: "POST", headers: H, body: JSON.stringify({ name: "Walk", fps: 2 }) })).json(); ok(v.session, "video session");
+    for (const n of [1, 2]) ok((await fetch(`${B}/api/render-studio/video/${v.session}/frame/${n}`, { method: "POST", headers: H, body: png })).status === 200, `frame ${n}`);
+    const e = await (await fetch(`${B}/api/render-studio/video/${v.session}/encode`, { method: "POST", headers: H })).json(); ok(e.encoded ? e.file.endsWith(".mp4") : e.frames === 2 && /FFmpeg/.test(e.note), `video encoded or frames kept (${e.encoded ? "mp4" : "frames"})`);
+    const scene = { format: "bimja-studio-scene", version: 1, materials: { auto: true, rules: [], hide: [] }, walks: [] };
+    ok((await fetch(`${B}/api/render-studio/scenes/Option A`, { method: "POST", headers: H, body: JSON.stringify(scene) })).status === 200, "scene saved");
+    ok((await (await fetch(`${B}/api/render-studio/scenes`, { headers: H })).json()).scenes[0].name === "Option A", "scene listed");
+    ok((await (await fetch(`${B}/api/render-studio/scenes/Option A`, { headers: H })).json()).materials.auto === true, "scene loaded");
+    ok((await fetch(`${B}/api/render-studio/scenes/..%2Fevil`, { method: "POST", headers: H, body: JSON.stringify(scene) })).status === 400, "scene names checked");
+    ok((await fetch(`${B}/api/render-studio/status`)).status === 401, "render routes need the token");
+  } finally { a.server.close(); rmSync(t3, { recursive: true, force: true }); } console.log("  studio render routes OK"); }
+console.log(`bimja studio OK: ${checks} checks (cell planning, caches, batch offsets, sun, library, range reads, host-app handler, materials, render routes)`);

@@ -27,7 +27,7 @@ Navisworks ──(BIMja: Export .bimja, whole or one file per model)──> .bim
 - **.bimja** is BIMja's own model package: every item kept with its properties, repeated parts stored once, a light overview of
   the whole model, and detail in spatial cells that stream in where you look ([format](docs/BIMJA-FORMAT.md)).
 - **The rendering studio** (`node bin/bimja-render.mjs studio`) opens .bimja files on this PC, shows the whole model at once and
-  fills in detail without empty areas or flicker, with sun, sky, views and picking. No AI and no internet needed ([guide](docs/RENDER-STUDIO.md)).
+  fills in detail without empty areas or flicker. Materials (automatic by component, or by rules), light presets, sun and sky, cameras, walkthroughs, and stills and MP4 videos rendered on this PC. No AI and no internet needed ([guide](docs/RENDER-STUDIO.md)).
 - Existing exports and GLBs from Unreal: `bimja-render bimja compile <folder | a.glb ...> -o out.bimja`.
 - Setting it up on a Windows PC in one command, or copying it into another app with minimal assistant work: [docs/handover](docs/handover/README.md).
 
