@@ -1,8 +1,9 @@
 // The local rendering studio (render.html): opens .bimja files and renders them in the browser on this PC.
 // Everything here works without AI and without internet (three.js comes from this PC's node_modules when installed).
-// This file: the renderer and its light, opening and adding models, navigation, picking and the selection.
+// This file: the renderer and its light, the display styles, opening and adding models, navigation, picking and the selection.
 // Streaming and the no-empty-areas rule live in bimja-runtime.js; the model tree in render-tree.js; the material editor,
-// Photo and Video in render-panels.js; the format in docs/BIMJA-FORMAT.md; how to use it in docs/RENDER-STUDIO.md.
+// Photo and Video in render-panels.js; the styles in display-styles.js and render-modes.js; the format in docs/BIMJA-FORMAT.md;
+// how to use it in docs/RENDER-STUDIO.md.
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { Sky } from "three/addons/objects/Sky.js";
@@ -11,10 +12,13 @@ import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
 import { GTAOPass } from "three/addons/postprocessing/GTAOPass.js";
 import { SMAAPass } from "three/addons/postprocessing/SMAAPass.js";
 import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
+import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js";
 import { BimjaRuntime, fileSource, urlSource } from "./bimja-runtime.js";
 import { viewpointCamera } from "./bimja-decode.js";
 import { sunDirection } from "./bimja-plan.js";
-import { fileMaterial, forgetFileMaterials } from "./render-materials.js";
+import { fileMaterial, forgetFileMaterials, eachMaterial } from "./render-materials.js";
+import { EdgePass, Accumulator, createStyleMaterials } from "./render-modes.js";
+import { STYLES, STYLE_ORDER, TONES, AMBIENT, normalizeDisplay, outlineOn, refineSamples, pixelShift, sunDisc } from "./display-styles.js";
 import { fileMaterialName } from "./material-resolve.js";
 
 const $ = (id) => document.getElementById(id); export const info = (t) => { $("info").textContent = t || ""; };
@@ -54,20 +58,25 @@ export const ground = new THREE.Mesh(new THREE.CircleGeometry(1, 96), new THREE.
 export const composer = new EffectComposer(renderer);
 const scenePass = new RenderPass(scene, camera); composer.addPass(scenePass);
 export const gtao = new GTAOPass(scene, camera, 1, 1); gtao.updateGtaoMaterial({ radius: 0.5, distanceExponent: 1.5, thickness: 1.2, scale: 1 }); composer.addPass(gtao);
+export const bloom = new UnrealBloomPass(new THREE.Vector2(512, 512), 0.25, 0.4, 0.92); bloom.enabled = false; composer.addPass(bloom); // glow on bright areas (Light and sky)
+const styleMats = createStyleMaterials(); // what the White model, Hidden line and X-ray styles draw with
+const edge = new EdgePass(scene, camera, { hide: hideForOutlines }); edge.enabled = false; composer.addPass(edge); // outlines (Hidden line, Illustration, X-ray, or switched on in Display)
 export const smaa = new SMAAPass(); composer.addPass(smaa); composer.addPass(new OutputPass());
 let needFrame = true, shadowStale = true; export const dirty = () => { needFrame = true; }; export const shadowDirty = () => { shadowStale = true; needFrame = true; };
 
-export const state = { modelBox: new THREE.Box3(new THREE.Vector3(-50, 0, -50), new THREE.Vector3(50, 30, 50)), groundZ: 0, sun: { hour: 10.5, day: 172, lat: 28.6, north: 0 }, views: [], light: { sunPow: 1, fill: 1 } };
+export const state = { modelBox: new THREE.Box3(new THREE.Vector3(-50, 0, -50), new THREE.Vector3(50, 30, 50)), groundZ: 0, sun: { hour: 10.5, day: 172, lat: 28.6, north: 0 }, views: [], light: { sunPow: 1, fill: 1 }, display: normalizeDisplay(null) };
 export const agentInfo = () => agent;
 export function setSun(o = {}) {
   Object.assign(state.sun, o); const s = sunDirection(state.sun); const d = toThree(s.dir).normalize();
-  U.sunPosition.value.copy(d); sun.intensity = (s.elevation > 0 ? 0.5 + 2.1 * Math.sin(THREE.MathUtils.degToRad(Math.max(2, s.elevation))) : 0.05) * (state.light.sunPow ?? 1); hemi.intensity = (s.elevation > 0 ? 0.4 : 0.12) * (state.light.fill ?? 1); // sunlit light walls keep their shading instead of burning out to white
+  U.sunPosition.value.copy(d); sun.intensity = (s.elevation > 0 ? 0.5 + 2.1 * Math.sin(THREE.MathUtils.degToRad(Math.max(2, s.elevation))) : 0.05) * (state.light.sunPow ?? 1); state.sunUp = s.elevation > 0; // sunlit light walls keep their shading instead of burning out to white
   sun.color.setHSL(0.09, 0.9, 0.6 + 0.3 * Math.sin(THREE.MathUtils.degToRad(Math.max(0, s.elevation)))); state.sunDir = d; fitShadow(true);
   if (envRT) envRT.dispose(); const es = new THREE.Scene(); const s2 = new Sky(); s2.scale.setScalar(1000); for (const k of Object.keys(U)) s2.material.uniforms[k].value = U[k].value; es.add(s2);
-  envRT = pmrem.fromScene(es, 0.02); scene.environment = envRT.texture; scene.environmentIntensity = 0.5 * (state.light.fill ?? 1);
+  envRT = pmrem.fromScene(es, 0.02); scene.environment = envRT.texture; fillLight();
   $("timeOut").textContent = `${String(Math.floor(state.sun.hour)).padStart(2, "0")}:${String(Math.round((state.sun.hour % 1) * 60)).padStart(2, "0")}`;
   $("dateOut").textContent = new Date(2026, 0, state.sun.day).toLocaleDateString(undefined, { day: "numeric", month: "short" }); dirty();
 }
+/** The light that fills the shade: from the sky and from an even light above and below, as the display style has it, times the Fill light setting. */
+function fillLight() { const A = STYLES[state.display.style].ambient || AMBIENT, fill = state.light.fill ?? 1; hemi.intensity = (state.sunUp === false ? 0.3 : 1) * A.hemi * fill; hemi.color.set(A.sky); hemi.groundColor.set(A.ground); scene.environmentIntensity = A.env * fill; }
 /**
  * Shadows cover the area the camera looks at (sharper than covering the whole site), up to the model's size. The covered
  * area moves only when the view has left it or zoomed well in or out (or force), so orbiting does not redraw the shadow map.
@@ -80,6 +89,18 @@ export function fitShadow(force = false) {
   const r = force ? want : Math.min(want * 1.25, Math.max(40, size * 0.6)); shadowAt.c.copy(c); shadowAt.r = r;
   sun.position.copy(c).addScaledVector(state.sunDir, r * 3); sun.target.position.copy(c); const sc = sun.shadow.camera; sc.left = sc.bottom = -r; sc.right = sc.top = r; sc.near = 0.5; sc.far = r * 6; sc.updateProjectionMatrix(); shadowDirty();
 }
+/**
+ * Where the sun's light comes from for picture k of a set that is averaged: a point on the sun's disc, softDeg degrees in
+ * radius. Averaged, the shadows get the soft edge a real sun gives: sharp where a thing touches the ground, softer further
+ * from it. k = 0 (or softDeg = 0) is the middle of the disc: the plain sun.
+ */
+const _sa = new THREE.Vector3(), _sb = new THREE.Vector3(), _sd = new THREE.Vector3();
+export function aimSun(k = 0, softDeg = 0) {
+  if (!state.sunDir || !shadowAt.r) return; const d = _sd.copy(state.sunDir);
+  if (k > 0 && softDeg > 0) { const [u, v] = sunDisc(k); const t = Math.tan(THREE.MathUtils.degToRad(softDeg));
+    _sa.set(0, 1, 0); if (Math.abs(d.y) > 0.95) _sa.set(1, 0, 0); _sa.cross(d).normalize(); _sb.crossVectors(d, _sa); d.addScaledVector(_sa, u * t).addScaledVector(_sb, v * t).normalize(); }
+  sun.position.copy(shadowAt.c).addScaledVector(d, shadowAt.r * 3);
+}
 /** Near and far planes that just hold the model and the ground from where the camera is: the best depth precision a plain depth buffer gives. */
 const _v = new THREE.Vector3();
 function fitDepth() {
@@ -88,7 +109,9 @@ function fitDepth() {
   if (Math.abs(camera.near - near) > near * 0.05 || Math.abs(camera.far - far) > far * 0.05) { camera.near = near; camera.far = far; camera.updateProjectionMatrix(); }
 }
 let quality = "high";
-export function setQuality(q) { quality = q; gtao.enabled = q === "high" && !moving; smaa.enabled = q !== "fast"; renderer.shadowMap.enabled = q !== "fast"; sun.castShadow = q !== "fast"; setScale(1, true); scene.traverse((o) => { if (o.material) o.material.needsUpdate = true; }); shadowDirty(); }
+const aoOn = () => quality === "high" && STYLES[state.display.style].ao; // ambient occlusion: High, in the styles that are lit
+const shadowsOn = () => quality !== "fast" && STYLES[state.display.style].shadows;
+export function setQuality(q) { quality = q; gtao.enabled = aoOn() && !moving; smaa.enabled = q !== "fast"; renderer.shadowMap.enabled = q !== "fast"; sun.castShadow = q !== "fast"; setScale(1, true); scene.traverse((o) => { if (o.material) o.material.needsUpdate = true; }); shadowDirty(); }
 let scale = 1;
 function setScale(s, force = false) { if (s === scale && !force) return; scale = s; const pr = basePixelRatio() * s; renderer.setPixelRatio(pr); composer.setPixelRatio(pr); resize(); }
 export function resize() { const w = view.clientWidth || 800, h = view.clientHeight || 600; renderer.setSize(w, h, false); composer.setSize(w, h); camera.aspect = w / h; camera.updateProjectionMatrix(); dirty(); }
@@ -107,6 +130,49 @@ function materialFor(model, id) {
 // ---------------------------------------------------------------- the runtime
 export const runtime = new BimjaRuntime({ scene, camera, materialFor, onChange: shadowDirty, budget: 15_000_000 });
 
+// ---------------------------------------------------------------- display styles: Realistic, White model, Hidden line, Illustration, X-ray
+// A style changes what the parts are drawn with (their own materials, matte white, flat white, a see-through glow), whether
+// outlines are drawn, and the sky, ground and colour look around them. The model, its materials and the light stay as they
+// are underneath: going back to Realistic shows them again. state.display is saved with the project.
+const TONE_MAP = { agx: THREE.AgXToneMapping, aces: THREE.ACESFilmicToneMapping, neutral: THREE.NeutralToneMapping };
+const backdrop = new THREE.Color(); const haze = new THREE.Fog(0xc9d5e0, 1, 2); let groundReal = ground.material, groundShown = true;
+/** The ground the person chose (a material, or null for none). The styles draw it their own way. */
+export function setGround(material) { groundShown = !!material; if (material) groundReal = material; applyDisplay(); }
+const _hidden = []; const showAgain = () => { for (const x of _hidden) x.visible = true; _hidden.length = 0; };
+/** Left out of the outline drawing: the sky, the red selection and glass (so the lines behind a window show through it). Returns the undo. */
+function hideForOutlines() {
+  const kind = STYLES[state.display.style].materials; const off = (x) => { if (x && x.visible) { x.visible = false; _hidden.push(x); } };
+  off(sky); off(runtime.highlightMaterial); if (kind === "real") eachMaterial((m) => { if (m.transparent) off(m); }); else off(styleMats.glassOf(kind));
+  return showAgain;
+}
+/** Draw with the current style, light settings and quality (state.display, state.light). Called after any of them changes. */
+export function applyDisplay() {
+  const d = state.display, S = STYLES[d.style], L = state.light;
+  sky.visible = S.sky; scene.background = S.sky ? null : backdrop.set(S.background); fillLight();
+  const gm = groundShown ? styleMats.ground(S.ground, groundReal) : null; ground.visible = !!gm; if (gm) ground.material = gm;
+  renderer.toneMapping = S.tone === "user" ? TONE_MAP[d.tone] : S.tone === "neutral" ? THREE.NeutralToneMapping : S.tone === "soft" ? THREE.ReinhardToneMapping : THREE.NoToneMapping;
+  renderer.toneMappingExposure = S.tone === "user" || S.tone === "neutral" ? L.exposure ?? 1 : 1;
+  const size = state.modelBox.getSize(_v).length() || 200; haze.near = size * 0.6; haze.far = size * 6; scene.fog = L.fog && S.sky ? haze : null;
+  bloom.enabled = !!L.bloom && S.tone === "user"; gtao.enabled = aoOn() && !moving;
+  edge.enabled = outlineOn(d); edge.setLine({ color: S.line.color, strength: S.line.strength, width: d.line });
+  for (const b of $("styleBar").children) b.setAttribute("aria-pressed", String(b.dataset.style === d.style));
+  $("outlines").checked = outlineOn(d); $("outlines").disabled = !!S.always; $("lineWidth").value = d.line; $("lineWidthOut").textContent = `${Math.round(d.line)} px`;
+  $("shadowSoft").value = d.soft; $("shadowSoftOut").textContent = d.soft ? `${d.soft.toFixed(1)}°` : "sharp"; $("tone").value = d.tone; $("tone").disabled = S.tone !== "user";
+  document.body.dataset.style = d.style; shadowDirty();
+}
+/**
+ * Change the display: { style, outlines: { <style>: true | false }, line, soft, tone } (display-styles.js). Only what is
+ * given changes; replace: take these as the whole setting (a project being opened; what it does not say is the default).
+ */
+export function setDisplay(o = {}, { replace = false, quiet = false } = {}) {
+  const was = STYLES[state.display.style].materials; const next = normalizeDisplay(replace ? o : { ...state.display, ...o, outlines: { ...state.display.outlines, ...(o?.outlines || {}) } });
+  for (const k of Object.keys(state.display)) delete state.display[k]; Object.assign(state.display, next); const kind = STYLES[next.style].materials;
+  runtime.style = kind === "real" ? null : (m, overview) => styleMats.drawn(kind, m, overview); if (kind !== was) runtime.restyle();
+  applyDisplay(); if (!quiet) document.dispatchEvent(new CustomEvent("bimja:display"));
+}
+/** After a material changed between solid and glass: the white and line styles draw the two differently. */
+export function restyle() { if (runtime.style) runtime.restyle(); }
+
 const sameFile = (a, b) => a.name === b.name && a.size === b.size;
 /**
  * Open .bimja sources. replace: close what is open first (Open); otherwise add them to the scene (Add): the models already
@@ -116,7 +182,7 @@ export async function openSources(sources, { replace = true } = {}) {
   if (replace) newScene({ quiet: true });
   const fresh = sources.filter((s) => !runtime.models.some((m) => sameFile(m.source, s))); const skipped = sources.length - fresh.length; const had = runtime.models.length;
   const t0 = performance.now(); info(`Opening ${fresh.length} file${fresh.length === 1 ? "" : "s"}...`);
-  for (const s of fresh) { try { await runtime.add(s); } catch (e) { info(`${s.name}: ${e.message}`); listModels(); throw e; } }
+  holdRefine(true); try { for (const s of fresh) { try { await runtime.add(s); } catch (e) { info(`${s.name}: ${e.message}`); listModels(); throw e; } } } finally { holdRefine(false); } // the PC opens the files first; the picture sharpens afterwards
   state.modelBox = runtime.box(); if (!had) frameAll(); else { fitDepth(); runtime.plan(true); } placeGround(); setSun(); listModels(); listViews(); setTitle();
   info(`${had ? "Added" : "Opened"} ${fresh.length} model${fresh.length === 1 ? "" : "s"} in ${((performance.now() - t0) / 1000).toFixed(1)} s${skipped ? ` (${skipped} already open)` : ""}: the whole model is on screen; detail fills in where you look.`);
   document.dispatchEvent(new CustomEvent("bimja:opened", { detail: { added: had > 0 } }));
@@ -165,7 +231,8 @@ export function listViews() {
 
 // ---------------------------------------------------------------- navigation: orbit, fly, walk
 const keys = new Set(); export let mode = "orbit"; let yaw = 0, pitch = 0, dragging = false, last = null, down = null;
-addEventListener("keydown", (e) => { if (e.target.closest("input, select, textarea, dialog")) return; keys.add(e.code); if (mode !== "orbit" && /^(Key[WASDQE]|Shift)/.test(e.code)) e.preventDefault(); });
+addEventListener("keydown", (e) => { if (e.target.closest("input, select, textarea, dialog")) return; keys.add(e.code); if (mode !== "orbit" && /^(Key[WASDQE]|Shift)/.test(e.code)) e.preventDefault();
+  if (!e.ctrlKey && !e.metaKey && !e.altKey && !e.repeat && /^Digit[1-5]$/.test(e.code)) setDisplay({ style: STYLE_ORDER[Number(e.code.slice(5)) - 1] }); }); // 1 to 5: the display styles
 addEventListener("keyup", (e) => keys.delete(e.code)); addEventListener("blur", () => keys.clear());
 export function setMode(m) { mode = m; controls.enabled = m === "orbit"; const e = new THREE.Euler().setFromQuaternion(camera.quaternion, "YXZ"); yaw = e.y; pitch = e.x;
   if (m === "walk") camera.position.y = Math.max(camera.position.y, state.groundZ + 1.65);
@@ -233,14 +300,40 @@ for (const b of document.querySelectorAll("[data-nav]")) b.onclick = () => setMo
 $("frameAll").onclick = frameAll; $("viewFilter").oninput = listViews;
 $("saveView").onclick = () => { const name = (prompt("Name for this view", `View ${state.views.length + 1}`) || "").trim(); if (!name) return; state.views.push({ name, ...currentView() }); listViews(); document.dispatchEvent(new CustomEvent("bimja:views")); };
 $("quality").onchange = (e) => setQuality(e.target.value);
+for (const k of STYLE_ORDER) { const b = document.createElement("button"); b.type = "button"; b.dataset.style = k; b.textContent = STYLES[k].name; b.dataset.tip = `${STYLES[k].tip} Key ${STYLES[k].key}.`; b.setAttribute("aria-pressed", "false"); b.onclick = () => setDisplay({ style: k }); $("styleBar").append(b); }
+for (const [k, label] of Object.entries(TONES)) $("tone").append(new Option(label, k));
+$("outlines").onchange = (e) => setDisplay({ outlines: { [state.display.style]: e.target.checked } });
+$("lineWidth").oninput = (e) => setDisplay({ line: Number(e.target.value) }); $("shadowSoft").oninput = (e) => setDisplay({ soft: Number(e.target.value) }); $("tone").onchange = (e) => setDisplay({ tone: e.target.value });
 $("budget").oninput = (e) => { runtime.budget = Number(e.target.value) * 1e6; $("budgetOut").textContent = `${e.target.value}M`; runtime.plan(true); }; $("budgetOut").textContent = "15M";
 
 // ---------------------------------------------------------------- the loop: draw only when something changed, keep streaming while the camera moves
 // While the camera moves the studio draws a lighter frame (no ambient occlusion; a smaller picture too when frames take long)
 // and holds the shadow map; a moment after it stops, the full picture is drawn once and kept.
+// Once the camera rests and nothing is loading, the picture sharpens: it is drawn again and again, each time shifted a little
+// inside its pixels and lit from another point of the sun's disc, and the average is shown (render-modes.js, Accumulator).
+// Edges come out clean and shadows soft, the way a photo render does it. Any change starts over from the plain picture.
 let lastT = performance.now(), lastCam = new THREE.Matrix4(), moving = false, lastMove = 0, lastShadow = 0, frameMs = 16, slow = false;
+const accum = new Accumulator(); const refine = { at: 0, ms: 0, stop: false }; const _size = new THREE.Vector2(); let hold = 0;
+const REFINE_GIVE_UP_MS = Number(new URLSearchParams(location.search).get("sharpen_ms")) || 450; // a picture slower than this ends the sharpening for this rest (?sharpen_ms= changes it: the browser test draws in software)
+/** While a photo or a video is being rendered the view does not sharpen (the renderer is busy at another size). Call with true, then with false. */
+export function holdRefine(on) { hold = Math.max(0, hold + (on ? 1 : -1)); accum.reset(); if (!on) dirty(); }
 /** Full quality for a render: every effect on, full size, fresh shadows. */
-export function prepareFinal() { moving = false; gtao.enabled = quality === "high"; if (scale !== 1) setScale(1); sun.shadow.needsUpdate = true; shadowStale = false; }
+export function prepareFinal() { moving = false; gtao.enabled = aoOn(); if (scale !== 1) setScale(1); aimSun(); sun.shadow.needsUpdate = shadowsOn(); shadowStale = false; }
+function refineStep(now) {
+  const n = refineSamples(quality); if (!n || moving || hold || refine.stop || accum.count >= n || !runtime.models.length || runtime.loading || runtime.queue.length || document.hidden) return;
+  const k = accum.count; if (k > 0) { const gap = now - refine.at; refine.ms = refine.ms ? refine.ms + (gap - refine.ms) * 0.3 : gap; } refine.at = now;
+  if (refine.ms > REFINE_GIVE_UP_MS) { refine.stop = true; showHud(); return; } // one picture takes this PC too long: stay with what is on screen, so the studio answers at once
+  const soft = shadowsOn() && state.display.soft > 0 && refine.ms < 200; // on a PC where one picture takes long, the shadow map is not drawn again for each
+  renderer.getDrawingBufferSize(_size); const [jx, jy] = pixelShift(k); camera.setViewOffset(_size.x, _size.y, jx, jy, _size.x, _size.y);
+  if (soft) { aimSun(k, state.display.soft); sun.shadow.needsUpdate = true; }
+  composer.renderToScreen = false;
+  try { composer.render(); } finally { composer.renderToScreen = true; camera.clearViewOffset(); if (soft) { aimSun(); sun.shadow.needsUpdate = true; } } // the plain sun again for whatever is drawn next
+  accum.add(renderer, composer.readBuffer.texture); accum.show(renderer); showHud();
+}
+function showHud() {
+  const s = runtime.stats, n = refineSamples(quality); const sharp = !n || !runtime.models.length ? "" : accum.count >= n ? "\npicture sharp" : refine.stop ? "" : accum.count ? `\nsharpening ${accum.count} of ${n}` : "";
+  $("hud").textContent = runtime.models.length ? `cells   ${s.detail} of ${s.cells} in detail${s.loading ? `, ${s.loading} loading` : ""}\ndetail  ${(s.triangles / 1e6).toFixed(1)}M triangles\noverview ${(s.overview / 1e6).toFixed(2)}M triangles\nmodels  ${runtime.models.length}${s.errors ? `\nerrors  ${s.errors}` : ""}${sharp}` : "no model";
+}
 function loop(now) {
   requestAnimationFrame(loop); const dt = Math.min(0.1, (now - lastT) / 1000); const raw = now - lastT; lastT = now;
   let moved = stepMove(dt); for (const h of frameHooks) moved = h(now, dt) || moved; if (controls.enabled) moved = controls.update() || moved;
@@ -248,16 +341,16 @@ function loop(now) {
   if (moved) { fitDepth(); fitShadow(); runtime.plan(); needFrame = true; lastMove = now;
     if (!moving) { moving = true; gtao.enabled = false; if (slow) setScale(0.66); }
     else { frameMs += (raw - frameMs) * 0.1; if (!slow && frameMs > 45) { slow = true; setScale(0.66); } else if (slow && frameMs < 20) { slow = false; setScale(1); } } }
-  else if (moving && now - lastMove > 240) { moving = false; gtao.enabled = quality === "high"; setScale(1); shadowStale = true; needFrame = true; }
+  else if (moving && now - lastMove > 240) { moving = false; gtao.enabled = aoOn(); setScale(1); shadowStale = true; needFrame = true; }
   if (runtime.loading) runtime.plan();
-  if (!needFrame) return; needFrame = false;
-  if (shadowStale && (!moving || now - lastShadow > 500)) { sun.shadow.needsUpdate = true; shadowStale = false; lastShadow = now; }
-  composer.render();
-  const s = runtime.stats; $("hud").textContent = runtime.models.length ? `cells   ${s.detail} of ${s.cells} in detail${s.loading ? `, ${s.loading} loading` : ""}\ndetail  ${(s.triangles / 1e6).toFixed(1)}M triangles\noverview ${(s.overview / 1e6).toFixed(2)}M triangles\nmodels  ${runtime.models.length}${s.errors ? `\nerrors  ${s.errors}` : ""}` : "no model";
+  if (!needFrame) { refineStep(now); return; } needFrame = false; accum.reset(); refine.ms = 0; refine.stop = false;
+  if (shadowStale && shadowsOn() && (!moving || now - lastShadow > 500)) { sun.shadow.needsUpdate = true; shadowStale = false; lastShadow = now; }
+  composer.render(); showHud();
 }
-setScale(1, true); setSun(); resize(); requestAnimationFrame(loop);
+setScale(1, true); setSun(); setDisplay({}, { quiet: true }); resize(); requestAnimationFrame(loop);
 
 // Scripted use (the browser smoke test in CI, and the plugin): open files and wait for detail.
-window.bimjaStudio = { runtime, sun, hemi, controls, frameHooks, materialHooks, selection, select, clearSelection, openSources, newScene, removeModel, librarySource, aim, frameAll, setSun, setMode, currentView, allViews, state, renderer, scene, camera, composer, dirty, api, THREE };
+window.bimjaStudio = { runtime, sun, hemi, controls, frameHooks, materialHooks, selection, select, clearSelection, openSources, newScene, removeModel, librarySource, aim, frameAll, setSun, setMode, currentView, allViews, state, renderer, scene, camera, composer, dirty, api, THREE,
+  setDisplay, setQuality, STYLES, sky, ground, edge, sharpened: () => accum.count };
 const auto = new URLSearchParams(location.search).get("open"); // ?open=<library id>,<library id>: open these from the Library at start
 if (auto && !new URLSearchParams(location.search).get("project")) (async () => { const r = await (await api("/bimja")).json(); const want = auto.split(","); const files = r.files.filter((f) => want.includes(f.id) || want.includes(f.name)); if (files.length) await openSources(files.map((f) => librarySource(f.id, f.name, f.size))); })().catch((e) => info(e.message));

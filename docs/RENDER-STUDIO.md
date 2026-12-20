@@ -14,6 +14,7 @@ node bin/bimja-render.mjs studio     # prints and opens http://127.0.0.1:7788/re
   model, and Orbit / Fly / Walk. On the right the three workspaces: **Materials**, **Photo**, **Video**.
 - **Left**: Models, the Model tree, Views, Display.
 - **Right**: the controls of the workspace you are in.
+- **Over the view**: the display style (Realistic, White model, Hidden line, Illustration, X-ray) and the light.
 
 ## Opening and adding models
 
@@ -58,7 +59,11 @@ The counter at the bottom right shows cells in detail, triangles in detail and i
 ### Keeping heavy models smooth
 
 - While the camera moves the studio draws a lighter frame: no ambient occlusion, and a smaller picture when frames take
-  longer than about 45 ms. A quarter of a second after it stops, the full picture is drawn once and kept.
+  longer than about 45 ms. A quarter of a second after it stops, the full picture is drawn once, and then sharpened
+  (Display styles, below) while nothing changes.
+- Sharpening never gets in the way: any movement or change drops it at once, it waits while files open and while a photo
+  or video renders, and on a PC where one picture takes longer than about half a second it stops by itself for that rest.
+  Quality **Fast** does not sharpen at all.
 - The shadow map is drawn again only when the sun, the model or the area in view changes, not on every frame.
 - The depth buffer is a plain one with the near and far planes fitted to the model each frame, so the graphics card skips
   hidden surfaces before shading them.
@@ -70,9 +75,43 @@ The counter at the bottom right shows cells in detail, triangles in detail and i
 - Orbit (drag, right-drag to pan, scroll), Fly and Walk (eye height): W A S D, Q E down and up, Shift faster, drag to look.
 - **Views**: the viewpoints saved in Navisworks (grouped by folder), and views you save here (**Save this view**). Tick views
   to render them all from Photo, or to make a video from them.
-- **Display**: Look (High: shadows and ambient occlusion; Medium; Fast) and the detail budget.
+- **Display**: Quality (High: shadows, ambient occlusion, sharpens fully; Medium: shadows, sharpens a little; Fast: very
+  heavy models), outlines, line weight, shadow softness, colours and the detail budget (next section).
 - Click an element that is in detail: it is highlighted, its properties show under **Selected** (Materials workspace), and
   the Model tree opens at it.
+
+## Display styles
+
+The bar over the view (keys **1** to **5**) changes how the model is drawn. It is a way of looking, not an edit: materials,
+selections and the model stay as they are, nothing is loaded again, and the switch is immediate on any model size.
+
+| Style | What you see | Use it for |
+|---|---|---|
+| **Realistic** (1) | Materials, sun, sky, shadows, ambient occlusion | The presentation picture |
+| **White model** (2) | Everything matte white in a neutral light, glass stays clear | Form, massing and shadows without the materials |
+| **Hidden line** (3) | Black lines on white, the sun's shade and shadows in light grey | A drawing of the model; prints well |
+| **Illustration** (4) | The materials in true colours, with drawn outlines | Diagrams and explanatory pictures |
+| **X-ray** (5) | The whole model see-through and glowing on a dark background | Seeing what is inside and behind |
+
+- **Outlines** (Display) switches the drawn lines on or off for the style you are in; the studio remembers it per style.
+  Hidden line always has them. A line is drawn where one part stops in front of another and where a surface turns a corner
+  of more than about 30 degrees; **Line weight** is 1 to 4 pixels (at Full HD; larger pictures scale it up so a 4K photo
+  matches the screen). Lines inside a far, busy part of the model fade to grey so it does not turn black; the model's
+  outline against the sky keeps its weight.
+- **The picture sharpens when you stop.** Once the camera rests, the studio draws the same view again a few times, each
+  time shifted by less than a pixel and with the sun at another point of its disc, and averages the pictures: edges come
+  out clean, and shadows get the soft edge of a real sun (sharp where an object touches the ground, softer further away).
+  High uses 16 pictures, Medium 8. The counter at the bottom right shows "sharpening 5 of 16", then "picture sharp".
+  **Shadow softness** (0 to 3 degrees; 0.8 by default, a sun about three times its real width, which reads well on
+  buildings) sets how wide that edge is; 0 keeps hard shadows.
+- **Colours** (for Realistic): Natural (soft contrast, the look projects always had), Vivid (film contrast) or True colours.
+  White model and Illustration always use true colours, so a white model is white.
+- **Light** (the list beside the style bar): Clear day, Soft morning, Golden hour, Overcast, Dusk or Studio soft (a high
+  sun with a strong, even fill: good with White model and Illustration) in one choice. Fine-tune in Photo or Video; the list
+  then shows "Light: your own".
+- **Photos and videos** are rendered in the style on screen, with the same outlines and soft shadows.
+- The style and these settings are saved with the scene and the project. A project saved before the styles existed opens
+  as Realistic with the Natural colours: the picture it always had.
 
 ## Model tree
 
@@ -148,7 +187,7 @@ model's own colours until their detail loads.
 
 ## Light, sky and lens (Photo and Video)
 
-Presets (Clear day, Soft morning, Golden hour, Overcast, Dusk), time of day and date; under **More light settings**:
+Presets (Clear day, Soft morning, Golden hour, Overcast, Dusk, Studio soft; the same list is over the view), time of day and date; under **More light settings**:
 latitude and project north (degrees from the model's +Y, clockwise), exposure, sun strength, sky haze, fill light, glow on
 bright areas, distance haze and the ground (grass, paving, concrete, asphalt, none). **Lens**: field of view, with the
 matching focal length on a full-frame camera.
@@ -201,11 +240,16 @@ not set up.
 
 - Selecting, highlighting and material edits show on cells in detail, not on the overview.
 - Textures from the source are not carried: colours and material names come from Navisworks, textures from the studio.
+- Outlines are found in the finished picture (depth and surface direction per pixel), not in the geometry: two parts that
+  lie in one plane get no line between them, and glass is left out of the lines so that what is behind it stays readable.
+  In X-ray every part is added to the picture, so a very dense model glows brightly where many parts overlap.
+- Sharpening and soft shadows are not path tracing: light still comes from the sun and the sky only, without bounced light.
 - Not in this version: artificial lights (light fittings), people and vegetation assets, depth of field, clouds, reflections
   computed per object (reflections come from the sky), two-point perspective correction.
 - Render speed depends on the graphics card: a 4K image with 16 samples draws the scene 16 times at 4K; a 60-second video at
   30 frames a second is 1,800 frames. A long 4K video is held in memory until it is written.
 - Tested in headless Chrome with software WebGL in CI (`tests/studio-browser.mjs`: opening, adding and removing models, the
   tree, the material editor, JPG and PNG images, an MP4 that plays back, an update from the add-in, project open and save,
-  material sync through a stand-in for Navisworks), and on invented models only. Frame rates on a real
+  material sync through a stand-in for Navisworks, the five display styles, sharpening, a photo in a style, old and new
+  projects), and on invented models only. Frame rates on a real
   graphics card and a real heavy model have to be measured on that PC (docs/handover/04-acceptance.md has the table).

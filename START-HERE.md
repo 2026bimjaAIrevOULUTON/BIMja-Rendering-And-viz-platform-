@@ -62,7 +62,8 @@ download Microsoft's C# compiler package (Microsoft.Net.Compilers.Toolset, about
    next and **Add to scene**, one model at a time. (Or the **Open** and **Add model** buttons, to pick files in
    Explorer.) Then **Materials** (automatic materials, a library of 150 materials, change or edit the material of
    what you select), **Photo** (JPG or PNG images) and **Video** (stops
-   along a strip, rendered as an MP4). Outputs go to the `renders` folder here. The studio's own guide: [docs/RENDER-STUDIO.md](docs/RENDER-STUDIO.md).
+   along a strip, rendered as an MP4). The bar over the model changes the display style (Realistic, White model,
+   Hidden line, Illustration, X-ray; keys 1 to 5) and the light; when you stop moving, the picture sharpens by itself. Outputs go to the `renders` folder here. The studio's own guide: [docs/RENDER-STUDIO.md](docs/RENDER-STUDIO.md).
 
 The other buttons on the **BIMja** tab:
 

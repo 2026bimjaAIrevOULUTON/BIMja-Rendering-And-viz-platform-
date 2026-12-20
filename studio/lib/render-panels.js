@@ -1,8 +1,8 @@
 // The rendering studio's workspaces (render.html): the material editor, Photo (JPG and PNG images) and Video (MP4), with
 // light, camera, results and projects. Works on whatever render-studio.js has open. No AI: every action is a control here.
 import * as THREE from "three";
-import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js";
-import { runtime, state, renderer, scene, camera, composer, sun, sky, ground, materialHooks, frameHooks, selection, select, setSun, aim, currentView, listViews, allViews, tickedViews, fitShadow, prepareFinal, resize, dirty, api, agentInfo, controls, openSources, librarySource, modelName, info, esc } from "./render-studio.js";
+import { runtime, state, renderer, camera, composer, sun, sky, materialHooks, frameHooks, selection, select, setSun, aim, currentView, listViews, allViews, tickedViews, fitShadow, prepareFinal, resize, dirty, shadowDirty, api, agentInfo, controls, openSources, librarySource, modelName, info, esc, setGround, setDisplay, restyle, aimSun, holdRefine } from "./render-studio.js";
+import { softFor, pixelShift } from "./display-styles.js";
 import { LIBRARY, LIBRARY_BASE, libraryId, libraryMaterial, resolveModel, RULE_FIELDS, TEXTURES, setEdits, refreshMaterial, appearanceOf, baseOf, setSynced, syncApplies, setNamedLooks, fileBase, lookOf, swatchOf, editFor } from "./render-materials.js";
 import { fileMaterialName, navLookup } from "./material-resolve.js";
 import { MATERIAL_GROUPS, groupOf, lookForName, isColourName } from "./material-rules.js";
@@ -102,7 +102,7 @@ export function editMaterial(name) {
 /** Change the material in the editor: values are merged into its edit (null removes a value); a first edit of one of the model's materials rebuilds the cells once. */
 function changeMaterial(change, { replace = false } = {}) {
   if (!editing) return; const edits = state.materials.edits; const had = !!edits[editing]; const e = replace ? { ...change } : { ...(editFor(edits, editing, baseOf(editing)) || {}), ...change }; // a first edit starts from what is on screen for (const k of Object.keys(e)) if (e[k] == null) delete e[k];
-  if (Object.keys(e).length) edits[editing] = e; else delete edits[editing]; refreshMaterial(editing);
+  if (Object.keys(e).length) edits[editing] = e; else delete edits[editing]; refreshMaterial(editing); restyle(); // the white and line styles draw glass differently from solid parts
   if (had !== !!edits[editing]) applyMaterials(); else { saveLocal(); } editMaterial(editing);
 }
 $("mePreset").onchange = (e) => changeMaterial(e.target.value ? { preset: e.target.value } : {}, { replace: true });
@@ -256,21 +256,29 @@ const LIGHT = {
   "Golden hour": { hour: 18.1, haze: 8, exposure: 1.15, sunPow: 1.1, fill: 0.7, fog: true },
   Overcast: { hour: 12, haze: 18, exposure: 1.25, sunPow: 0.15, fill: 1.8, fog: true },
   Dusk: { hour: 19.2, haze: 10, exposure: 1.7, sunPow: 0.35, fill: 0.5, fog: false },
+  "Studio soft": { hour: 13, haze: 2, exposure: 1.1, sunPow: 0.45, fill: 1.7, fog: false }, // an even light with a gentle sun: for the white model and for judging materials
 };
-Object.assign(state.light, { exposure: 1, haze: 4, bloom: false, fog: false, ground: "grass" });
-const bloom = new UnrealBloomPass(new THREE.Vector2(512, 512), 0.25, 0.4, 0.92); bloom.enabled = false; composer.insertPass(bloom, composer.passes.length - 2);
+Object.assign(state.light, { exposure: 1, haze: 4, bloom: false, fog: false, ground: "grass", preset: null });
+/**
+ * Set the light: any of { hour, haze, exposure, sunPow, fill, fog, bloom, ground, preset }. preset names the choice it came
+ * from (shown on the bar over the model); a change of the time or of a slider makes it a light of the person's own.
+ * The exposure, the glow, the haze and the ground are drawn by the display style (render-studio.js, applyDisplay).
+ */
 export function setLight(o = {}) {
-  Object.assign(state.light, o); const L = state.light; renderer.toneMappingExposure = L.exposure; sky.material.uniforms.turbidity.value = L.haze; bloom.enabled = !!L.bloom;
-  const size = state.modelBox.getSize(new THREE.Vector3()).length() || 200; scene.fog = L.fog ? new THREE.Fog(0xc9d5e0, size * 0.6, size * 6) : null;
-  if (L.ground === "none") ground.visible = false; else { ground.visible = true; ground.material = libraryMaterial(L.ground === "grass" ? "grass" : L.ground === "paving" ? "paving" : L.ground === "asphalt" ? "asphalt" : "concrete"); }
+  const own = ["hour", "haze", "exposure", "sunPow", "fill", "fog"].some((k) => k in o) && !("preset" in o); Object.assign(state.light, o); const L = state.light; if (own) L.preset = null; if (L.preset && !LIGHT[L.preset]) L.preset = null;
+  sky.material.uniforms.turbidity.value = L.haze;
+  setGround(L.ground === "none" ? null : libraryMaterial(L.ground === "grass" ? "grass" : L.ground === "paving" ? "paving" : L.ground === "asphalt" ? "asphalt" : "concrete")); // also draws with the new light (applyDisplay)
+  $("lightQuick").value = L.preset || "";
   for (const [id, k, fmt] of [["exposure", "exposure", (v) => v.toFixed(2)], ["sunPow", "sunPow", (v) => `${Math.round(v * 100)}%`], ["haze", "haze", (v) => v.toFixed(1)], ["fill", "fill", (v) => `${Math.round(v * 100)}%`]]) { $(id).value = L[k]; $(`${id}Out`).textContent = fmt(Number(L[k])); }
   $("bloom").checked = !!L.bloom; $("fog").checked = !!L.fog; $("groundType").value = L.ground;
   setSun(o.hour != null ? { hour: o.hour } : {}); if (o.hour != null) $("time").value = o.hour; saveLocal();
 }
-for (const [name, p] of Object.entries(LIGHT)) { const b = document.createElement("button"); b.textContent = name; b.onclick = () => setLight(p); $("lightPresets").append(b); }
+$("lightQuick").append(new Option("Light: your own", ""));
+for (const [name, p] of Object.entries(LIGHT)) { const b = document.createElement("button"); b.textContent = name; b.onclick = () => setLight({ ...p, preset: name }); $("lightPresets").append(b); $("lightQuick").append(new Option(`Light: ${name}`, name)); }
+$("lightQuick").onchange = (e) => { if (LIGHT[e.target.value]) setLight({ ...LIGHT[e.target.value], preset: e.target.value }); else e.target.value = state.light.preset || ""; };
 for (const id of ["exposure", "sunPow", "haze", "fill"]) $(id).oninput = (e) => setLight({ [id]: Number(e.target.value) });
 $("bloom").onchange = (e) => setLight({ bloom: e.target.checked }); $("fog").onchange = (e) => setLight({ fog: e.target.checked }); $("groundType").onchange = (e) => setLight({ ground: e.target.value });
-for (const [id, key] of [["time", "hour"], ["day", "day"]]) $(id).oninput = (e) => { setSun({ [key]: Number(e.target.value) }); saveLocal(); };
+for (const [id, key] of [["time", "hour"], ["day", "day"]]) $(id).oninput = (e) => { setSun({ [key]: Number(e.target.value) }); if (key === "hour") { state.light.preset = null; $("lightQuick").value = ""; } saveLocal(); };
 $("lat").onchange = (e) => { setSun({ lat: Number(e.target.value) }); saveLocal(); }; $("north").onchange = (e) => { setSun({ north: Number(e.target.value) }); saveLocal(); };
 const showFov = () => { $("fov").value = Math.round(camera.fov); $("fovOut").textContent = `${Math.round(camera.fov)}° (${Math.round(12 / Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)))} mm)`; };
 $("fov").oninput = (e) => { camera.fov = Number(e.target.value); camera.updateProjectionMatrix(); showFov(); dirty(); }; showFov();
@@ -319,23 +327,26 @@ frameHooks.push((now) => { if (!playing) return false; const t = (now - playing.
 // ---------------------------------------------------------------- rendering: images and videos, made and saved on this PC
 const base = () => agentInfo().base, auth = () => (agentInfo().token ? { Authorization: `Bearer ${agentInfo().token}` } : {});
 const outLink = (u) => `${base()}${u}${agentInfo().token ? `?token=${encodeURIComponent(agentInfo().token)}` : ""}`;
-let cancelled = false; const halton = (i, b) => { let f = 1, r = 0; while (i > 0) { f /= b; r += f * (i % b); i = Math.floor(i / b); } return r; };
+let cancelled = false;
 function busy(text) { let o = document.querySelector(".rs-busy"); if (!text) { o?.remove(); return; } if (!o) { o = document.createElement("div"); o.className = "rs-busy"; document.querySelector(".rs-view").append(o); } o.textContent = text; }
 /**
- * One frame at width x height, with `samples` jittered passes averaged (anti-aliasing and softer shadow edges). Returns a canvas.
- * The passes are averaged by the browser's own compositing (pass k is drawn over the sum at 1/k), so 4K frames stay quick.
+ * One frame at width x height in the display style on screen, with `samples` passes averaged. Each pass is shifted a little
+ * inside its pixels (clean edges) and lit from another point of the sun's disc (the soft shadow edge of a real sun: Display,
+ * Shadow softness). Returns a canvas. The passes are averaged by the browser's own compositing (pass k is drawn over the sum
+ * at 1/k), so 4K frames stay quick.
  */
 async function renderFrame(width, height, samples) {
   const prev = { pr: renderer.getPixelRatio(), aspect: camera.aspect }; const max = renderer.capabilities.maxTextureSize;
   if (width > max || height > max) throw new Error(`this graphics card draws at most ${max} pixels a side`);
-  renderer.setPixelRatio(1); composer.setPixelRatio(1); renderer.setSize(width, height, false); composer.setSize(width, height); camera.aspect = width / height; camera.updateProjectionMatrix(); fitShadow(); prepareFinal();
-  const out = document.createElement("canvas"); out.width = width; out.height = height; const g = out.getContext("2d");
+  holdRefine(true); renderer.setPixelRatio(1); composer.setPixelRatio(1); renderer.setSize(width, height, false); composer.setSize(width, height); camera.aspect = width / height; camera.updateProjectionMatrix(); fitShadow(); prepareFinal();
+  const out = document.createElement("canvas"); out.width = width; out.height = height; const g = out.getContext("2d"); const soft = softFor(state.display.soft, samples);
   try {
-    for (let s = 0; s < samples; s++) { const jx = samples > 1 ? halton(s + 1, 2) - 0.5 : 0, jy = samples > 1 ? halton(s + 1, 3) - 0.5 : 0;
+    for (let s = 0; s < samples; s++) { const [jx, jy] = samples > 1 ? pixelShift(s + 1) : [0, 0];
+      if (s && soft > 0 && sun.castShadow) { aimSun(s, soft); sun.shadow.needsUpdate = true; }
       camera.setViewOffset(width, height, jx, jy, width, height); composer.render(); g.globalAlpha = 1 / (s + 1); g.drawImage(renderer.domElement, 0, 0, width, height);
       if (s % 4 === 3) await new Promise((r) => setTimeout(r, 0)); }
     g.globalAlpha = 1; return out;
-  } finally { camera.clearViewOffset(); renderer.setPixelRatio(prev.pr); composer.setPixelRatio(prev.pr); camera.aspect = prev.aspect; resize(); }
+  } finally { camera.clearViewOffset(); aimSun(); shadowDirty(); renderer.setPixelRatio(prev.pr); composer.setPixelRatio(prev.pr); camera.aspect = prev.aspect; resize(); holdRefine(false); }
 }
 const toBlob = (c, format) => new Promise((ok) => (format === "jpg" ? c.toBlob(ok, "image/jpeg", 0.95) : c.toBlob(ok, "image/png")));
 const sizeOf = (id) => $(id).value.split("x").map(Number);
@@ -398,16 +409,17 @@ const fileName = () => (runtime.models.length ? `${($("title").textContent || "i
 
 // ---------------------------------------------------------------- projects (saved on this PC) and the last state per set of models
 const FORMAT = "bimja-studio-scene";
-export function sceneState() { return { format: FORMAT, version: 2, files: runtime.models.map((m) => ({ name: m.name, size: m.source.size, batch: m.manifest.batch, ...(m.source.library ? { library: m.source.library } : {}) })), workspace: state.workspace, camera: currentView(), sun: state.sun, light: state.light, materials: state.materials, views: state.views, walks: state.walks.map(({ name, keys }) => ({ name, keys })) }; }
+export function sceneState() { return { format: FORMAT, version: 2, files: runtime.models.map((m) => ({ name: m.name, size: m.source.size, batch: m.manifest.batch, ...(m.source.library ? { library: m.source.library } : {}) })), workspace: state.workspace, camera: currentView(), sun: state.sun, light: state.light, display: state.display, materials: state.materials, views: state.views, walks: state.walks.map(({ name, keys }) => ({ name, keys })) }; }
 export function useScene(s) {
   if (s.format !== FORMAT) throw new Error("not a studio project"); Object.assign(state.sun, s.sun || {}); const M = { auto: true, rules: [], nav: [], hide: [], only: [], edits: {}, ...(s.materials || {}) }; for (const k of Object.keys(state.materials)) delete state.materials[k]; Object.assign(state.materials, M); setEdits(state.materials.edits, dirty); setSynced(state.materials.synced);
   state.views = s.views || []; state.walks = s.walks || []; walkSel = state.walks.length - 1; editing = null; $("matEdit").hidden = true;
   $("autoMat").checked = state.materials.auto; $("time").value = state.sun.hour; $("day").value = state.sun.day; $("lat").value = state.sun.lat; $("north").value = state.sun.north;
-  setLight(s.light || {}); listRules(); listWalks(); listViews(); if (s.camera) aim(s.camera); showFov(); applyMaterials();
+  setDisplay(s.display || {}, { replace: true, quiet: true }); // a project saved before the display styles opens as Realistic: the picture it had
+  setLight({ preset: null, ...(s.light || {}) }); listRules(); listWalks(); listViews(); if (s.camera) aim(s.camera); showFov(); applyMaterials();
 }
 const localKey = () => runtime.models.length ? `bimja-studio:${runtime.models.map((m) => m.manifest.batch?.set || m.name).sort().join("|")}` : null;
 let saveTimer = null; function saveLocal() { const k = localKey(); if (!k) return; clearTimeout(saveTimer); saveTimer = setTimeout(() => { try { localStorage.setItem(k, JSON.stringify(sceneState())); } catch { /* storage full (large texture pictures): the project file still holds everything */ } }, 400); }
-document.addEventListener("bimja:views", saveLocal);
+document.addEventListener("bimja:views", saveLocal); document.addEventListener("bimja:display", saveLocal);
 let pendingScene = null; // a project being opened: applied when its models are open
 document.addEventListener("bimja:opened", (ev) => {
   if (pendingScene) { const s = pendingScene; pendingScene = null; useScene(s); return; }
@@ -444,4 +456,4 @@ listRules(); listWalks(); listMaterials();
   if (project) (async () => { let sources = []; const want = (q.get("open") || "").split(",").filter(Boolean);
     if (want.length) { try { const lib = (await (await api("/bimja")).json()).files; const seen = new Set(); sources = lib.filter((f) => (want.includes(f.id) || want.includes(f.name)) && !seen.has(f.name) && seen.add(f.name)).map((f) => librarySource(f.id, f.name, f.size)); } catch { /* no Library: the saved project still opens */ } }
     await openProjectOr(project, sources); })().catch((e) => info(e.message)); }
-window.bimjaRender = { renderStill, renderVideo, cameraAtTime, applyMaterials, setLight, useScene, sceneState, openProject, setWorkspace, editMaterial, pickMaterial, syncFromNavisworks, state };
+window.bimjaRender = { renderStill, renderVideo, cameraAtTime, applyMaterials, setLight, setDisplay, useScene, sceneState, openProject, setWorkspace, editMaterial, pickMaterial, syncFromNavisworks, state, LIGHT };
