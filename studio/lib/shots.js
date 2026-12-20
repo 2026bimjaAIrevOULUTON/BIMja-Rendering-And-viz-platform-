@@ -84,9 +84,12 @@ const r4 = (n) => Math.round(n * 1e4) / 1e4;
 export function autoShots(bbox) {
   const [x0, y0, z0, x1, y1, z1] = bbox; const c = [(x0 + x1) / 2, (y0 + y1) / 2, z0 + (z1 - z0) * 0.35];
   const R = Math.max(x1 - x0, y1 - y0, (z1 - z0) * 1.2) * 1.45 + 4; const H = Math.max(2, (z1 - z0) * 0.35);
+  // A wide, low model (a campus or a site: footprint over 8 times its height) seen from a few metres up shows as a thin
+  // line on the horizon, so its hero and orbit look down on it from about 17 degrees instead.
+  const flat = Math.max(x1 - x0, y1 - y0) > 8 * Math.max(z1 - z0, 0.1); const up = flat ? Math.max(H * 1.2, R * 0.37) : H * 1.2;
   return [
-    { kind: "still", name: "hero", pos: [c[0] + R * 0.75, c[1] - R * 0.95, z0 + H * 1.2], target: c, fov: 38 },
-    { kind: "orbit", name: "orbit", duration: 12, center: c, radius: R, height: H, from_deg: -120, to_deg: -30, fov: 38 },
+    { kind: "still", name: "hero", pos: [c[0] + R * 0.75, c[1] - R * 0.95, z0 + up], target: c, fov: 38 },
+    { kind: "orbit", name: "orbit", duration: 12, center: c, radius: R, height: flat ? Math.max(H, R * 0.3) : H, from_deg: -120, to_deg: -30, fov: 38 },
     { kind: "path", name: "approach", duration: 10, keys: [{ pos: [c[0], c[1] - R * 1.6, z0 + 1.7], target: [c[0], c[1], c[2] + H * 0.4] }, { pos: [c[0] + R * 0.1, c[1] - R * 0.8, z0 + H * 0.6], target: c }, { pos: [c[0] + R * 0.35, c[1] - R * 0.45, z0 + H], target: c }], fov: 42 },
     { kind: "panorama", name: "pano", pos: [c[0], y0 - Math.min(20, R * 0.3), z0 + 1.7], look_deg: 90 },
   ];

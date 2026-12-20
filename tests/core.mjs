@@ -29,4 +29,8 @@ const st = blenderConfig(checkJob({ ...base, shots: [...base.shots, orbit] }), {
 assert.ok(estimate({ ...base, output: { kind: "video", fps: 12 }, shots: [orbit] }).frames === 24);
 // auto shots are valid and frame the box
 const a = autoShots([-5, -5, 0, 5, 5, 10]); a.forEach((s, i) => checkShot(s, i)); assert.equal(a.length, 4); assert.ok(Math.hypot(a[0].pos[0], a[0].pos[1]) > 10);
+{ // a wide, low campus gets a hero that looks down on it; a building keeps its low hero
+  const f = autoShots([0, 0, 0, 830, 500, 9.5]); f.forEach((s, i) => checkShot(s, i)); const h = f[0], d = Math.hypot(h.pos[0] - h.target[0], h.pos[1] - h.target[1]);
+  assert.ok(Math.atan2(h.pos[2] - h.target[2], d) > (12 * Math.PI) / 180, `campus hero looks down: ${JSON.stringify(h)}`); assert.ok(f[1].height > 100, "campus orbit is raised");
+  assert.equal(a[0].pos[2], Math.max(2, 10 * 0.35) * 1.2, "a building's hero height is unchanged"); }
 console.log("core OK: job checks, looks, sun vectors, orbit/path/panorama cameras, Blender configs, estimates, auto shots");
