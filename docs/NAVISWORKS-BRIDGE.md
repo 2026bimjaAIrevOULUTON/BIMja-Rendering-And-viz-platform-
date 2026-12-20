@@ -150,7 +150,9 @@ These are MCP tools in `src/mcp.js`. Agents without MCP can call the same tools 
 
 | Tool | What it does |
 |---|---|
-| `navisworks_status` | Is Navisworks running with the add-in, which model is open, which project is linked |
+| `navisworks_status` | Heartbeat: is Navisworks running with the add-in, is it `busy`, which model is open (`document_id`), is an export running (`export_running`) |
+| `navisworks_export_status` | What happened to an export, by `request_id`: running, done (with the result), failed or cancelled |
+| `navisworks_cancel_export` | Stop a running export by `request_id`; the previous send stays |
 | `navisworks_selection` | What is selected in Navisworks now |
 | `navisworks_viewpoints` | Saved viewpoints and folders |
 | `navisworks_send_scene` | Send or update the selection into the linked project (same as the Send button) |
@@ -189,18 +191,35 @@ Source: `navisworks/src/` (C#, .NET Framework 4.8, x64). It is MIT, like the res
 
 | Endpoint | Does |
 |---|---|
-| `GET /api/health` | Version, Navisworks product, open document. No token needed, and nothing private is returned. |
+| `GET /api/ping` | Is the add-in there. No token needed, and nothing private is returned. Never waits for Navisworks' main thread. |
+| `GET /api/health` | Version, Navisworks product, open document, `document_id`, selection count, `busy` and `export_running`. While an export runs it answers at once with the last values, marked busy. |
 | `GET /api/selection` | Selected items: count, names, categories, bounding box |
 | `GET /api/viewpoints` | Saved viewpoints and folders, in the model frame |
 | `GET /api/project` | The project folder linked to the open model |
 | `GET /api/site` | Grid levels and boxes of floors, doors, stairs, ramps, terrain and roofs, for walkthrough planning ([NAVISWORKS-WALKTHROUGH.md](NAVISWORKS-WALKTHROUGH.md)) |
 | `POST /api/viewpoints/save` | Write saved viewpoints and a viewpoint animation. Dry run first; writes only with the confirm code ([format](NAVISWORKS-WALKTHROUGH.md#post-apiviewpointssave)) |
-| `POST /api/export` | Export the selection. Body: `name`, `out_dir` or `dir` (an exact project `source` folder), `include_hidden`, `properties`, `max_triangles` |
+| `POST /api/export` | Export the selection. Body: `name`, `out_dir` or `dir` (an exact project `source` folder), `include_hidden`, `properties`, `max_triangles`, `request_id`, `expect_document` |
+| `GET /api/export/status?request_id=` | `running`, `done` (with `result`), `failed` (with `error`) or `cancelled`. Without an id: the running or last export. 404 for an id it has no record of. |
+| `POST /api/export/cancel` | Body `{request_id}`: the running export stops at its next item |
+
+### Connection, timeouts and retries
+
+A large export holds Navisworks' main thread for minutes, so a client can time out, or lose the connection, while the export carries on. The rules below make sure a caller can always find out what happened, and that one request never exports twice.
+
+- **One export at a time, by request id.** `POST /api/export` takes a `request_id` (the Node client makes one with `crypto.randomUUID()`). The same id again returns that export's job (`repeated: true`, still running or with its result) instead of exporting again. Another id while one runs gets `409` naming the running one. The ribbon's Send and Export .bimja buttons register too, so an agent gets the `409` instead of waiting behind them. The last 20 exports are kept.
+- **Status and cancel never wait for Navisworks.** `GET /api/export/status`, `POST /api/export/cancel`, `GET /api/ping`, and `GET /api/health` during an export answer from the bridge's worker thread. Cancel stops the export at the next item, before `model.glb` is saved, so the previous send in the folder stays as it was. Cancelling with the progress bar in Navisworks is recorded as `cancelled` too.
+- **The right document.** `GET /api/health` returns `document_id`, a short hash of the open file's path. The client sends it back as `expect_document`. If another file is open by the time the export starts, the add-in answers `409` and exports nothing.
+- **Reconcile, never repeat.** On a timeout or a dropped connection, `bridgeExport` in `src/navisworks.js` asks `/api/export/status` for its request id every 2 s until the export ends, and returns that result (`reconciled: true`). It does not send the export again. If Navisworks has no record of the id (it restarted, or the add-in is older than the client) the error is `export_unknown`. If Navisworks goes away during the checks, the error is `not_connected`.
+- **Stale bridge file.** The bridge file holds Navisworks' process id. On Windows the client checks that process is still alive and reports `stale_bridge` when Navisworks crashed without removing the file, instead of waiting on a connection that will never come.
+- **Error codes.** Every client error has a `code` and `retryable`: `not_connected` (retryable once Navisworks is open), `stale_bridge`, `unauthorized` (the file is from another Navisworks session), `timeout` (it may still be working: check, don't repeat a write), `connection_lost` (the same), `conflict` (409), `bad_arg` (400), `bridge_error` (5xx, retryable only for 503), `cancelled` and `export_unknown`. MCP tool errors end with `[code …; retryable|not retryable; request_id …]`.
+- **Heartbeat.** `navisworks_status` answers within a few seconds whatever Navisworks is doing: if `/api/health` is slow but `/api/ping` answers, it reports `connected: true, busy: true` rather than "not connected".
+
+CLI: `bimja-render navisworks status`, `bimja-render navisworks export-status [request-id]`, `bimja-render navisworks cancel <request-id>`.
 
 ### Security
 
 - Listens on `127.0.0.1` only, port 7790 or one of the next ten.
-- Every call except health needs the token. The token is new each time Navisworks starts and is written, with the URL, to `%LOCALAPPDATA%\BIMja\navisworks-bridge.json`, which only this Windows user can read. The file is removed when Navisworks closes.
+- Every call except `/api/ping` needs the token. The token is new each time Navisworks starts and is written, with the URL, to `%LOCALAPPDATA%\BIMja\navisworks-bridge.json`, which only this Windows user can read. The file is removed when Navisworks closes.
 - Requests with an `Origin` header (a web page) get 403, and so do requests whose `Host` is not localhost (blocks DNS rebinding).
 - Bodies over 1 MB are refused.
 - `dir` must be an absolute path. The add-in refuses to write into a folder that already holds other files, unless it is a previous BIMja export or the `source` folder of a BIMja project.
@@ -273,7 +292,8 @@ What this does and does not show:
 
 Tested in CI and on Linux:
 
-- The add-in's non-Autodesk code (JSON, matrix handling, mesh welding, GLB writer, file rules, the local API and its security checks) runs in `navisworks/tests` with .NET 8.
+- The add-in's non-Autodesk code (JSON, matrix handling, mesh welding, GLB writer, file rules, the local API and its security checks, export request ids, cancel and status while an export holds the server) runs in `navisworks/tests` with .NET 8.
+- The Node client's transport (error codes, stale bridge file, busy heartbeat, reconcile after a timeout or dropped connection, one export per request id) runs against a stand-in bridge in `tests/navisworks-transport.mjs`.
 - The whole add-in compiles against stand-in Autodesk types (`navisworks/check/`, compile check only).
 - A GLB written by the C# code is read correctly by Node.
 - Navisworks-style exports convert to scene, IFC and Fragments; viz edits apply; render jobs pass the job checks.
@@ -282,7 +302,7 @@ Tested in CI and on Linux:
 
 Not tested yet:
 
-- Navisworks itself: the API calls, the transform convention of real models, the buttons on the Tool add-ins tab, the clipboard and dialogs, the user plug-in folder, and `install.ps1` on a real Navisworks machine (CI runs it as a dry run).
+- Navisworks itself: the API calls, cancel and status during a real export, the stale-file check after a real crash, the transform convention of real models, the buttons on the Tool add-ins tab, the clipboard and dialogs, the user plug-in folder, and `install.ps1` on a real Navisworks machine (CI runs it as a dry run).
 - `studio/fragments.html` in a browser. Its imports were checked against the published packages, but no browser has opened it yet.
 - The online Studio on GitHub Pages: its deploy fails until Pages is turned on for the repo (Settings → Pages → Source: GitHub Actions).
 - Very large models from a real Navisworks file. The streaming path was measured with the public Schependomlaan sample repeated up to 44 million triangles (see [Heavy models](#heavy-models)), not with a real federated NWD, and the parts have not been opened in a browser yet.

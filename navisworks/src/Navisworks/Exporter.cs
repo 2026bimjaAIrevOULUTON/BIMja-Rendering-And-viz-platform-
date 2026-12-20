@@ -26,6 +26,7 @@ namespace BIMja.NavisworksBridge.Navisworks
         public string Format = "glb";         // glb (model.glb, for Send scene) | bimja (.bimja files for the local rendering studio, see docs/BIMJA-FORMAT.md)
         public string Batches = "whole";      // .bimja only: whole (one file) | models (one file per loaded model / NWC) | items (one file per batch_max_items items)
         public int BatchMaxItems = 200000;
+        public ExportJob Job;                 // the bridge's job for this export (request id, cancel); null for the ribbon buttons
     }
 
     public static class Exporter
@@ -160,7 +161,7 @@ namespace BIMja.NavisworksBridge.Navisworks
                     simp = new Simplifier(glb, so);
                     for (int n = 0; n < items.Count; n++)
                     {
-                        if (!progress.Update((double)n / items.Count)) throw new BridgeException(409, "export cancelled in Navisworks");
+                        ExportJobs.ThrowIfCancelled(o.Job); if (!progress.Update((double)n / items.Count)) throw new ExportCancelledException("export cancelled in Navisworks");
                         var r = AddItem(items[n], n, s, offset, simp, o, ref convention, ref mismatched, ref failed, warnings);
                         if (r == null || r.Drop) continue;
                         triangles += r.Triangles; exported++;
@@ -233,7 +234,7 @@ namespace BIMja.NavisworksBridge.Navisworks
                         simp = new Simplifier(w, so);
                         for (int n = 0; n < list.Count; n++)
                         {
-                            if (!progress.Update((double)(done + n) / items.Count)) throw new BridgeException(409, "export cancelled in Navisworks");
+                            ExportJobs.ThrowIfCancelled(o.Job); if (!progress.Update((double)(done + n) / items.Count)) throw new ExportCancelledException("export cancelled in Navisworks");
                             var r = AddItem(list[n], done + n, s, offset, simp, o, ref convention, ref mismatched, ref failed, batchWarnings);
                             if (r == null || r.Drop) continue;
                             triangles += r.Triangles; exported++;

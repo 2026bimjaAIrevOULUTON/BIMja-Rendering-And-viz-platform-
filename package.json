@@ -14,7 +14,7 @@
     "start": "node bin/bimja-render.mjs serve --open",
     "studio": "node bin/bimja-render.mjs studio",
     "mcp": "node bin/bimja-render.mjs mcp",
-    "test": "node tests/core.mjs && node tests/device.mjs && node tests/runner.mjs && node tests/agent.mjs && node tests/mcp.mjs && node tests/navisworks.mjs && node tests/navisworks-render.mjs && node tests/navisworks-walkthrough.mjs && node tests/navisworks-studio.mjs && node tests/viz.mjs && node tests/heavy-viz.mjs && node tests/heavy-navisworks.mjs && node tests/simplify.mjs && node tests/usd.mjs && node tests/gltf-import.mjs && node tests/bimja.mjs && node tests/bimja-studio.mjs && node tests/sketch.mjs && node tests/chat.mjs",
+    "test": "node tests/core.mjs && node tests/device.mjs && node tests/runner.mjs && node tests/agent.mjs && node tests/mcp.mjs && node tests/navisworks.mjs && node tests/navisworks-transport.mjs && node tests/navisworks-render.mjs && node tests/navisworks-walkthrough.mjs && node tests/navisworks-studio.mjs && node tests/viz.mjs && node tests/heavy-viz.mjs && node tests/heavy-navisworks.mjs && node tests/simplify.mjs && node tests/usd.mjs && node tests/gltf-import.mjs && node tests/bimja.mjs && node tests/bimja-studio.mjs && node tests/sketch.mjs && node tests/chat.mjs",
     "setup": "node scripts/setup.mjs",
     "import": "node bin/bimja-render.mjs import",
     "chat": "node bin/bimja-render.mjs chat"

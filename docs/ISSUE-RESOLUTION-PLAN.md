@@ -120,6 +120,8 @@ Both commits pass all four commands above on Linux (Fragments not installed loca
 
 ## Step 3. Transport: heartbeat, timeouts and retries (#12 item 7)
 
+**Status:** implemented on branch `claude/project-thread-k281mb` (fixture tests pass on Linux; the Windows checks below are still to do). Details: [NAVISWORKS-BRIDGE.md, Connection, timeouts and retries](NAVISWORKS-BRIDGE.md#connection-timeouts-and-retries).
+
 **Root cause (main).**
 - `src/navisworks.js` `bridgeCall` reports every fetch failure as `not_connected`, including a timeout while Navisworks is still exporting. A caller cannot tell "never arrived" from "still working" from "failed".
 - `POST /api/export` has no request id. A client that times out and retries starts a second export.

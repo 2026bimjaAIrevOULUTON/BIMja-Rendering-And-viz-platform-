@@ -23,7 +23,7 @@ namespace BIMja.NavisworksBridge.Core
         }
     }
 
-    public sealed class BridgeException : Exception
+    public class BridgeException : Exception
     {
         public int Status { get; }
         public BridgeException(int status, string message) : base(message) { Status = status; }
