@@ -2,11 +2,11 @@
 // `bimja-render serve` prints  http://127.0.0.1:7788/#token=...  — open it and the studio is connected to Blender here.
 // The hosted studio (GitHub Pages) can also connect to this agent: paste the agent URL and token in Engines.
 import http from "node:http"; import { readFileSync, existsSync, statSync, createReadStream, createWriteStream, rmSync, mkdirSync, writeFileSync, readdirSync } from "node:fs";
-import { join, resolve, dirname, extname, normalize, sep } from "node:path"; import { fileURLToPath } from "node:url"; import { randomBytes, timingSafeEqual } from "node:crypto";
+import { join, resolve, dirname, extname, normalize, sep, isAbsolute } from "node:path"; import { fileURLToPath } from "node:url"; import { randomBytes, timingSafeEqual } from "node:crypto";
 import { detectEngines } from "./engines.js"; import { detectHardware } from "./hardware.js"; import { startJob, jobs, publicJob, cancelJob } from "./blender.js"; import { estimate, checkJob } from "./job.js";
 import { isUsd, usdStatus } from "./usd.js"; import { isGltf } from "./gltf-import.js";
 import { updateProject, projectSummary, editViz, setPath, renderJobs, sketchProject, planProject, setViewpoint, setMaterial, clearMaterials, select } from "./viz.js";
-import { writeState, clearState, setLocalStudio } from "./studio.js"; import { bimjaRoots, listBimja, bimjaFile } from "./bimja-library.js"; import { renderStudioRoutes } from "./render-studio-api.js";
+import { writeState, clearState, setLocalStudio } from "./studio.js"; import { bimjaRoots, listBimja, bimjaFile } from "./bimja-library.js"; import { renderStudioRoutes } from "./render-studio-api.js"; import { isBimja } from "./bimja.js";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), ".."); const STUDIO = join(ROOT, "studio");
 const PKG = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8"));
@@ -34,12 +34,14 @@ export function createAgent({ port = 7788, host = "127.0.0.1", token = process.e
   const fileUnder = (base, rel) => { const p = normalize(join(base, rel)); return p.startsWith(base + sep) ? p : null; };
   // live link to the open studio tabs (server-sent events): the chat, MCP tools and the plugin steer what the person sees
   const tabs = new Set(); let lastShow = null;
-  const broadcast = (cmd) => { const m = { ...cmd, at: Date.now() }; if (m.type === "show") lastShow = m; const line = `data: ${JSON.stringify(m)}\n\n`; for (const t of tabs) t.write(line); return { tabs: tabs.size }; };
+  const broadcast = (cmd, page) => { const m = { ...cmd, at: Date.now() }; if (m.type === "show") lastShow = m; const line = `data: ${JSON.stringify(m)}\n\n`; let n = 0; for (const t of tabs) if (!page || t.page === page) { t.write(line); n++; } return { tabs: n }; };
+  // .bimja folders: the fixed ones (bimja-library.js) plus folders the Navisworks add-in exported to in this session (added at the end, so file ids stay the same)
+  const extraRoots = []; const roots = () => [...new Set([...bimjaRoots({ projectsRoot }), ...extraRoots])];
   const app = { broadcast, projectsRoot, outRoot, tabs: () => tabs.size, chat };
   const studioRoutes = renderStudioRoutes({ outRoot, projectsRoot }); // the rendering studio's stills, videos and scenes
   async function liveRoutes(req, res, url, p) { // chat box, studio commands and MCP over HTTP (Streamable HTTP, JSON responses)
     if (p === "/api/events") { res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-store", Connection: "keep-alive" }); res.write(`retry: 2000\ndata: ${JSON.stringify({ type: "hello", tabs: tabs.size + 1 })}\n\n`);
-      tabs.add(res); const ping = setInterval(() => res.write(": ping\n\n"), 25000); req.on("close", () => { clearInterval(ping); tabs.delete(res); }); return true; }
+      res.page = url.searchParams.get("page") || ""; tabs.add(res); const ping = setInterval(() => res.write(": ping\n\n"), 25000); req.on("close", () => { clearInterval(ping); tabs.delete(res); }); return true; }
     if (p === "/api/studio/command" && req.method === "POST") { const b = JSON.parse((await readBody(req, 64 * 1024)).toString("utf8") || "{}"); const { showCommand } = await import("./studio.js");
       send(res, 200, broadcast(b.type === "show" || !b.type ? await showCommand(b, projectsRoot) : bad("type: show"))); return true; }
     if (p === "/api/studio/status") { const { chatStatus } = await import("./chat.js"); send(res, 200, { tabs: tabs.size, projects_root: projectsRoot, last_show: lastShow, chat: await chatStatus(chat) }); return true; }
@@ -81,10 +83,24 @@ export function createAgent({ port = 7788, host = "127.0.0.1", token = process.e
       // viz projects under projectsRoot: the real-time viewer loads model.frag + viz.json from here and saves recorded walkthroughs back
       if (p === "/api/projects") { mkdirSync(projectsRoot, { recursive: true }); const list = readdirSync(projectsRoot).filter((n) => PROJECT.test(n) && existsSync(join(projectsRoot, n, "scene.json")));
         return send(res, 200, { root: projectsRoot, projects: list.map((n) => { try { const s = projectSummary(join(projectsRoot, n)); return { id: n, name: s.name, elements: s.elements, fragments: !!s.fragments, viewpoints: s.viz.viewpoints.length, paths: Object.keys(s.viz.paths).length }; } catch (e) { return { id: n, error: e.message }; } }) }); }
+      if (p === "/api/render-studio/live") { // the Navisworks add-in tells the open rendering-studio pages about .bimja files it wrote (Export BIMja, Send / Update, Project)
+        const pages = () => [...tabs].filter((t) => t.page === "render").length;
+        if (req.method !== "POST") return send(res, 200, { tabs: pages() });
+        const b = JSON.parse((await readBody(req, 256 * 1024)).toString("utf8") || "{}"); if (!["open", "add", "update", "save"].includes(b.action)) return send(res, 400, { error: "action: open, add, update or save" });
+        const project = typeof b.project === "string" && /^[\w][\w .()-]{0,79}$/.test(b.project) ? b.project : null; if (b.action === "save" && !project) return send(res, 400, { error: "save needs a project name (letters, digits, spaces, . ( ) - _)" });
+        const want = (Array.isArray(b.files) ? b.files : []).slice(0, 500).filter((f) => typeof f === "string" && isAbsolute(f) && isBimja(f)).map((f) => resolve(f)); const missing = want.filter((f) => !existsSync(f));
+        const find = () => { const lib = want.length ? listBimja(roots()).files : []; return want.map((f) => lib.find((x) => join(x.root, x.folder === "." ? "" : x.folder, x.name) === f) || null); };
+        let found = find(); const add = [...new Set(want.filter((f, i) => !found[i] && existsSync(f)).map((f) => dirname(f)))]; // a folder the Library does not list yet: it joins for this session (only .bimja files are ever served from it)
+        if (add.length) { extraRoots.push(...add.filter((d) => !extraRoots.includes(d))); found = find(); }
+        const files = found.filter(Boolean).map(({ id, name, size }) => ({ id, name, size }));
+        return send(res, 200, { ...broadcast({ type: "bimja", action: b.action, files, project }, "render"), files: files.length, missing: missing.length }); }
+      if (p === "/api/render-studio/navisworks-materials") { // the material editor's "Sync from Navisworks": the open model's materials as they are now, through the add-in
+        try { const { bridgeCall } = await import("./navisworks.js"); return send(res, 200, await bridgeCall(`/api/materials?scope=${url.searchParams.get("scope") === "selection" ? "selection" : "all"}&max_seconds=40`, { timeoutMs: 60000 })); }
+        catch (e) { return send(res, e.code === "not_connected" || e.code === "stale_bridge" ? 503 : e.status || 502, { error: e.code === "not_connected" || e.code === "stale_bridge" ? "Navisworks is not connected. Open the model in Navisworks (with the BIMja add-in installed), press Connect on the BIMja tab, then sync again." : e.code === "timeout" ? "Navisworks did not answer in a minute: it is busy (an export or a dialog box). Try again when it is free." : e.message, code: e.code || "bridge_error" }); } }
       if (await studioRoutes(req, res, p, (limit) => readBody(req, limit))) return;
       // .bimja files on this PC (project folders, the add-in's export folder, BIMJA_FILES): listed, then read by range by the rendering studio
-      if (p === "/api/bimja") return send(res, 200, listBimja(bimjaRoots({ projectsRoot })));
-      m = p.match(/^\/api\/bimja\/file\/([\w-]+)$/); if (m) { const f = bimjaFile(bimjaRoots({ projectsRoot }), m[1]); if (!f) return send(res, 404, { error: "no such .bimja file" });
+      if (p === "/api/bimja") return send(res, 200, listBimja(roots()));
+      m = p.match(/^\/api\/bimja\/file\/([\w-]+)$/); if (m) { const f = bimjaFile(roots(), m[1]); if (!f) return send(res, 404, { error: "no such .bimja file" });
         const size = statSync(f).size; const range = /^bytes=(\d+)-(\d*)$/.exec(req.headers.range || "");
         if (range) { const a = Number(range[1]), b = Math.min(size - 1, range[2] ? Number(range[2]) : size - 1); if (a > b || a >= size) { res.writeHead(416, { "Content-Range": `bytes */${size}` }); return res.end(); }
           res.writeHead(206, { "Content-Type": "application/octet-stream", "Content-Length": b - a + 1, "Content-Range": `bytes ${a}-${b}/${size}`, "Accept-Ranges": "bytes", "Cache-Control": "no-store" }); return createReadStream(f, { start: a, end: b }).pipe(res); }

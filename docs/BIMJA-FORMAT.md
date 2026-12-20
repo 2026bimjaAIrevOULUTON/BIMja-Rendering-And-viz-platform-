@@ -4,7 +4,7 @@
 model exported in parts, ready to stream: the studio shows the whole model from a light overview within seconds and fills in
 full detail where the camera looks, with no empty areas and no flicker while it loads.
 
-Writers: the Navisworks add-in (`navisworks/src/Core/BimjaWriter.cs`, button **BIMja: Export .bimja**) and the Node compiler
+Writers: the Navisworks add-in (`navisworks/src/Core/BimjaWriter.cs`, button **Export BIMja** on the BIMja tab) and the Node compiler
 (`src/bimja.js`, `src/bimja-compile.js`, `bimja-render bimja compile`). Reader: `studio/lib/bimja-decode.js` (browser and Node).
 Tests: `tests/bimja.mjs` (Node writer, compiler and the C# writer's file), `navisworks/tests/BimjaTests.cs`, `tests/studio-browser.mjs`.
 
@@ -132,7 +132,9 @@ pixel at overview distance). The grid grows by half until the whole overview fit
 ### `elements` and `properties`
 
 `elements`: gzip JSON array, one object per element:
-`{ id, name, class, category, type, layer, material, source, path: [selection tree above], bbox, ... }` (extra keys allowed:
+`{ id, name, class, category, type, layer, material, source, path: [selection tree above], bbox, ... }` (`path` is the
+names of the selection-tree items above the element, nearest first, up to the loaded file, at most 32 levels; `material`
+is the Navisworks material name when the item has one; extra keys allowed:
 `ifc_class`, `discipline`, `global_id`, `storey`). `properties`: gzip JSON array of the same length, each `null` or
 `{ category: { property: value } }`, loaded only when someone asks (clicking an element in the studio).
 

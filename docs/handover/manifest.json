@@ -60,6 +60,10 @@
           "role": "the model tree: select, hide, only this, find"
         },
         {
+          "path": "studio/lib/render-live.js",
+          "role": "live updates from the Navisworks add-in's buttons (open, add, update, save) over the event stream"
+        },
+        {
           "path": "studio/lib/model-tree.js",
           "role": "builds the tree from the elements' paths (shared with Node)"
         },

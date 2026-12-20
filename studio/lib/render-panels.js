@@ -3,7 +3,7 @@
 import * as THREE from "three";
 import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js";
 import { runtime, state, renderer, scene, camera, composer, sun, sky, ground, materialHooks, frameHooks, selection, select, setSun, aim, currentView, listViews, allViews, tickedViews, fitShadow, prepareFinal, resize, dirty, api, agentInfo, controls, openSources, librarySource, modelName, info, esc } from "./render-studio.js";
-import { LIBRARY, LIBRARY_BASE, libraryId, libraryMaterial, resolveModel, RULE_FIELDS, TEXTURES, setEdits, refreshMaterial, appearanceOf, baseOf, rebase } from "./render-materials.js";
+import { LIBRARY, LIBRARY_BASE, libraryId, libraryMaterial, resolveModel, RULE_FIELDS, TEXTURES, setEdits, refreshMaterial, appearanceOf, baseOf, setSynced, syncApplies } from "./render-materials.js";
 import { fileMaterialName } from "./material-resolve.js";
 import { viewpointCamera } from "./bimja-decode.js";
 import { Mp4Recorder, mp4Support } from "./video-encode.js";
@@ -99,9 +99,17 @@ $("matPlain").onclick = () => { state.materials.auto = false; $("autoMat").check
 $("autoMat").onchange = (e) => { state.materials.auto = e.target.checked; applyMaterials(); };
 /** Read the materials as they are now in the open Navisworks model (through the add-in) and use them as the starting point of the model's materials. */
 $("matSync").onclick = run(async () => {
-  info("Asking Navisworks for its materials..."); const r = await (await api("/render-studio/navisworks-materials")).json(); let n = 0;
-  for (const m of r.materials || []) if (rebase(m.name, { color: m.color, opacity: m.opacity ?? 1, ...(m.roughness != null ? { roughness: m.roughness } : {}), ...(m.metalness != null ? { metalness: m.metalness } : {}) })) n++;
-  listMaterials(); dirty(); info(n ? `Synced ${n} material${n === 1 ? "" : "s"} from Navisworks (${(r.materials || []).length} read). Your own edits stay on top.` : `Navisworks sent ${(r.materials || []).length} materials, none with a name this model uses. Export again (Export BIMja) so the names line up.`);
+  info("Asking Navisworks for its materials..."); const r = await (await api("/render-studio/navisworks-materials")).json(); let n = 0, known = 0;
+  // the open models' materials by name, as exported (read from the files, so it does not matter which cells have streamed in yet)
+  const mine = new Map(); for (const m of runtime.models) (m.manifest.materials || []).forEach((src, i) => { const name = fileMaterialName(src, i); if (!mine.has(name)) mine.set(name, []); mine.get(name).push({ color: src.color || "#bfbfbf", opacity: src.opacity ?? 1, created: Date.parse(m.manifest.created) || 0 }); });
+  const S = { ...(state.materials.synced || {}) }; const shown = (name, b) => (syncApplies(S[name], b) ? { ...S[name].base, created: b.created } : b); // what is on screen now
+  // a material of this model is changed only when Navisworks no longer has its colour under that name (it was changed there since the export)
+  for (const m of r.materials || []) { const list = mine.get(m.name); if (!list) continue; known++; const base = { color: m.color, opacity: m.opacity ?? 1 }; const now = [...(m.colours?.length ? m.colours : []).map((v) => ({ color: v.color, opacity: v.opacity ?? 1 })), base];
+    const next = { base, now, at: Date.now() }; if (list.some((b) => syncApplies(next, shown(m.name, b)))) n++; S[m.name] = next; }
+  state.materials.synced = S; setSynced(S);
+  listMaterials(); dirty(); const read = (r.materials || []).length;
+  info(!read ? "Navisworks has no named materials in this model." : !known ? `Navisworks sent ${read} materials, none with a name this model uses. Export again with Export BIMja so the names line up.` : n ? `Synced from Navisworks: ${n} material${n === 1 ? "" : "s"} changed there since the export and updated here (${read} read). Your own edits stay on top.${state.materials.auto ? " Parts with an automatic material keep it: press Navisworks colours to see the model's own." : ""}` : `In sync: the ${known} materials of this model match Navisworks (${read} read).`);
+  if (r.partial) info(`${r.note || "Navisworks stopped reading early."}`);
 });
 // the selected element's material (from a click in the view): one press opens it in the editor
 let selectedMaterial = null;
@@ -276,7 +284,7 @@ const fileName = () => (runtime.models.length ? `${($("title").textContent || "i
 const FORMAT = "bimja-studio-scene";
 export function sceneState() { return { format: FORMAT, version: 2, files: runtime.models.map((m) => ({ name: m.name, size: m.source.size, batch: m.manifest.batch, ...(m.source.library ? { library: m.source.library } : {}) })), workspace: state.workspace, camera: currentView(), sun: state.sun, light: state.light, materials: state.materials, views: state.views, walks: state.walks.map(({ name, keys }) => ({ name, keys })) }; }
 export function useScene(s) {
-  if (s.format !== FORMAT) throw new Error("not a studio project"); Object.assign(state.sun, s.sun || {}); const M = { auto: true, rules: [], hide: [], only: [], edits: {}, ...(s.materials || {}) }; for (const k of Object.keys(state.materials)) delete state.materials[k]; Object.assign(state.materials, M); setEdits(state.materials.edits, dirty);
+  if (s.format !== FORMAT) throw new Error("not a studio project"); Object.assign(state.sun, s.sun || {}); const M = { auto: true, rules: [], hide: [], only: [], edits: {}, ...(s.materials || {}) }; for (const k of Object.keys(state.materials)) delete state.materials[k]; Object.assign(state.materials, M); setEdits(state.materials.edits, dirty); setSynced(state.materials.synced);
   state.views = s.views || []; state.walks = s.walks || []; walkSel = state.walks.length - 1; editing = null; $("matEdit").hidden = true;
   $("autoMat").checked = state.materials.auto; $("time").value = state.sun.hour; $("day").value = state.sun.day; $("lat").value = state.sun.lat; $("north").value = state.sun.north;
   setLight(s.light || {}); listRules(); listWalks(); listViews(); if (s.camera) aim(s.camera); showFov(); applyMaterials();
@@ -299,15 +307,25 @@ export async function openProject(name) {
   if (s.workspace) setWorkspace(s.workspace);
   info(missing.length && open !== need ? `Project "${name}" opened. Not in the Library on this PC: ${missing.join(", ")}. Add them with the Add button.` : `Project "${name}" opened.`);
 }
+/** Open a saved project; when none of that name is saved yet, open these files and keep the name, so Save project stores under it (the Navisworks Project button). */
+export async function openProjectOr(name, sources = []) {
+  let saved = true; try { const r = await (await api("/render-studio/scenes")).json(); saved = r.scenes.some((x) => x.name === name); } catch { /* an older server: just try */ }
+  if (saved) return openProject(name);
+  if (sources.length) await openSources(sources, { replace: true });
+  $("sceneName").value = name; state.project = name; info(`Project "${name}": nothing saved in the studio yet. Set materials, light and views, then press Save project.`);
+}
 async function listScenes() { const box = $("scenes"); try { const r = await (await api("/render-studio/scenes")).json(); box.textContent = ""; if (!r.scenes.length) box.innerHTML = "<p class='hint'>No projects saved yet.</p>";
   for (const s of r.scenes) { const d = document.createElement("div"); d.className = "item"; d.innerHTML = `<span class="grow">${esc(s.name)}</span><small>${new Date(s.modified).toLocaleString()}</small>`; d.onclick = run(async () => { $("projects").close(); await openProject(s.name); }); box.append(d); } } catch (e) { box.innerHTML = `<p class="hint">${esc(e.message)}</p>`; } }
-async function saveProject(name) { await api(`/render-studio/scenes/${encodeURIComponent(name)}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(sceneState()) }); state.project = name; info(`Project "${name}" saved on this PC.`); }
+export async function saveProject(name) { await api(`/render-studio/scenes/${encodeURIComponent(name)}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(sceneState()) }); state.project = name; info(`Project "${name}" saved on this PC.`); }
 $("tbProjects").onclick = () => { $("projects").showModal(); listScenes(); }; $("projClose").onclick = () => $("projects").close();
 $("sceneSave").onclick = run(async () => { const name = $("sceneName").value.trim(); if (!name) { info("Name the project first."); $("sceneName").focus(); return; } await saveProject(name); listScenes(); });
 $("tbSave").onclick = run(async () => { if (!runtime.models.length) { info("Open a model first."); return; } if (state.project) return saveProject(state.project); $("sceneName").value ||= ($("title").textContent || "Project").replace(/[^\w .()-]+/g, "-").replace(/^[^\w]+/, "").slice(0, 60); $("projects").showModal(); listScenes(); $("sceneName").focus(); });
 
 listRules(); listWalks(); listMaterials();
 { let w = null; try { w = localStorage.getItem("bimja-studio:workspace"); } catch {} setWorkspace(new URLSearchParams(location.search).get("mode") || w || "materials"); }
-const project = new URLSearchParams(location.search).get("project"); // ?project=<name>: open this saved project at start (the Navisworks Project button)
-if (project) openProject(project).catch((e) => info(e.message));
+// ?project=<name>[&open=<file names or library ids>]: open this saved project at start; when it is not saved yet, open those files under that name (the Navisworks Project button)
+{ const q = new URLSearchParams(location.search); const project = q.get("project");
+  if (project) (async () => { let sources = []; const want = (q.get("open") || "").split(",").filter(Boolean);
+    if (want.length) { try { const lib = (await (await api("/bimja")).json()).files; const seen = new Set(); sources = lib.filter((f) => (want.includes(f.id) || want.includes(f.name)) && !seen.has(f.name) && seen.add(f.name)).map((f) => librarySource(f.id, f.name, f.size)); } catch { /* no Library: the saved project still opens */ } }
+    await openProjectOr(project, sources); })().catch((e) => info(e.message)); }
 window.bimjaRender = { renderStill, renderVideo, cameraAtTime, applyMaterials, setLight, useScene, sceneState, openProject, setWorkspace, editMaterial, state };

@@ -1,13 +1,10 @@
 // What Navisworks loads from this DLL. MIT licence, see LICENSE.
 //  - BridgePlugin (loads with Navisworks): starts the local API on 127.0.0.1:7790 and writes
 //    %LOCALAPPDATA%\BIMja\navisworks-bridge.json so BIMja Render's CLI and MCP server (and any agent using them) can find it.
-//  - Tool add-ins tab, "BIMja: Connect": starts the bridge if it stopped, links this Navisworks file to a BIMja project
-//    folder, and copies the agent setup to the clipboard.
-//  - Tool add-ins tab, "BIMja: Send / Update scene": exports the selection into the project's source folder and runs BIMja
-//    Render's converter, so the project's scene.json and model.frag are replaced while the viz edits (viz.json) stay.
-//  - Tool add-ins tab, "BIMja: Export .bimja": writes the selection as .bimja files (whole, or one per loaded model) for
-//    the local rendering studio (docs/BIMJA-FORMAT.md, docs/RENDER-STUDIO.md); no converter or agent is needed.
-//  - Tool add-ins tab, "BIMja: Render view" (Renderer.cs): renders the current view with Navisworks' Autodesk renderer.
+//  - The buttons: Connect, Export BIMja, Send / Update and Project. They are on the BIMja ribbon tab (Ribbon.cs); the same
+//    four are registered here as plain add-in buttons, which show on the "Tool add-ins" tab only when the BIMja tab is
+//    missing. What they do is in Commands.cs.
+//  - Navisworks' own renderer for the API (Renderer.cs); it has no button.
 //  - Site facts (Site.cs) and writing saved viewpoints and animations (ViewpointWriter.cs) for automatic walkthroughs.
 // Plugin names have no dots: Navisworks builds each plugin's id as "<name>.<developer id>".
 // Navisworks' API is single threaded: every API request runs on the main thread through a hidden WinForms control.
@@ -132,6 +129,12 @@ namespace BIMja.NavisworksBridge.Navisworks
                 case "GET /api/viewpoints": return OnMain(Exporter.Viewpoints);
                 case "GET /api/project":
                     return OnMain(() => { var (f, linked) = Project(); return new Dictionary<string, object> { ["project"] = f, ["linked"] = linked, ["source"] = Path.Combine(f, "source") }; });
+                case "GET /api/materials": // the materials as they are now, for the studio's "Sync from Navisworks" (read only)
+                    {
+                        var scope = QueryValue(r, "scope"); var secs = double.TryParse(QueryValue(r, "max_seconds"), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var ms) ? Math.Max(1, Math.Min(600, ms)) : 25;
+                        if (scope != null && scope != "all" && scope != "selection") throw new BridgeException(400, "scope must be all or selection");
+                        return OnMain(() => Exporter.Materials(scope, secs));
+                    }
                 case "GET /api/site": return OnMain(Site.Facts); // read only: levels, floors, doors, stairs for walkthrough planning (Navisworks/Site.cs)
                 case "POST /api/viewpoints/save": // dry run first, then write with the confirm code (Navisworks/ViewpointWriter.cs)
                     {
@@ -179,7 +182,7 @@ namespace BIMja.NavisworksBridge.Navisworks
                     }
                 default:
                     if (r.Path.StartsWith("/api/render")) return Renderer.Handle(r, OnMain); // Navisworks' own renderer: Navisworks/Renderer.cs
-                    throw new BridgeException(404, $"no such endpoint: {r.Method} {r.Path} (GET /api/health, /api/selection, /api/viewpoints, /api/project, /api/site, /api/redlines, /api/ui/commands; GET /api/export/status; POST /api/export, /api/export/cancel, /api/viewpoints/save, /api/render, /api/selection/footprint, /api/selection/set, /api/components, /api/sets/save, /api/appearance/colours, /api/ui/command, /api/ui/tree, /api/ui/invoke; see docs/NAVISWORKS-STUDIO.md)");
+                    throw new BridgeException(404, $"no such endpoint: {r.Method} {r.Path} (GET /api/health, /api/selection, /api/viewpoints, /api/project, /api/materials, /api/site, /api/redlines, /api/ui/commands; GET /api/export/status; POST /api/export, /api/export/cancel, /api/viewpoints/save, /api/render, /api/selection/footprint, /api/selection/set, /api/components, /api/sets/save, /api/appearance/colours, /api/ui/command, /api/ui/tree, /api/ui/invoke; see docs/NAVISWORKS-STUDIO.md)");
             }
         }
     }
@@ -191,120 +194,61 @@ namespace BIMja.NavisworksBridge.Navisworks
         public override void OnUnloading() => Bridge.Stop();
     }
 
-    [Plugin("BIMjaConnect", "BMJR", DisplayName = "BIMja: Connect", ToolTip = "Connect this model to a BIMja Render project and set up AI agents")]
+    // The four buttons as plain add-in buttons on the "Tool add-ins" tab. With the BIMja tab on the ribbon (Ribbon.cs) they
+    // hide themselves; without it (a Navisworks release that does not build the tab) they are how the add-in is used.
+    [Plugin("BIMjaConnect", "BMJR", DisplayName = "BIMja Connect", ToolTip = "Connect Navisworks to the BIMja rendering studio on this PC and open it")]
+#if BIMJA_HIDE
+    [AddInPlugin(AddInLocation.AddIn, LoadForCanExecute = true, CallCanExecute = CallCanExecute.Always)]
+#else
     [AddInPlugin(AddInLocation.AddIn)]
+#endif
     public sealed class ConnectCommand : AddInPlugin
     {
-        public override int Execute(params string[] parameters)
-        {
-            try
-            {
-                Bridge.Start();
-                var (folder, linked) = Bridge.Project();
-                using (var pick = new FolderBrowserDialog { Description = "BIMja project folder for this model (scene, Fragments, viz edits and renders go here)", SelectedPath = folder, ShowNewFolderButton = true })
-                {
-                    Directory.CreateDirectory(folder);
-                    if (pick.ShowDialog() != DialogResult.OK) return 0;
-                    folder = pick.SelectedPath;
-                }
-                ProjectLinks.Set(ProjectLinks.DefaultPath, Bridge.DocumentKey(), folder);
-                var (file, prefix) = Converter.Find();
-                var mcp = file == null ? "(install BIMja Render first: see the repository README)" : Json.Write(new Dictionary<string, object>
-                {
-                    ["mcpServers"] = new Dictionary<string, object> { ["bimja-render"] = new Dictionary<string, object> { ["command"] = file, ["args"] = file == "node" ? new object[] { prefix.Trim().Trim('"'), "mcp" } : new object[] { "mcp" } } }
-                }, true);
-                Clipboard.SetText("BIMja project: " + folder + Environment.NewLine + "MCP server for your agent (Claude, Codex, Cursor, Gemini, ...):" + Environment.NewLine + mcp);
-                MessageBox.Show($"Bridge: {Bridge.Status}\nProject folder: {folder}\nConverter: {(file == null ? "not found: set BIMJA_RENDER_CLI to bin\\bimja-render.mjs, or run npm link in the repo" : "found")}\n\n" +
-                    "The project folder and the agent's MCP setup are on the clipboard. Next: select items and press \"BIMja: Send / Update scene\".", "BIMja Render");
-                return 0;
-            }
-            catch (Exception e) { MessageBox.Show(e.Message, "BIMja Render"); return 1; }
-        }
+#if BIMJA_HIDE
+        public override CommandState CanExecute() => RibbonState.FallbackState();
+#endif
+        public override int Execute(params string[] parameters) => Commands.Run(Commands.Connect);
     }
 
-    [Plugin("BIMjaExportBimja", "BMJR", DisplayName = "BIMja: Export .bimja", ToolTip = "Export the selected items as .bimja files for the BIMja rendering studio (whole, or one file per loaded model)")]
+    [Plugin("BIMjaExportBimja", "BMJR", DisplayName = "Export BIMja", ToolTip = "Export the selection (or the whole model) as .bimja files for the rendering studio")]
+#if BIMJA_HIDE
+    [AddInPlugin(AddInLocation.AddIn, LoadForCanExecute = true, CallCanExecute = CallCanExecute.Always)]
+#else
     [AddInPlugin(AddInLocation.AddIn)]
+#endif
     public sealed class ExportBimjaCommand : AddInPlugin
     {
-        public override int Execute(params string[] parameters)
-        {
-            try
-            {
-                var ask = MessageBox.Show("Export the selection as .bimja for the BIMja rendering studio.\n\nYes: one file per loaded model (batches, opened together in the studio)\nNo: one file for the whole selection\nCancel: stop",
-                    "BIMja: Export .bimja", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question);
-                if (ask == DialogResult.Cancel) return 0;
-                string outDir;
-                using (var pick = new FolderBrowserDialog { Description = "Folder for the .bimja files (a new dated folder is made inside it)", ShowNewFolderButton = true,
-                    SelectedPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "BIMja", "navisworks-exports") })
-                {
-                    Directory.CreateDirectory(pick.SelectedPath);
-                    if (pick.ShowDialog() != DialogResult.OK) return 0;
-                    outDir = pick.SelectedPath;
-                }
-                var (job, _) = ExportJobs.Shared.Begin("ribbon-bimja-" + DateTime.UtcNow.ToString("yyyyMMddHHmmss"), DateTime.UtcNow);
-                var r = (Dictionary<string, object>)ExportJobs.Shared.Run(job, () => Exporter.Export(new ExportOptions { Format = "bimja", Batches = ask == DialogResult.Yes ? "models" : "whole", OutDir = outDir, Simplify = "auto", Job = job }));
-                var files = (List<object>)r["files"]; var warnings = (List<object>)r["warnings"];
-                var list = string.Join("\n", files.Cast<Dictionary<string, object>>().Select(f => $"  {Path.GetFileName((string)f["file"])}: {f["items"]:N0} items, {f["triangles"]:N0} triangles"));
-                MessageBox.Show($"Wrote {files.Count} .bimja file(s) to\n{r["dir"]}\n\n{list}\n\nOpen them in the BIMja rendering studio (render.html): Open .bimja, and pick all files of the folder to see the batches together." +
-                    (warnings.Count > 0 ? "\n\nCheck: " + string.Join("\n", warnings.Take(8)) : ""), "BIMja Render");
-                try { Process.Start("explorer.exe", "\"" + r["dir"] + "\""); } catch (Exception) { }
-                return 0;
-            }
-            catch (Exception e) { MessageBox.Show(e.Message, "BIMja Render"); return 1; }
-        }
+#if BIMJA_HIDE
+        public override CommandState CanExecute() => RibbonState.FallbackState();
+#endif
+        public override int Execute(params string[] parameters) => Commands.Run(Commands.ExportBimja);
     }
 
-    [Plugin("BIMjaSend", "BMJR", DisplayName = "BIMja: Send / Update scene", ToolTip = "Send the selected items to the linked BIMja project, replacing the last send; viz edits are kept")]
+    [Plugin("BIMjaSend", "BMJR", DisplayName = "BIMja Send / Update", ToolTip = "Export again and update the open studio page: geometry and properties are replaced, materials and views are kept")]
+#if BIMJA_HIDE
+    [AddInPlugin(AddInLocation.AddIn, LoadForCanExecute = true, CallCanExecute = CallCanExecute.Always)]
+#else
     [AddInPlugin(AddInLocation.AddIn)]
+#endif
     public sealed class SendCommand : AddInPlugin
     {
-        public override int Execute(params string[] parameters)
-        {
-            try
-            {
-                Bridge.Start();
-                var (folder, linked) = Bridge.Project();
-                if (!linked) ProjectLinks.Set(ProjectLinks.DefaultPath, Bridge.DocumentKey(), folder);
-                var source = Path.Combine(folder, "source");
-                var (job, _) = ExportJobs.Shared.Begin("ribbon-send-" + DateTime.UtcNow.ToString("yyyyMMddHHmmss"), DateTime.UtcNow); // API callers see it and get a 409, not a hang
-                var r = (Dictionary<string, object>)ExportJobs.Shared.Run(job, () => Exporter.Export(new ExportOptions { ExactDir = source, Simplify = "auto", Job = job })); // auto: instances always; light (leave out under 5 cm, 5 mm detail) above 50,000 items
-                var warnings = (List<object>)r["warnings"];
-                var simplified = (long)r["instanced"] > 0 || (long)r["left_out_small"] > 0 ? $"\n{r["instanced"]:N0} repeated items sent as instances ({r["triangles_stored"]:N0} triangles stored); {r["left_out_small"]:N0} small items left out (simplify {r["simplify"]})." : "";
-                var sent = $"Sent {r["items"]} items ({r["triangles"]:N0} triangles) and {r["viewpoints"]} saved viewpoints to\n{source}" + simplified + (warnings.Count > 0 ? "\n\nCheck: " + string.Join("\n", warnings) : "");
-                var (file, prefix) = Converter.Find();
-                if (file == null)
-                {
-                    MessageBox.Show(sent + "\n\nBIMja Render's converter was not found on this PC, so the scene is not updated yet. Ask your agent to run viz_project_update on\n" + folder +
-                        "\nor set BIMJA_RENDER_CLI to bin\\bimja-render.mjs and send again.", "BIMja Render");
-                    return 0;
-                }
-                var ui = Bridge.Ui;
-                Task.Run(() =>
-                {
-                    string msg;
-                    try
-                    {
-                        var (code, output, error) = Converter.Run(file, Converter.UpdateArguments(prefix, folder, source), TimeSpan.FromMinutes(120)); // about 5 min per 20M triangles on a 4-core PC
-                        msg = code == 0 ? sent + "\n\nScene updated:\n" + Summary(output) : sent + "\n\nThe converter failed:\n" + (error.Length > 0 ? error : output);
-                    }
-                    catch (Exception e) { msg = sent + "\n\nThe converter could not run: " + e.Message; }
-                    if (ui != null && !ui.IsDisposed) ui.BeginInvoke(new Action(() => MessageBox.Show(msg, "BIMja Render")));
-                });
-                return 0;
-            }
-            catch (Exception e) { MessageBox.Show(e.Message, "BIMja Render"); return 1; }
-        }
+#if BIMJA_HIDE
+        public override CommandState CanExecute() => RibbonState.FallbackState();
+#endif
+        public override int Execute(params string[] parameters) => Commands.Run(Commands.Send);
+    }
 
-        static string Summary(string output)
-        {
-            try
-            {
-                var o = (IDictionary<string, object>)Json.Parse(output);
-                return $"{Json.GetString(o, "update")}: {Json.GetNumber(o, "elements", 0)} elements ({Json.GetNumber(o, "added", 0)} new, {Json.GetNumber(o, "removed", 0)} removed, {Json.GetNumber(o, "kept", 0)} kept)\n" +
-                       $"Fragments: {Json.GetString(o, "fragments") ?? "not written (run npm install in BIMja Render)"}" +
-                       (Json.GetNumber(o, "fragment_parts", 0) > 1 ? $" ({Json.GetNumber(o, "fragment_parts", 0)} parts: a heavy model, opened together in the viewer)" : "") + "\nViz edits kept.";
-            }
-            catch (Exception) { return output.Length > 800 ? output.Substring(0, 800) : output; }
-        }
+    [Plugin("BIMjaProject", "BMJR", DisplayName = "BIMja Project", ToolTip = "Open a saved BIMja project (.BIMjaApp) or save this model, its exports and the studio setup as one")]
+#if BIMJA_HIDE
+    [AddInPlugin(AddInLocation.AddIn, LoadForCanExecute = true, CallCanExecute = CallCanExecute.Always)]
+#else
+    [AddInPlugin(AddInLocation.AddIn)]
+#endif
+    public sealed class ProjectCommand : AddInPlugin
+    {
+#if BIMJA_HIDE
+        public override CommandState CanExecute() => RibbonState.FallbackState();
+#endif
+        public override int Execute(params string[] parameters) => Commands.Run(Commands.Project);
     }
 }

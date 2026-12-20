@@ -31,7 +31,7 @@ Autodesk does not publish the id that picks Autodesk Rendering in the image expo
 
 1. In Navisworks open **Output → Image**.
 2. Set **Renderer** to **Autodesk**, pick PNG, and save one picture anywhere.
-3. Ask the agent to run `navisworks_render_learn` (or press **BIMja: Render view**, which tries this for you).
+3. Ask the agent to run `navisworks_render_learn`.
 
 The id is kept in `%LOCALAPPDATA%\BIMja\navisworks-render.json`. Until it is learned, `renderer: "autodesk"` is refused with these steps, and `renderer: "viewport"` or `renderer: "dialog"` (whatever Output → Image last used) still work.
 
@@ -49,7 +49,7 @@ The id is kept in `%LOCALAPPDATA%\BIMja\navisworks-render.json`. Until it is lea
 
 Common options: `width`, `height` (default 1920 × 1080), `format` (`png` or `jpg`; `avi` for an animation), `renderer` (`autodesk`, `viewport`, `dialog`), `anti_alias` (viewport only), `fps` (videos, default 24), `out_dir` (absolute folder on the Navisworks PC), `name`.
 
-Pictures go to `<project>\renders\navisworks\<name>-<date>-<time>\` for the project linked with **BIMja: Connect**, or under `out_dir`. Each job folder has a `render-job.json` with the request.
+Pictures go to `<project>\renders\navisworks\<name>-<date>-<time>\` for the project linked to the model (**Project > Link agent folder** on the BIMja tab), or under `out_dir`. Each job folder has a `render-job.json` with the request.
 
 A typical session:
 
@@ -74,7 +74,7 @@ The add-in renders one picture at a time on Navisworks' main thread and lets Nav
 
 ## The add-in
 
-- **BIMja: Render view** (on the *Tool add-ins* tab) renders the view on screen at 1920 × 1080 PNG with Autodesk Rendering when its id is learned. If not, it learns it from Output → Image, or falls back to whatever that dialog last used. If a render is running, it offers to cancel it.
+- There is no render button on the ribbon since add-in 0.3.0 (the *Render view* button was replaced by *Project*): rendering with Navisworks' renderer is started by the agent tools above, or `navisworks_render_still {current: true}` for the view on screen.
 - The local API gains these endpoints (same 127.0.0.1 address and token as the rest of the bridge):
 
 | Endpoint | Does |
@@ -95,7 +95,7 @@ Code: `navisworks/src/Navisworks/Renderer.cs` (Navisworks calls) and `navisworks
 1. Update the add-in: pull this branch, then run `navisworks\install.ps1` as in [NAVISWORKS-BRIDGE.md](NAVISWORKS-BRIDGE.md#build-install-and-test-on-windows). Restart Navisworks.
 2. Open a model, set up materials, lights and sun in **Autodesk Rendering**, and save a few viewpoints.
 3. Learn the renderer id (above).
-4. Press **BIMja: Render view**. A PNG should appear in the project's `renders\navisworks` folder.
+4. Ask the agent for `navisworks_render_still {current: true}`. A PNG should appear in the project's `renders\navisworks` folder.
 5. From the agent: `navisworks_render_still` with `viewpoints`, then a short `navisworks_render_video` with `renderer: "viewport"`. For the MP4, ffmpeg must be on PATH (`winget install ffmpeg`).
 
 ## What has and has not been tested
@@ -109,5 +109,5 @@ Tested on Linux:
 
 Not tested yet:
 
-- Anything inside Navisworks: the exporter calls, the option names on 2025 and 2026, how long Autodesk Rendering takes per picture, the animation export, the **Render view** button and restoring the view and settings after a job.
+- Anything inside Navisworks: the exporter calls, the option names on 2025 and 2026, how long Autodesk Rendering takes per picture, the animation export and restoring the view and settings after a job.
 - The renderer id that **learn** picks up from a real Image Export dialog.

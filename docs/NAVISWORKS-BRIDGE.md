@@ -9,16 +9,16 @@ Status: version 0.1, built and tested without Navisworks (see [What has and has 
 ```
 Navisworks Manage / Simulate                     BIMja Render (Node, this repo)                    Outputs
 ┌────────────────────────────┐   127.0.0.1    ┌──────────────────────────────────────────┐
-│ BIMja: Connect             │   + token      │ viz project folder                       │
-│ BIMja: Send / Update scene ├──────────────► │  source/ model.glb + manifest + views    │ ──► studio/fragments.html (web, Fragments)
+│ BIMja tab (four buttons)   │   + token      │ viz project folder                       │
+│ navisworks_send_scene      ├──────────────► │  source/ model.glb + manifest + views    │ ──► studio/fragments.html (web, Fragments)
 │ local API for agents       │                │  scene.json  model.ifc  model.frag       │ ──► Blender (Cycles): stills, walkthrough
 └────────────────────────────┘                │  viz.json  ◄── MCP tools from any agent  │     MP4s, 360° panoramas
                                               │  renders/<state>/scene.json + jobs       │
                                               └──────────────────────────────────────────┘
 ```
 
-1. **Connect.** In Navisworks, *Tool add-ins → BIMja: Connect* links the open model to a project folder and copies the MCP setup for agents to the clipboard.
-2. **Send / Update.** Select items, then *BIMja: Send / Update scene*. The add-in writes the selection to `<project>/source/`. BIMja Render converts it to `scene.json`, `model.ifc` and `model.frag`. Sending again replaces the geometry and keeps every viz edit.
+1. **Connect.** In Navisworks, *BIMja tab → Project → Link agent folder* links the open model to a project folder and copies the MCP setup for agents to the clipboard. (An agent can also pass `project` itself.)
+2. **Send / Update.** Select items, then have the agent call `navisworks_send_scene`. The add-in writes the selection to `<project>/source/`. BIMja Render converts it to `scene.json`, `model.ifc` and `model.frag`. Sending again replaces the geometry and keeps every viz edit.
 3. **Viz.** An agent (Claude, Codex, Cursor, Gemini, Grok or any MCP client) edits `viz.json` with the `viz_*` tools: materials, visibility, viewpoints and camera angles, walkthrough paths, a section box, and named view states.
 4. **Look.** `studio/fragments.html` opens `model.frag` and `viz.json` in the browser: viewpoints, path playback and the section box.
 5. **Render.** `viz_render_jobs` applies the edits to the scene and writes Blender jobs (stills, one walkthrough video per path, a panorama). Blender renders them on this PC, or in the cloud when the user asks.
@@ -184,9 +184,17 @@ viz_render_jobs { project, state:"Cut view", quality:"draft" }   → render_esti
 
 Source: `navisworks/src/` (C#, .NET Framework 4.8, x64). It is MIT, like the rest of the repo outside `blender/`.
 
-- **BIMja: Connect** starts the local API, asks for a project folder (default `Documents\BIMja\projects\<model name>`), remembers it for this model in `%LOCALAPPDATA%\BIMja\navisworks-projects.json`, and copies the project path and an `mcpServers` snippet to the clipboard.
-- **BIMja: Send / Update scene** exports the selection to `<project>\source\`. If it finds the BIMja Render command line (`BIMJA_RENDER_CLI`, or `bimja-render` on PATH after `npm link`), it runs `viz update` itself and shows a summary. If not, it says to ask the agent to run `viz_project_update`.
-- **BIMja: Render view** renders the view on screen with Navisworks' own renderer. Rendering is covered in [NAVISWORKS-RENDER.md](NAVISWORKS-RENDER.md), with its `/api/render` endpoints.
+The add-in has its own **BIMja** ribbon tab (`navisworks/src/Navisworks/Ribbon.cs`, layout and icons in `navisworks/src/Ribbon/`) with four buttons, since version 0.3.0. They work with the local rendering studio (`render.html`, [RENDER-STUDIO.md](RENDER-STUDIO.md)); what they do is in `navisworks/src/Navisworks/Commands.cs`:
+
+- **Connect** starts the local API and opens the rendering studio on this PC: the open studio page is used, else a page is opened in the browser, else the studio is started with `START-RENDERING-STUDIO.cmd` from the folder the add-in was installed from (`%LOCALAPPDATA%\BIMja\install.json`, or `BIMJA_RENDER_HOME`). The studio's address and token are read from its own state file (`~/.bimja-render/studio.json`), only when it is a `127.0.0.1` address and its process is alive.
+- **Export BIMja** writes the selection, or the whole model when nothing is selected, as `.bimja` files (one per loaded model, or one file), with every item's full selection-tree path and Navisworks material name, then offers to show them in the studio.
+- **Send / Update** exports again with the last choices for this model and updates the open studio page (`POST /api/render-studio/live` on the studio): models with the same batch name are replaced; materials, light, views and videos set in the studio are kept.
+- **Project** opens a dialog: open a saved `.BIMjaApp` project (recent ones are listed), save the current setup as one, open the studio, and **Link agent folder**, which asks for a viz project folder (default `Documents\BIMja\projects\<model name>`), remembers it for this model in `%LOCALAPPDATA%\BIMja\navisworks-projects.json`, and copies the project path and an `mcpServers` snippet to the clipboard (what the Connect button did up to 0.2). A `.BIMjaApp` file is JSON (`navisworks/src/Core/AppProject.cs`): `format: "bimja-app"`, `name`, `navisworks_file`, `studio_project`, `project_folder`, `batches`, `exports` (the .bimja files). Opening one opens the Navisworks file (after asking, because the open model is closed) and the studio on the project of the same name.
+
+How the tab is built, and what happens on a Navisworks that cannot show it: the ribbon tab is a `CommandHandlerPlugin` with a `RibbonLayout` XAML file, which Navisworks reads from the add-in's folder (and `en-US\`, icons also from `Images\`). The same four commands are also registered as plain add-in buttons, which hide themselves when the BIMja tab is on the ribbon. Because the add-in is compiled on the user's PC against that PC's Navisworks, both installers try three builds in turn and keep the first that compiles: tab plus hidden plain buttons, tab with the plain buttons left visible on *Tool add-ins*, and plain buttons only. The installer says which one it used when it is not the first. The buttons are therefore never lost; at worst they show in both places.
+
+For agents nothing changed: `navisworks_send_scene` exports the selection to `<project>\source\` through `POST /api/export`.
+- Rendering with Navisworks' own renderer is covered in [NAVISWORKS-RENDER.md](NAVISWORKS-RENDER.md), with its `/api/render` endpoints. The *Render view* button of versions up to 0.2 is gone (*Project* took its place).
 - **The local API** starts with Navisworks and stops when it closes.
 
 | Endpoint | Does |
@@ -196,6 +204,7 @@ Source: `navisworks/src/` (C#, .NET Framework 4.8, x64). It is MIT, like the res
 | `GET /api/selection` | Selected items: count, names, categories, bounding box |
 | `GET /api/viewpoints` | Saved viewpoints and folders, in the model frame |
 | `GET /api/project` | The project folder linked to the open model |
+| `GET /api/materials?scope=all\|selection&max_seconds=` | The materials of the model as they are now: `name`, `color`, `opacity`, `items`, and the colour variants under one name. The studio's *Sync from Navisworks* reads it. Stops after `max_seconds` and says so (`partial`). |
 | `GET /api/site` | Grid levels and boxes of floors, doors, stairs, ramps, terrain and roofs, for walkthrough planning ([NAVISWORKS-WALKTHROUGH.md](NAVISWORKS-WALKTHROUGH.md)) |
 | `POST /api/viewpoints/save` | Write saved viewpoints and a viewpoint animation. Dry run first; writes only with the confirm code ([format](NAVISWORKS-WALKTHROUGH.md#post-apiviewpointssave)) |
 | `POST /api/export` | Export the selection. Body: `name`, `out_dir` or `dir` (an exact project `source` folder), `include_hidden`, `properties`, `max_triangles`, `request_id`, `expect_document` |
@@ -236,18 +245,20 @@ You need Navisworks Manage or Simulate 2025 (other recent versions should work; 
    The script checks that Navisworks and the .NET SDK are there, builds the add-in against your Navisworks folder, and installs it as an Autodesk application bundle in your own user folder, so it needs no admin:
    `%APPDATA%\Autodesk\ApplicationPlugins\BIMja.RenderStudio.bundle\` (`PackageContents.xml` and `Contents\v23\BIMja.RenderStudio.dll`; `v23` is Navisworks 2026, the year minus 2003).
    Until version 0.2.0 the DLL was `BIMja.NavisworksBridge.dll` in `%APPDATA%\Autodesk Navisworks <Product> <Version>\Plugins\BIMja.NavisworksBridge\`; the script removes that folder. On the first live test (Navisworks Manage 2026) the add-in in that folder did not show its buttons, while add-ins installed as bundles did.
+   Next to the DLL the bundle holds the ribbon tab's layout (`BIMjaRibbon.xaml`, also in `en-US\`) and the button icons (also in `Images\`).
+   The zip installer (`INSTALL-NAVISWORKS-ADDIN.cmd`, `windows\install-addin.ps1`) does the same without the .NET SDK, writes `%LOCALAPPDATA%\BIMja\install.json` (where the BIMja folder is, so the buttons can start the studio), and moves an earlier rendering add-in out of Navisworks' add-in folders: one whose files carry the button captions *Export to Rendering Studio* or *Open Rendering Studio*. It is moved to `%LOCALAPPDATA%\BIMja\removed-addins\<date>\`, not deleted, and listed; a copy that needs administrator rights is only listed; `-KeepOtherAddins` leaves it alone. No other add-in is touched.
    Use `-Product Simulate` for Simulate, `-NavisworksDir` if Navisworks is installed elsewhere, and `-Uninstall` to remove it. The Autodesk DLLs are referenced from your Navisworks folder and are not copied into the output.
 
    To do it by hand instead: `cd navisworks\src`, `dotnet build -c Release -p:NavisworksDir="C:\Program Files\Autodesk\Navisworks Manage 2025"`, then copy `bin\Release\net48\BIMja.RenderStudio.dll` into the bundle's `Contents\v23\` folder and write a `PackageContents.xml` like the one `install.ps1` writes.
-2. **Find the buttons.** Start Navisworks. The buttons are on the *Tool add-ins* tab of the ribbon: *BIMja: Connect*, *BIMja: Export .bimja*, *BIMja: Send / Update scene* and *BIMja: Render view*. If they don't appear, keep Navisworks open and run `CHECK-NAVISWORKS-ADDIN.cmd`: it says whether Navisworks loaded the add-in and from which folder.
+2. **Find the buttons.** Start Navisworks. The buttons are on the **BIMja** tab of the ribbon: *Connect*, *Export BIMja*, *Send / Update* and *Project* (on a Navisworks that cannot show the tab: the same four on *Tool add-ins*). If they don't appear, keep Navisworks open and run `CHECK-NAVISWORKS-ADDIN.cmd`: it says whether Navisworks loaded the add-in and from which folder.
 3. **Set up BIMja Render.** In this repo: `npm install` (optional; adds Fragments, three and web-ifc for `model.frag`) and `npm link` so the add-in finds `bimja-render`. Or set `BIMJA_RENDER_CLI` to `<repo>\bin\bimja-render.mjs`.
 4. **Test.**
-   1. Open a model in Navisworks. *Tool add-ins → BIMja: Connect*, pick a folder.
-   2. Select a few items, then *BIMja: Send / Update scene*. You should see a summary with element and triangle counts.
+   1. Open a model in Navisworks. *BIMja → Project → Link agent folder*, pick a folder.
+   2. Select a few items, then ask the agent for `navisworks_send_scene` (or `node bin/bimja-render.mjs tool navisworks_send_scene '{}'`). You should get a summary with element and triangle counts.
    3. `node bin/bimja-render.mjs viz show <project>` lists the elements and viewpoints.
    4. Open `studio/fragments.html` from `node bin/bimja-render.mjs serve` and load `<project>\model.frag` and `viz.json`.
    5. `node bin/bimja-render.mjs viz render <project> --quality draft`, then render one job with `node bin/bimja-render.mjs render <job>`.
-5. **Agents.** Paste the clipboard snippet from Connect into your agent's MCP config, or point the agent at this repo (see [AGENTS.md](../AGENTS.md)).
+5. **Agents.** Paste the clipboard snippet from *Link agent folder* into your agent's MCP config, or point the agent at this repo (see [AGENTS.md](../AGENTS.md)).
 
 ## Simplifying very heavy models
 
@@ -303,8 +314,8 @@ Tested in CI and on Linux:
 
 Not tested yet:
 
-- Whether Navisworks 2026 loads the add-in from the application bundle (the installer changed to it after the first live test showed no buttons from the per-product `Plugins` folder; not yet confirmed on a PC).
-- Navisworks itself: the API calls, cancel and status during a real export, the stale-file check after a real crash, the transform convention of real models, the buttons on the Tool add-ins tab, the clipboard and dialogs, the user plug-in folder, and `install.ps1` on a real Navisworks machine (CI runs it as a dry run).
+- Add-in 0.3.0 on a PC. (Add-in 0.2.0 was confirmed by the owner on Navisworks Manage 2026: it loads from the application bundle and exported a federated model of 112,230 elements to .bimja. Version 0.3.0 adds the ribbon tab, the Project dialog, material names and the live link to the studio, none of which has run in a real Navisworks yet.)
+- Navisworks itself: the API calls, cancel and status during a real export, the stale-file check after a real crash, the transform convention of real models, the BIMja ribbon tab and its icons (whether the tab shows, and whether the plain buttons hide when it does), opening a model from a `.BIMjaApp` project, the material names real models carry, the clipboard and dialogs, the user plug-in folder, and `install.ps1` on a real Navisworks machine (CI runs it as a dry run).
 - `studio/fragments.html` in a browser. Its imports were checked against the published packages, but no browser has opened it yet.
 - The online Studio on GitHub Pages: its deploy fails until Pages is turned on for the repo (Settings → Pages → Source: GitHub Actions).
 - Very large models from a real Navisworks file. The streaming path was measured with the public Schependomlaan sample repeated up to 44 million triangles (see [Heavy models](#heavy-models)), not with a real federated NWD, and the parts have not been opened in a browser yet.

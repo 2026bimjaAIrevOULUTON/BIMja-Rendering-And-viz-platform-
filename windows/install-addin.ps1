@@ -7,11 +7,15 @@
 #   ... -NavisworksDir "D:\Apps\Navisworks Manage 2026"   Navisworks installed somewhere unusual
 #   ... -CompilerPackage C:\Downloads\microsoft.net.compilers.toolset.4.11.0.nupkg   offline compiler package
 #   ... -Uninstall                         removes the add-in from every Navisworks version
+#   ... -KeepOtherAddins                   leave the earlier rendering add-in (step 1c) where it is
 #
 # What it does:
 #   1. Removes the "downloaded from the internet" mark from the extracted files (Windows otherwise blocks the DLL),
 #      and removes older copies of this add-in from the other folders Navisworks loads plug-ins from (its own folders
 #      only; a copy inside another add-in, or one that needs administrator rights, is reported instead).
+#  1c. Moves the earlier rendering add-in (the one with the buttons "Export to Rendering Studio" and "Open Rendering
+#      Studio") out of Navisworks' plug-in folders into %LOCALAPPDATA%\BIMja\removed-addins, so only the BIMja tab is
+#      left. It is moved, not deleted: move the folder back to undo. A copy that needs administrator rights is reported.
 #   2. Finds Navisworks Manage / Simulate 2022 to 2027 under Program Files.
 #   3. Compiles the add-in against that Navisworks (the Autodesk DLLs stay where they are and are never copied):
 #      with the .NET SDK if it is installed, otherwise with Microsoft's C# compiler package (Microsoft.Net.Compilers.Toolset
@@ -35,7 +39,11 @@ param(
     [string]$PluginsBase,
     [string[]]$ApiReferences,
     # For tests: look for older copies of the add-in under these folders instead of the real plug-in locations.
-    [string[]]$SearchRoots
+    [string[]]$SearchRoots,
+    # Leave the earlier rendering add-in (the buttons "Export to Rendering Studio" / "Open Rendering Studio") in place.
+    [switch]$KeepOtherAddins,
+    # For tests: a stand-in for %LOCALAPPDATA% (install.json and the removed-addins folder go to <DataBase>\BIMja).
+    [string]$DataBase
 )
 $ErrorActionPreference = "Stop"
 $Root = Split-Path $PSScriptRoot -Parent
@@ -68,6 +76,9 @@ trap {
 if ($env:OS -ne "Windows_NT" -and -not $PluginsBase) { throw "This installs a Windows add-in; run it on the Windows PC that has Navisworks." }
 $AppData = if ($PluginsBase) { $PluginsBase } else { $env:APPDATA }
 if (-not $AppData) { throw "APPDATA is not set." }
+# %LOCALAPPDATA%\BIMja: where the add-in and the studio keep their notes. Tests pass -DataBase; a test run without it writes nothing there.
+$DataDir = if ($DataBase) { Join-Path $DataBase "BIMja" } elseif (-not $PluginsBase -and $env:LOCALAPPDATA) { Join-Path $env:LOCALAPPDATA "BIMja" } else { $null }
+$AddinVersion = "0.3.0"
 
 Step "BIMja add-in for Navisworks ($(if ($Uninstall) { 'uninstall' } else { 'install' }))"
 Say "Folder: $Root"
@@ -82,10 +93,10 @@ if (Get-Process -Name "Roamer" -ErrorAction SilentlyContinue) {
 }
 
 # 1b. Older copies of this add-in in the other places Navisworks loads plug-ins from. Navisworks loads only one copy, and an
-#     older one wins over the one installed here: its buttons show and the new ones (BIMja: Export .bimja) do not.
+#     older one wins over the one installed here: its buttons show and the new ones (the BIMja tab) do not.
 #     Only this add-in's own folders are removed: a folder named BIMja.NavisworksBridge or BIMja.RenderStudio, or a BIMja*.bundle. A copy that
 #     sits inside another add-in's folder is reported, never deleted.
-function Find-OldCopies {
+function Get-PluginRoots {
     $roots = @()
     if ($SearchRoots) { $roots += $SearchRoots }
     elseif (-not $PluginsBase) {
@@ -99,8 +110,11 @@ function Find-OldCopies {
     # This user's own folders: the earlier install location (per Navisworks product) and the bundle folder used now.
     $roots += Get-ChildItem -LiteralPath $AppData -Directory -Filter "Autodesk Navisworks *" -ErrorAction SilentlyContinue | ForEach-Object { Join-Path $_.FullName "Plugins" }
     $roots += Join-Path $AppData "Autodesk\ApplicationPlugins"
+    return @($roots | Where-Object { $_ } | Select-Object -Unique)
+}
+function Find-OldCopies {
     $found = @()
-    foreach ($r in $roots | Select-Object -Unique) {
+    foreach ($r in Get-PluginRoots) {
         if (Test-Path -LiteralPath $r) { foreach ($n in $OldName, $Name) { $found += @(Get-ChildItem -LiteralPath $r -Recurse -File -Filter "$n*.dll" -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName }) } }
     }
     return @($found | Sort-Object -Unique)
@@ -125,6 +139,60 @@ function Remove-OldCopies {
         catch {
             Say "Could not remove $target ($($_.Exception.Message))"
             $script:OldLeft += "$target (needs administrator rights: ask IT to delete this folder)"
+        }
+    }
+}
+# 1c. The earlier rendering add-in: a separate plug-in whose buttons ("Export to Rendering Studio", "Open Rendering Studio")
+#     sit next to BIMja's. It is recognised by those two button names inside its files, never by its folder name, and it
+#     is moved (not deleted) to <data>\removed-addins\<time>\, so moving the folder back undoes this.
+$script:OtherMoved = @(); $script:OtherLeft = @()
+function Test-HasCaption($file) {
+    try {
+        $fi = Get-Item -LiteralPath $file -ErrorAction Stop
+        if ($fi.Length -gt 96MB -or $fi.Length -lt 64) { return $false }
+        $latin = [Text.Encoding]::GetEncoding(28591).GetString([IO.File]::ReadAllBytes($file))
+        foreach ($caption in "Export to Rendering Studio", "Open Rendering Studio") {
+            if ($latin.Contains($caption)) { return $true }                                          # UTF-8 (attribute text, XAML)
+            if ($latin.Contains(($caption.ToCharArray() -join [string][char]0))) { return $true }     # UTF-16 (strings in code, resources)
+        }
+    } catch { }
+    return $false
+}
+function Remove-OtherAddins {
+    if ($KeepOtherAddins) { return }
+    $hits = @()
+    foreach ($r in Get-PluginRoots) {
+        if (-not (Test-Path -LiteralPath $r)) { continue }
+        $rootFull = (Get-Item -LiteralPath $r).FullName.TrimEnd('\', '/')
+        foreach ($f in Get-ChildItem -LiteralPath $r -Recurse -File -ErrorAction SilentlyContinue | Where-Object { $_.Extension -in ".dll", ".xaml", ".name" }) {
+            if ($f.FullName -like "*$Name.bundle*" -or $f.Name -like "$Name*" -or $f.Name -like "$OldName*" -or $f.Name -like "Autodesk.*" -or $f.Name -like "navisworks.*") { continue }
+            if (-not (Test-HasCaption $f.FullName)) { continue }
+            # what to move: that add-in's own folder (its .bundle, or its folder directly under a Plugins / ApplicationPlugins
+            # folder), or the file itself when it lies loose in the plug-in folder
+            $parts = @($f.FullName.Substring($rootFull.Length).TrimStart('\', '/') -split '[\\/]'); $take = 1
+            for ($k = 0; $k -lt $parts.Count - 1; $k++) {
+                if ($parts[$k] -like "*.bundle") { $take = $k + 1; break }
+                if ($parts[$k] -eq "Plugins" -or $parts[$k] -eq "ApplicationPlugins") { $take = $k + 2 }
+            }
+            $hits += Join-Path $rootFull ($parts[0..($take - 1)] -join [IO.Path]::DirectorySeparatorChar)
+        }
+    }
+    $hits = @($hits | Sort-Object -Unique)
+    if ($hits.Count -eq 0) { return }
+    Step "Removing the earlier rendering add-in (the buttons 'Export to Rendering Studio' and 'Open Rendering Studio')"
+    $stamp = Get-Date -Format "yyyyMMdd-HHmmss"
+    foreach ($h in $hits) {
+        if (-not (Test-Path -LiteralPath $h)) { continue }
+        if (-not $DataDir) { Say "Found: $h (not moved in this test run)"; $script:OtherLeft += $h; continue }
+        $dest = Join-Path $DataDir "removed-addins\$stamp"
+        try {
+            New-Item -ItemType Directory -Force -Path $dest | Out-Null
+            Move-Item -LiteralPath $h -Destination (Join-Path $dest (Split-Path $h -Leaf)) -Force -ErrorAction Stop
+            Say "Moved: $h"; Say "   to: $dest   (move it back to undo)"
+            $script:OtherMoved += $h
+        } catch {
+            Say "Could not move $h ($($_.Exception.Message))"
+            $script:OtherLeft += "$h (needs administrator rights: ask IT to remove this folder, or run this installer once as administrator)"
         }
     }
 }
@@ -234,7 +302,7 @@ function Build-WithCsc($csc, $t, $outDir) {
     if (-not $src) { throw "The add-in's source (navisworks\src) is missing from this folder. Extract the whole zip." }
     New-Item -ItemType Directory -Force -Path $outDir | Out-Null
     $info = Join-Path $outDir "AssemblyInfo.g.cs"
-    Set-Content -LiteralPath $info -Encoding UTF8 -Value '[assembly: System.Reflection.AssemblyVersion("0.2.0.0")] [assembly: System.Reflection.AssemblyFileVersion("0.2.0.0")] [assembly: System.Reflection.AssemblyTitle("BIMja add-in for Navisworks")]'
+    Set-Content -LiteralPath $info -Encoding UTF8 -Value "[assembly: System.Reflection.AssemblyVersion(`"$AddinVersion.0`")] [assembly: System.Reflection.AssemblyFileVersion(`"$AddinVersion.0`")] [assembly: System.Reflection.AssemblyTitle(`"BIMja add-in for Navisworks`")]"
     $dll = Join-Path $outDir "$Name.dll"
     $rsp = @("/nologo", "/target:library", "/platform:x64", "/langversion:9.0", "/optimize+", "/deterministic", "/debug:portable",
         "/nowarn:1701,1702", "/lib:`"$fw`"", "/lib:`"$(Join-Path $fw 'WPF')`"", "/out:`"$dll`"")
@@ -242,10 +310,29 @@ function Build-WithCsc($csc, $t, $outDir) {
     $rsp += $api | ForEach-Object { "/r:`"$_`"" }
     $rsp += $info, $src | ForEach-Object { $_ } | ForEach-Object { "`"$_`"" }
     $rspFile = Join-Path $outDir "build.rsp"
-    Set-Content -LiteralPath $rspFile -Encoding ASCII -Value $rsp
-    & $csc /noconfig "@$rspFile" | Out-Host   # /noconfig only counts on the command line
-    if ($LASTEXITCODE -ne 0) { throw "Compiling the add-in for Navisworks $($t.Product) $($t.Version) failed (messages above)." }
-    return $dll
+    # The BIMja ribbon tab (navisworks\src\Navisworks\Ribbon.cs) uses API types a Navisworks release may name differently.
+    # So: with the tab and the plain buttons that hide when the tab is shown; else with the tab and the plain buttons both
+    # visible; else the plain buttons only, which is the code every release since 2022 compiles.
+    $stages = @(
+        @{ Defines = "BIMJA_RIBBON;BIMJA_HIDE"; Note = "" },
+        @{ Defines = "BIMJA_RIBBON"; Note = "The BIMja tab is built in; the same buttons also stay on the Tool add-ins tab." },
+        @{ Defines = ""; Note = "This Navisworks does not have the API for a ribbon tab: the buttons are on the Tool add-ins tab." }
+    )
+    foreach ($stage in $stages) {
+        $lines = @($rsp); if ($stage.Defines) { $lines += "/define:$($stage.Defines)" }
+        Set-Content -LiteralPath $rspFile -Encoding ASCII -Value $lines
+        if (Test-Path -LiteralPath $dll) { Remove-Item -LiteralPath $dll -Force }
+        $output = & $csc /noconfig "@$rspFile" 2>&1   # /noconfig only counts on the command line
+        if ($LASTEXITCODE -eq 0 -and (Test-Path -LiteralPath $dll)) {
+            $output | Out-Host
+            if ($stage.Note) { Write-Host $stage.Note -ForegroundColor Yellow }
+            $script:BuildNotes += @{ For = "$($t.Product) $($t.Version)"; Defines = $stage.Defines; Note = $stage.Note }
+            return $dll
+        }
+        if ($stage.Defines) { Say "Compiling with [$($stage.Defines)] did not work on this Navisworks; trying a simpler build. First messages:"; $output | Select-Object -First 6 | Out-Host }
+        else { $output | Out-Host }
+    }
+    throw "Compiling the add-in for Navisworks $($t.Product) $($t.Version) failed (messages above)."
 }
 
 $useDotnet = switch ($Compiler) { "dotnet" { $true } "csc" { $false } default { Have-DotnetSdk } }
@@ -253,7 +340,10 @@ if ($Compiler -eq "dotnet" -and -not (Have-DotnetSdk)) { throw "-Compiler dotnet
 $csc = $null
 if (-not $useDotnet) { Step "Compiler"; $csc = Get-Csc; Say "Using $csc" } else { Say "Using the .NET SDK (dotnet)." }
 
-# 4. Clean reinstall: remove every copy of the add-in Navisworks could load, then build and install for each Navisworks found.
+# 4. Clean reinstall: remove every copy of the add-in Navisworks could load and the earlier rendering add-in, then build and
+#    install for each Navisworks found.
+$script:BuildNotes = @()
+Remove-OtherAddins
 Remove-OldCopies
 $installer = Join-Path $Root "navisworks\install.ps1"
 $ok = @()
@@ -272,22 +362,43 @@ foreach ($t in $targets) {
     $ok += "$($t.Product) $($t.Version)"
 }
 
+# Where this folder is, so the add-in's buttons can start the rendering studio from it (START-RENDERING-STUDIO.cmd).
+if ($DataDir) {
+    try {
+        New-Item -ItemType Directory -Force -Path $DataDir | Out-Null
+        $note = [ordered]@{ root = $Root; version = $AddinVersion; installed = (Get-Date).ToUniversalTime().ToString("o"); note = "Written by INSTALL-NAVISWORKS-ADDIN.cmd: the folder the BIMja add-in starts the rendering studio from." }
+        Set-Content -LiteralPath (Join-Path $DataDir "install.json") -Encoding UTF8 -Value ($note | ConvertTo-Json)
+    } catch { Say "Note: could not write $DataDir\install.json ($($_.Exception.Message)). The add-in's buttons will ask you to start the studio yourself." }
+}
+
 Step "Finished"
-Say "The add-in is installed for: $($ok -join ', ')"
+Say "The add-in (version $AddinVersion) is installed for: $($ok -join ', ')"
 Say ""
 Say "Next:"
-Say "  1. Start Navisworks and open your model. The buttons are on the 'Tool add-ins' tab: BIMja: Export .bimja."
-Say "  2. Select what to export (or nothing for the whole model), press BIMja: Export .bimja, and choose"
-Say "     Yes = one file per loaded model (batches) or No = one file for everything."
-Say "  3. Double-click START-RENDERING-STUDIO.cmd in this folder and open the .bimja files in the studio."
+Say "  1. Start Navisworks and open your model. The ribbon has a new tab, BIMja, with four buttons:"
+Say "       Connect         opens the rendering studio and links Navisworks to it"
+Say "       Export BIMja    writes the selection (nothing selected: the whole model) as .bimja files"
+Say "       Send / Update   exports again and updates the studio page that is open"
+Say "       Project         opens or saves a BIMja project (.BIMjaApp): the model, its exports and the studio setup"
+Say "  2. The studio opens from those buttons. To start it yourself: START-RENDERING-STUDIO.cmd in this folder."
 Say ""
-Say "The 'Tool add-ins' tab is at the right end of the Navisworks ribbon; there is no separate BIMja tab."
-Say "You should see four buttons: BIMja: Connect, BIMja: Export .bimja, BIMja: Send / Update scene, BIMja: Render view."
-Say "If any is missing, keep Navisworks open and double-click CHECK-NAVISWORKS-ADDIN.cmd."
+Say "If there is no BIMja tab, the same four buttons are on the 'Tool add-ins' tab (right end of the ribbon)."
+Say "If you see neither, keep Navisworks open and double-click CHECK-NAVISWORKS-ADDIN.cmd."
+Say "Keep this folder where it is: the buttons start the studio from here ($Root)."
+if ($script:OtherMoved.Count -gt 0) {
+    Say ""
+    Say "The earlier rendering add-in was moved out of Navisworks (its buttons 'Export to Rendering Studio' and"
+    Say "'Open Rendering Studio' are gone). It is kept in $(Join-Path $DataDir 'removed-addins'); move it back to undo."
+}
+if ($script:OtherLeft.Count -gt 0) {
+    Write-Host ""
+    Write-Host "ATTENTION: the earlier rendering add-in is still installed and its buttons will still show:" -ForegroundColor Yellow
+    $script:OtherLeft | ForEach-Object { Write-Host "  $_" -ForegroundColor Yellow }
+}
 if ($script:OldLeft.Count -gt 0) {
     Write-Host ""
-    Write-Host "ATTENTION: an older copy of the add-in is still on this PC and Navisworks may load it instead of the new one:" -ForegroundColor Yellow
+    Write-Host "ATTENTION: an older copy of the BIMja add-in is still on this PC and Navisworks may load it instead of the new one:" -ForegroundColor Yellow
     $script:OldLeft | ForEach-Object { Write-Host "  $_" -ForegroundColor Yellow }
-    Write-Host "Until it is gone, 'BIMja: Export .bimja' can be missing from the Tool add-ins tab." -ForegroundColor Yellow
+    Write-Host "Until it is gone, the BIMja tab can be missing or show old buttons." -ForegroundColor Yellow
 }
 Done 0

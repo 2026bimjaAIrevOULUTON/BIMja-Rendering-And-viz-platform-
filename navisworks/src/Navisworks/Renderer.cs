@@ -349,36 +349,5 @@ namespace BIMja.NavisworksBridge.Navisworks
             catch (Exception e) { job.Warn("could not write render-job.json: " + e.Message); }
         }
 
-        // ------------------------------------------------------------------ ribbon
-        internal static string Describe(RenderJob j) => $"{j.Request.Kind} job {j.Id}: {j.State}, {j.Done} of {j.Total}";
-    }
-
-    [Plugin("BIMjaRender", "BMJR", DisplayName = "BIMja: Render view", ToolTip = "Render the current view with Navisworks' Autodesk renderer (1920 x 1080 PNG) into the linked BIMja project")]
-    [AddInPlugin(AddInLocation.AddIn)]
-    public sealed class RenderViewCommand : AddInPlugin
-    {
-        public override int Execute(params string[] parameters)
-        {
-            try
-            {
-                Bridge.Start();
-                var running = Renderer.Jobs.Running();
-                if (running != null)
-                {
-                    if (MessageBox.Show(Renderer.Describe(running) + "\n\nCancel it?", "BIMja Render", MessageBoxButtons.YesNo) == DialogResult.Yes) running.Cancel();
-                    return 0;
-                }
-                var learned = Renderers.LearnedAutodesk(Renderers.DefaultPath);
-                if (learned == null) { try { Renderer.Learn(); learned = Renderers.LearnedAutodesk(Renderers.DefaultPath); } catch (Exception) { } }
-                var req = new RenderRequest { Kind = "stills", Name = "view", Renderer = learned != null ? "autodesk" : "dialog" };
-                req.Shots.Add(new RenderShot { Name = "view-" + DateTime.Now.ToString("HHmmss"), Current = true });
-                var job = (Dictionary<string, object>)Renderer.Start(req);
-                MessageBox.Show($"Rendering the current view into\n{job["dir"]}\n\n" + (learned != null ? "Renderer: Autodesk (ray trace)." :
-                    "Renderer: the one last chosen in Output > Image. To always use Autodesk: Output > Image, Renderer Autodesk, save one picture once.") +
-                    "\nMaterials, lights and quality come from the Autodesk Rendering window. Press this button again to see progress or cancel.", "BIMja Render");
-                return 0;
-            }
-            catch (Exception e) { MessageBox.Show(e.Message, "BIMja Render"); return 1; }
-        }
     }
 }

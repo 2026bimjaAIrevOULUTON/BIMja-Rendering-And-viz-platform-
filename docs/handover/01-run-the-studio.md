@@ -26,7 +26,7 @@ Every later start: `node C:\BIMja\bimja-render\bin\bimja-render.mjs studio` (or 
 - The studio opens with a bar of icon buttons at the top (New, Open, Add model, Library, ...) and Materials / Photo / Video.
 - **Open** with `C:\BIMja\bimja-render\studio\samples\pavilion.bimja`: the pavilion appears, the right-hand counter
   shows `cells 1 of 1 in detail`, and clicking a part shows its properties.
-- In Navisworks, the **Tool add-ins** tab has **BIMja: Export .bimja**.
+- In Navisworks, the **BIMja** tab has **Connect**, **Export BIMja**, **Send / Update** and **Project** (on a Navisworks that cannot show the tab, the same four are on **Tool add-ins**).
 
 ## Prompt (only if you want the assistant to run it)
 

@@ -27,6 +27,7 @@ namespace BIMja.NavisworksBridge.Navisworks
         public string Batches = "whole";      // .bimja only: whole (one file) | models (one file per loaded model / NWC) | items (one file per batch_max_items items)
         public int BatchMaxItems = 200000;
         public ExportJob Job;                 // the bridge's job for this export (request id, cancel); null for the ribbon buttons
+        public bool WholeWhenNothingSelected; // the ribbon buttons: with nothing selected, export the whole model
     }
 
     public static class Exporter
@@ -39,10 +40,10 @@ namespace BIMja.NavisworksBridge.Navisworks
         static double Scale(Document doc) => UnitConversion.ScaleFactor(doc.Units, Units.Meters);
 
         /// <summary>Items with geometry in the selection (each selected item and everything under it).</summary>
-        internal static List<ModelItem> GeometryItems(Document doc, bool includeHidden)
+        internal static List<ModelItem> GeometryItems(Document doc, bool includeHidden, bool wholeWhenNothingSelected = false)
         {
             var seen = new HashSet<ModelItem>(); var list = new List<ModelItem>();
-            foreach (ModelItem sel in doc.CurrentSelection.SelectedItems)
+            foreach (ModelItem sel in Roots(doc, wholeWhenNothingSelected))
                 foreach (ModelItem it in sel.DescendantsAndSelf)
                 {
                     if (!it.HasGeometry || !seen.Add(it)) continue;
@@ -50,6 +51,64 @@ namespace BIMja.NavisworksBridge.Navisworks
                     list.Add(it);
                 }
             return list;
+        }
+
+        /// <summary>What an export starts from: the selected items, or (ribbon buttons, nothing selected) the loaded models.</summary>
+        static IEnumerable<ModelItem> Roots(Document doc, bool wholeWhenNothingSelected)
+        {
+            if (wholeWhenNothingSelected && doc.CurrentSelection.SelectedItems.Count == 0) return doc.Models.RootItems;
+            return doc.CurrentSelection.SelectedItems;
+        }
+
+        /// <summary>The box around those items, in model units (null when none has a box).</summary>
+        static double[] RootsBox(Document doc, bool wholeWhenNothingSelected)
+        {
+            if (!(wholeWhenNothingSelected && doc.CurrentSelection.SelectedItems.Count == 0)) return Geometry.Box(doc.CurrentSelection.SelectedItems.BoundingBox());
+            double[] all = null;
+            foreach (ModelItem root in doc.Models.RootItems)
+            {
+                var b = Geometry.Box(root.BoundingBox()); if (b == null) continue;
+                if (all == null) { all = (double[])b.Clone(); continue; }
+                for (int k = 0; k < 3; k++) { all[k] = Math.Min(all[k], b[k]); all[k + 3] = Math.Max(all[k + 3], b[k + 3]); }
+            }
+            return all;
+        }
+
+        /// <summary>The material an item is drawn with in Navisworks, by name: Item > Material, else the Material or Autodesk Material tab. Null when it has none.</summary>
+        internal static string MaterialName(ModelItem it)
+        {
+            var n = Prop(it, "Item", "Material") ?? Prop(it, "Material", "Name") ?? Prop(it, "Autodesk Material", "Name");
+            return string.IsNullOrWhiteSpace(n) ? null : n.Trim();
+        }
+
+        /// <summary>
+        /// GET /api/materials: the materials of the open model as they are now (name, colour, opacity, how many items), for the
+        /// studio's "Sync from Navisworks". scope: selection (the selected items) | all (every loaded model); default: the selection
+        /// when something is selected, else all. Stops after max_seconds (default 25) and says so (partial).
+        /// </summary>
+        public static Dictionary<string, object> Materials(string scope, double maxSeconds)
+        {
+            var doc = Doc; var whole = scope == "all" || (scope != "selection" && doc.CurrentSelection.SelectedItems.Count == 0);
+            if (scope == "selection" && doc.CurrentSelection.SelectedItems.Count == 0) throw new BridgeException(409, "Nothing is selected in Navisworks. Select items, or ask for scope all.");
+            var list = new MaterialList(); var seen = new HashSet<ModelItem>(); var started = DateTime.UtcNow; bool partial = false;
+            IEnumerable<ModelItem> roots = whole ? doc.Models.RootItems : (IEnumerable<ModelItem>)doc.CurrentSelection.SelectedItems;
+            foreach (ModelItem root in roots)
+            {
+                foreach (ModelItem it in root.DescendantsAndSelf)
+                {
+                    if (!it.HasGeometry || !seen.Add(it)) continue;
+                    var col = it.Geometry.ActiveColor;
+                    list.Add(MaterialName(it), col.R, col.G, col.B, 1 - it.Geometry.ActiveTransparency);
+                    if ((list.Items & 255) == 0 && (DateTime.UtcNow - started).TotalSeconds > maxSeconds) { partial = true; break; }
+                }
+                if (partial) break;
+            }
+            return new Dictionary<string, object>
+            {
+                ["document"] = string.IsNullOrEmpty(doc.FileName) ? doc.Title : Path.GetFileName(doc.FileName), ["scope"] = whole ? "all" : "selection",
+                ["items"] = list.Items, ["unnamed_items"] = list.Unnamed, ["partial"] = partial, ["materials"] = list.ToJson(),
+                ["note"] = partial ? $"Stopped after {maxSeconds:0} s: {list.Items:N0} items read. Select less in Navisworks, or pass a larger max_seconds." : null,
+            };
         }
 
         public static Dictionary<string, object> Health()
@@ -89,7 +148,7 @@ namespace BIMja.NavisworksBridge.Navisworks
             x["category"] = Prop(it, "Element", "Category") ?? Prop(it, "Item", "Type");
             x["type"] = Prop(it, "Item", "Type"); x["layer"] = Prop(it, "Item", "Layer"); x["material"] = Prop(it, "Item", "Material");
             x["source_file"] = Prop(it, "Item", "Source File");
-            x["parents"] = it.Ancestors.Take(4).Select(a => (object)a.DisplayName).ToList();
+            x["parents"] = it.Ancestors.Take(32).Select(a => (object)a.DisplayName).ToList(); // nearest first, up to the loaded file: the studio's model tree
             if (mode == "all")
             {
                 var all = new Dictionary<string, object>();
@@ -122,17 +181,19 @@ namespace BIMja.NavisworksBridge.Navisworks
                 if (expected != null && MeshBuilder.BoxError(mb.WorldBox(c), expected) > 0.05) mismatched++;
                 mb.Build(c, s, offset, out var pos, out var idx);
                 var id = it.InstanceGuid != Guid.Empty ? it.InstanceGuid.ToString() : "nw" + n;
-                var col = it.Geometry.ActiveColor;
-                return simp.Add(new ItemMesh { Name = it.DisplayName, Positions = pos, Indices = idx, Color = new[] { col.R, col.G, col.B }, Opacity = 1 - it.Geometry.ActiveTransparency, Extras = Extras(it, id, o.Properties) });
+                var col = it.Geometry.ActiveColor; var extras = Extras(it, id, o.Properties);
+                var material = extras.TryGetValue("material", out var named) && named is string ns && ns.Trim().Length > 0 ? ns.Trim() : MaterialName(it);
+                if (material != null && o.Properties != "none") extras["material"] = material;
+                return simp.Add(new ItemMesh { Name = it.DisplayName, Positions = pos, Indices = idx, Color = new[] { col.R, col.G, col.B }, Opacity = 1 - it.Geometry.ActiveTransparency, MaterialName = material, Extras = extras });
             }
             catch (BridgeException) { throw; }
             catch (Exception e) { failed++; if (failed <= 5) warnings.Add($"{it.DisplayName}: {e.Message}"); return null; }
         }
 
         /// <summary>Keep coordinates small: when the selection is more than 1 km from the origin, move it there (every batch by the same offset, so batches line up).</summary>
-        static double[] OriginOffset(Document doc, double s)
+        static double[] OriginOffset(Document doc, double s, bool wholeWhenNothingSelected = false)
         {
-            var selBox = Geometry.Box(doc.CurrentSelection.SelectedItems.BoundingBox()) ?? new double[6];
+            var selBox = RootsBox(doc, wholeWhenNothingSelected) ?? new double[6];
             double cx = (selBox[0] + selBox[3]) / 2 * s, cy = (selBox[1] + selBox[4]) / 2 * s;
             return Math.Abs(cx) > 1000 || Math.Abs(cy) > 1000 ? new[] { Math.Round(cx), Math.Round(cy), 0.0 } : new[] { 0.0, 0, 0 };
         }
@@ -141,12 +202,12 @@ namespace BIMja.NavisworksBridge.Navisworks
         {
             if (string.Equals(o.Format, "bimja", StringComparison.OrdinalIgnoreCase)) return ExportBimja(o);
             if (!string.Equals(o.Format ?? "glb", "glb", StringComparison.OrdinalIgnoreCase)) throw new BridgeException(400, "format must be glb or bimja");
-            var doc = Doc; var s = Scale(doc); var items = GeometryItems(doc, o.IncludeHidden);
+            var doc = Doc; var s = Scale(doc); var items = GeometryItems(doc, o.IncludeHidden, o.WholeWhenNothingSelected);
             if (items.Count == 0) throw new BridgeException(409, "Nothing with geometry is selected in Navisworks. Select items first.");
             var dir = o.ExactDir != null ? BridgeFile.SourceFolder(o.ExactDir) : BridgeFile.NewExportFolder(o.OutDir, o.Name ?? doc.Title ?? "navisworks", DateTime.Now);
             var warnings = new List<object>();
 
-            var offset = OriginOffset(doc, s);
+            var offset = OriginOffset(doc, s, o.WholeWhenNothingSelected);
 
             MatrixConvention? convention = null; int mismatched = 0, failed = 0; long triangles = 0; int exported = 0;
             SimplifyOptions so;
@@ -204,12 +265,12 @@ namespace BIMja.NavisworksBridge.Navisworks
         /// </summary>
         public static Dictionary<string, object> ExportBimja(ExportOptions o)
         {
-            var doc = Doc; var s = Scale(doc); var items = GeometryItems(doc, o.IncludeHidden);
-            if (items.Count == 0) throw new BridgeException(409, "Nothing with geometry is selected in Navisworks. Select items first.");
+            var doc = Doc; var s = Scale(doc); var items = GeometryItems(doc, o.IncludeHidden, o.WholeWhenNothingSelected);
+            if (items.Count == 0) throw new BridgeException(409, o.WholeWhenNothingSelected ? "The model has nothing with geometry to export (hidden items are left out)." : "Nothing with geometry is selected in Navisworks. Select items first.");
             var mode = (o.Batches ?? "whole").Trim().ToLowerInvariant(); if (mode != "whole" && mode != "models" && mode != "items") throw new BridgeException(400, "batches must be whole, models or items");
             var title = o.Name ?? doc.Title ?? "navisworks";
             var dir = o.ExactDir != null ? Directory.CreateDirectory(o.ExactDir).FullName : BridgeFile.NewExportFolder(o.OutDir, title, DateTime.Now);
-            var offset = OriginOffset(doc, s);
+            var offset = OriginOffset(doc, s, o.WholeWhenNothingSelected);
             // batches: (name, items)
             var batches = new List<(string name, List<ModelItem> list)>();
             if (mode == "models") foreach (var g in items.GroupBy(ModelRoot)) batches.Add((g.Key.DisplayName, g.ToList()));

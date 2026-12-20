@@ -70,7 +70,10 @@ else if (cmd === "bimja" && arg === "compile" && rest[0]) { const { compileBimja
   const num = (k) => (opt(k) ? Number(opt(k)) : undefined); out(compileBimja(files, opt("-o", opt("--out")), { batch_each: rest.includes("--batch-each"), ...(num("--cell-triangles") ? { cell_triangles: num("--cell-triangles") } : {}), ...(num("--overview-triangles") ? { overview_triangles: num("--overview-triangles") } : {}) })); }
 else if (cmd === "bimja" && arg === "inspect" && rest[0]) { const { inspectBimja } = await import("../src/bimja.js"); out(await inspectBimja(rest[0])); }
 else if (cmd === "bimja" && arg === "list") { const { listBimja, bimjaRoots } = await import("../src/bimja-library.js"); out(listBimja(bimjaRoots({ projectsRoot: process.env.BIMJA_PROJECTS || "projects" }))); }
-else if (cmd === "studio") { const { createAgent } = await import("../src/agent.js"); const a = createAgent({ port: +(opt("--port", 7788)), state: true }); const link = await a.listen(); const page = link.replace("/#", "/render.html#");
+else if (cmd === "studio") { const { createAgent } = await import("../src/agent.js"); const a = createAgent({ port: +(opt("--port", 7788)), state: true }); const link = await a.listen();
+  // BIMJA_STUDIO_PROJECT and BIMJA_STUDIO_OPEN (set by the Navisworks add-in's Project and Send buttons): open on that saved project and those files
+  const q = new URLSearchParams(); if (process.env.BIMJA_STUDIO_PROJECT) q.set("project", process.env.BIMJA_STUDIO_PROJECT); if (process.env.BIMJA_STUDIO_OPEN) q.set("open", process.env.BIMJA_STUDIO_OPEN);
+  const page = link.replace("/#", `/render.html${q.size ? `?${q}` : ""}#`);
   console.log(`BIMja Rendering Studio: ${page}\n(open it in Chrome or Edge on this PC; the token in the link protects the local API) Stop with Ctrl+C.`);
   if (!process.argv.includes("--no-open")) { const { openBrowser } = await import("../src/studio.js"); openBrowser(page); }
   for (const sig of ["SIGINT", "SIGTERM"]) process.once(sig, () => process.exit(0)); }
