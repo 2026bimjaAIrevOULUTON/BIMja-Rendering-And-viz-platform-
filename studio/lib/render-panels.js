@@ -1,7 +1,7 @@
 // The rendering studio's workspaces (render.html): the material editor, Photo (JPG and PNG images) and Video (MP4), with
 // light, camera, results and projects. Works on whatever render-studio.js has open. No AI: every action is a control here.
 import * as THREE from "three";
-import { runtime, state, renderer, camera, composer, sun, sky, materialHooks, frameHooks, selection, select, setSun, aim, currentView, listViews, allViews, tickedViews, fitShadow, prepareFinal, resize, dirty, shadowDirty, api, agentInfo, controls, openSources, librarySource, modelName, info, esc, setGround, setDisplay, restyle, aimSun, holdRefine } from "./render-studio.js";
+import { runtime, state, renderer, camera, composer, sun, sky, materialHooks, frameHooks, selection, select, setSun, aim, currentView, listViews, allViews, tickedViews, fitShadow, prepareFinal, resize, dirty, shadowDirty, api, agentInfo, controls, openSources, librarySource, modelName, info, esc, setGround, setDisplay, restyle, aimSun, holdRefine, shadowsOn } from "./render-studio.js";
 import { softFor, pixelShift } from "./display-styles.js";
 import { LIBRARY, LIBRARY_BASE, libraryId, libraryMaterial, resolveModel, RULE_FIELDS, TEXTURES, setEdits, refreshMaterial, appearanceOf, baseOf, setSynced, syncApplies, setNamedLooks, fileBase, lookOf, swatchOf, editFor } from "./render-materials.js";
 import { fileMaterialName, navLookup } from "./material-resolve.js";
@@ -342,7 +342,7 @@ async function renderFrame(width, height, samples) {
   const out = document.createElement("canvas"); out.width = width; out.height = height; const g = out.getContext("2d"); const soft = softFor(state.display.soft, samples);
   try {
     for (let s = 0; s < samples; s++) { const [jx, jy] = samples > 1 ? pixelShift(s + 1) : [0, 0];
-      if (s && soft > 0 && sun.castShadow) { aimSun(s, soft); sun.shadow.needsUpdate = true; }
+      if (s && soft > 0 && shadowsOn()) { aimSun(s, soft); sun.shadow.needsUpdate = true; } // only where the style draws shadows: X-ray has none, so its shadow map is not drawn again
       camera.setViewOffset(width, height, jx, jy, width, height); composer.render(); g.globalAlpha = 1 / (s + 1); g.drawImage(renderer.domElement, 0, 0, width, height);
       if (s % 4 === 3) await new Promise((r) => setTimeout(r, 0)); }
     g.globalAlpha = 1; return out;

@@ -110,7 +110,7 @@ function fitDepth() {
 }
 let quality = "high";
 const aoOn = () => quality === "high" && STYLES[state.display.style].ao; // ambient occlusion: High, in the styles that are lit
-const shadowsOn = () => quality !== "fast" && STYLES[state.display.style].shadows;
+export const shadowsOn = () => quality !== "fast" && STYLES[state.display.style].shadows; // the sun casts shadows: not in Fast, and not in a style that draws none (X-ray)
 export function setQuality(q) { quality = q; gtao.enabled = aoOn() && !moving; smaa.enabled = q !== "fast"; renderer.shadowMap.enabled = q !== "fast"; sun.castShadow = q !== "fast"; setScale(1, true); scene.traverse((o) => { if (o.material) o.material.needsUpdate = true; }); shadowDirty(); }
 let scale = 1;
 function setScale(s, force = false) { if (s === scale && !force) return; scale = s; const pr = basePixelRatio() * s; renderer.setPixelRatio(pr); composer.setPixelRatio(pr); resize(); }
