@@ -112,12 +112,27 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "the check failed with exit code $LASTEXITCODE" }
           if ($out -notmatch "Installed:\s+yes, for Navisworks Manage 2026") { throw "the check did not find the installed add-in" }
           if ($out -notmatch "Start Navisworks, open a model") { throw "the check should say Navisworks is not running" }
-      - name: Run it again (cached compiler, replaces the add-in), then uninstall
+      - name: Plant older copies of the add-in where Navisworks would also look
+        run: |
+          $old = "$env:RUNNER_TEMP\oldplugins"
+          foreach ($d in "$old\Plugins\BIMja.NavisworksBridge", "$old\ApplicationPlugins\BIMja.Render.bundle\Contents\v23", "$old\ApplicationPlugins\Other.Vendor.bundle\Contents") {
+            New-Item -ItemType Directory -Force $d | Out-Null; Set-Content "$d\BIMja.NavisworksBridge.dll" "old"
+          }
+          Set-Content "$old\ApplicationPlugins\Other.Vendor.bundle\Contents\Other.dll" "theirs"
+      - name: Run it again (cached compiler, replaces the add-in, removes the older copies), then uninstall
         shell: cmd
         run: |
           cd /d "%RUNNER_TEMP%\x\bimja-render"
-          call INSTALL-NAVISWORKS-ADDIN.cmd -Compiler csc -NoPause -NavisworksDir "%RUNNER_TEMP%\Navisworks Manage 2026" -PluginsBase "%RUNNER_TEMP%\appdata" -ApiReferences "%RUNNER_TEMP%\stubs\AutodeskNavisworksStubs.dll"
-          if errorlevel 1 exit /b 1
+          call INSTALL-NAVISWORKS-ADDIN.cmd -Compiler csc -NoPause -NavisworksDir "%RUNNER_TEMP%\Navisworks Manage 2026" -PluginsBase "%RUNNER_TEMP%\appdata" -ApiReferences "%RUNNER_TEMP%\stubs\AutodeskNavisworksStubs.dll" -SearchRoots "%RUNNER_TEMP%\oldplugins" > "%RUNNER_TEMP%\again.log" 2>&1
+          set RC=%ERRORLEVEL%
+          type "%RUNNER_TEMP%\again.log"
+          if not "%RC%"=="0" exit /b 1
+          if exist "%RUNNER_TEMP%\oldplugins\Plugins\BIMja.NavisworksBridge" (echo old plug-in folder not removed & exit /b 1)
+          if exist "%RUNNER_TEMP%\oldplugins\ApplicationPlugins\BIMja.Render.bundle" (echo old bundle not removed & exit /b 1)
+          if not exist "%RUNNER_TEMP%\oldplugins\ApplicationPlugins\Other.Vendor.bundle\Contents\Other.dll" (echo another add-in was touched & exit /b 1)
+          if not exist "%RUNNER_TEMP%\oldplugins\ApplicationPlugins\Other.Vendor.bundle\Contents\BIMja.NavisworksBridge.dll" (echo a copy inside another add-in was deleted & exit /b 1)
+          findstr /c:"ATTENTION: an older copy" "%RUNNER_TEMP%\again.log" >nul || (echo the copy left in place was not reported & exit /b 1)
+          if not exist "%RUNNER_TEMP%\appdata\Autodesk Navisworks Manage 2026\Plugins\BIMja.NavisworksBridge\BIMja.NavisworksBridge.dll" (echo the new add-in is missing & exit /b 1)
           call UNINSTALL-NAVISWORKS-ADDIN.cmd -NoPause -PluginsBase "%RUNNER_TEMP%\appdata"
           if errorlevel 1 exit /b 1
           if exist "%RUNNER_TEMP%\appdata\Autodesk Navisworks Manage 2026\Plugins\BIMja.NavisworksBridge" exit /b 1
