@@ -48,6 +48,11 @@ try {
   await evaluate("bimjaStudio.runtime.settle(60000)"); await new Promise((r) => setTimeout(r, 500));
   const s1 = JSON.parse(await evaluate("JSON.stringify(bimjaStudio.runtime.stats)")); assert.ok(s1.detail > 0, `detail streamed in (${JSON.stringify(s1)})`); assert.equal(s1.errors, 0, "no cell failed");
   await shot("studio-whole");
+  // a small detail budget: cells outside it keep their overview drawn, every cell is covered by one or the other (no empty areas)
+  const cover = JSON.parse(await evaluate(`(async () => { const s = bimjaStudio, rt = s.runtime; rt.budget = 9000; rt.plan(true); await rt.settle(30000); await new Promise(r => setTimeout(r, 300)); rt.plan(true); await rt.settle(30000);
+    const cells = rt.models[0].cells; const r = { detail: 0, overview: 0, both: 0, none: 0 }; for (const c of cells) { const d = !!c.detail, o = !!(c.overview && c.overview.visible); if (d && o) r.both++; else if (d) r.detail++; else if (o) r.overview++; else if (c.overview) r.none++; }
+    rt.budget = 15000000; rt.plan(true); await rt.settle(30000); return JSON.stringify(r); })()`));
+  assert.ok(cover.overview > 0 && cover.detail > 0, `with a small budget some cells stay as overview (${JSON.stringify(cover)})`); assert.equal(cover.none, 0, "no cell is left with neither"); assert.equal(cover.both, 0, "no cell draws both");
   // the view from inside: aim at the aisle viewpoint, wait, check the picture has content and the centre picks an element
   await evaluate("(async () => { const s = bimjaStudio; const v = s.runtime.models[0].manifest.viewpoints[0]; s.aim({ position: v.position, target: v.target, fov: v.fov_v_deg }); await s.runtime.settle(60000); s.dirty(); await new Promise(r => setTimeout(r, 400)); return true; })()");
   await shot("studio-aisle");
