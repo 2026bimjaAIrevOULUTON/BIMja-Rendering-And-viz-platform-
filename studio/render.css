@@ -25,3 +25,13 @@ body.rs { display: grid; grid-template-rows: auto 1fr; height: 100vh; overflow: 
 .tabs { display: flex; gap: 4px; flex-wrap: wrap; margin-bottom: 8px; } .tabs button[aria-selected=true] { border-color: var(--sun); }
 .swatch { width: 16px; height: 16px; border-radius: 3px; border: 1px solid rgba(0, 0, 0, .35); flex: none; }
 @media (max-width: 900px) { .rs-main { grid-template-columns: 1fr; grid-template-rows: 50vh auto auto; } .rs-left, .rs-right { max-height: none; } }
+.rs-tabs { position: sticky; top: 0; z-index: 1; background: var(--panel); padding: 8px 14px; margin: 0; border-bottom: 1px solid var(--line); }
+.rs label.check { display: flex; justify-content: flex-start; gap: 6px; align-items: center; color: var(--text); }
+.rs label.check input { width: auto; } .rs label.check.small { font-size: 12px; color: var(--muted); }
+.rs input[type=color] { width: 36px; height: 30px; padding: 2px; flex: none; }
+.rs h2.sub { margin-top: 16px; }
+.rule-new { display: flex; flex-direction: column; gap: 6px; margin: 8px 0; } .rule-new .row > * { flex: 1; }
+.list .item .x { background: none; border: 0; color: var(--muted); cursor: pointer; padding: 0 4px; }
+.list .item input[type=number] { width: 64px; flex: none; }
+progress { width: 100%; margin-top: 8px; accent-color: var(--sun); }
+.rs-busy { position: absolute; inset: 0; display: grid; place-items: center; background: rgba(15, 20, 28, .55); color: #fff; font-size: 14px; z-index: 3; }

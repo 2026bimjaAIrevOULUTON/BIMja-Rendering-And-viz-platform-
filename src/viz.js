@@ -26,18 +26,9 @@ const r3 = (n) => Math.round(n * 1000) / 1000; const v3 = (a) => a.map(r3);
 const NAME = /^[\w .()-]{1,60}$/; const checkName = (n, what) => (typeof n === "string" && NAME.test(n) ? n : fail(`${what} name must be 1-60 letters, digits, spaces or . _ - ( )`));
 const vec = (v, what) => (Array.isArray(v) && v.length === 3 && v.every(Number.isFinite) ? v.map(Number) : fail(`${what} must be [x, y, z] in metres`));
 
-/** Named looks an agent can ask for. Each becomes a render material the Blender worker knows how to shade. */
-export const MATERIAL_PRESETS = {
-  glass: { name: "glass", color: "#c9d6d9", opacity: 0.3, roughness: 0.05 }, "frosted glass": { name: "frosted glass", color: "#dfe6e8", opacity: 0.6, roughness: 0.4 },
-  concrete: { name: "concrete", color: "#a09b93", roughness: 0.85, pattern: "concrete" }, "white render": { name: "white render", color: "#e9e5dd", roughness: 0.85, pattern: "plaster" },
-  plaster: { name: "plaster", color: "#d8d2c8", roughness: 0.85, pattern: "plaster" }, brick: { name: "brick", color: "#8a4b36", roughness: 0.8, pattern: "brick" },
-  timber: { name: "timber", color: "#8a5f3b", roughness: 0.55, pattern: "timber" }, "dark timber": { name: "dark timber", color: "#4a3322", roughness: 0.5, pattern: "timber" },
-  stone: { name: "stone", color: "#b8ae9c", roughness: 0.35, pattern: "stone" }, granite: { name: "granite", color: "#2c2b29", roughness: 0.25, pattern: "granite" },
-  steel: { name: "steel", color: "#8c8f93", roughness: 0.3, metalness: 0.9 }, aluminium: { name: "aluminium", color: "#b9bcc0", roughness: 0.35, metalness: 0.9 },
-  bronze: { name: "bronze", color: "#7a5a3a", roughness: 0.35, metalness: 0.9 }, "black metal": { name: "black metal", color: "#202124", roughness: 0.4, metalness: 0.8 },
-  paving: { name: "paving", color: "#9a948a", roughness: 0.8, pattern: "paving" }, grass: { name: "grass", color: "#56702f", roughness: 0.95, pattern: "grass" },
-  white: { name: "white paint", color: "#f2f0eb", roughness: 0.6 }, "clay model": { name: "clay model", color: "#e8e3da", roughness: 0.9 },
-};
+/** Named looks an agent can ask for (shared with the rendering studio: studio/lib/material-rules.js). */
+export { MATERIAL_PRESETS } from "../studio/lib/material-rules.js";
+import { MATERIAL_PRESETS } from "../studio/lib/material-rules.js";
 
 // ---------------------------------------------------------------- selecting elements
 /**

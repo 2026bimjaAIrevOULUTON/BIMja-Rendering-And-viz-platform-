@@ -45,11 +45,66 @@
   </aside>
   <div class="rs-view"><canvas id="view"></canvas><pre id="hud">no model</pre><p id="info" class="rs-info"></p></div>
   <aside class="rs-right" id="right">
-    <section id="propsBox"><h2>Selected element</h2><div id="props"><p class="hint">Click an element (in detail) to see its properties.</p></div></section>
+    <nav class="tabs rs-tabs" role="tablist">
+      <button class="btn small" role="tab" data-tab="materials" aria-selected="true">Materials</button>
+      <button class="btn small" role="tab" data-tab="light">Light</button>
+      <button class="btn small" role="tab" data-tab="cameras">Cameras</button>
+      <button class="btn small" role="tab" data-tab="render">Render</button>
+      <button class="btn small" role="tab" data-tab="selected">Selected</button>
+    </nav>
+    <section data-panel="materials">
+      <h2>Materials</h2>
+      <label class="check"><input type="checkbox" id="autoMat" checked> Automatic materials by component</label>
+      <p class="hint">Roads as asphalt, glazing as glass, slabs and columns as concrete, steel, equipment, planting. Rules below win.</p>
+      <div class="rule-new">
+        <div class="row"><select id="ruleField"></select><input type="text" id="ruleText" placeholder="contains... (* for all)"></div>
+        <div class="row"><select id="ruleMat"></select><input type="color" id="ruleColor" title="Colour (optional: leave to use the material's own)" value="#bfbfbf"><label class="check small"><input type="checkbox" id="ruleUseColor"> colour</label></div>
+        <div class="row"><button class="btn small" id="ruleAdd">Add rule</button><button class="btn small quiet" id="ruleFromSel" title="A rule for the selected element's category">From selected</button><button class="btn small quiet" id="hideAdd" title="Hide what this match picks">Hide match</button></div>
+      </div>
+      <div id="rules" class="list"></div>
+      <div id="hides" class="list"></div>
+    </section>
+    <section data-panel="light" hidden>
+      <h2>Light and environment</h2>
+      <label>Preset</label><div class="presets" id="lightPresets"></div>
+      <label>Exposure <output id="exposureOut"></output></label><input type="range" id="exposure" min="0.3" max="2.5" step="0.05" value="1">
+      <label>Sun strength <output id="sunPowOut"></output></label><input type="range" id="sunPow" min="0" max="2" step="0.05" value="1">
+      <label>Sky haze <output id="hazeOut"></output></label><input type="range" id="haze" min="1" max="20" step="0.5" value="4">
+      <label>Fill light <output id="fillOut"></output></label><input type="range" id="fill" min="0" max="2" step="0.05" value="1">
+      <label class="check"><input type="checkbox" id="bloom"> Glow on bright areas (bloom)</label>
+      <label class="check"><input type="checkbox" id="fog"> Distance haze</label>
+      <label>Ground</label><select id="groundType"><option value="grass">Grass</option><option value="paving">Paving</option><option value="concrete">Concrete</option><option value="asphalt">Asphalt</option><option value="none">None</option></select>
+    </section>
+    <section data-panel="cameras" hidden>
+      <h2>Camera</h2>
+      <label>Lens <output id="fovOut"></output></label><input type="range" id="fov" min="14" max="100" step="1" value="50">
+      <h2 class="sub">Walkthroughs</h2>
+      <div class="row"><select id="walkSel"></select><button class="btn small" id="walkNew">New</button></div>
+      <div class="row wrap"><button class="btn small" id="keyAdd" title="Add the current view as the next key">Add view</button><button class="btn small quiet" id="walkFromViews">From all views</button><button class="btn small quiet" id="walkOrbit" title="A turn around the point you are looking at">Orbit</button><button class="btn small quiet" id="walkDel">Delete</button></div>
+      <div id="keys" class="list"></div>
+      <div class="row"><button class="btn" id="walkPlay">Play</button><label class="grow">Seconds per key<input type="number" id="keySecs" value="4" min="0.5" step="0.5"></label></div>
+    </section>
+    <section data-panel="render" hidden>
+      <h2>Render</h2>
+      <label>Size</label><select id="outSize"><option value="1920x1080">1920 × 1080 (Full HD)</option><option value="2560x1440">2560 × 1440</option><option value="3840x2160">3840 × 2160 (4K)</option><option value="1080x1920">1080 × 1920 (portrait)</option><option value="1280x720">1280 × 720 (draft)</option></select>
+      <label>Quality (samples per pixel) <output id="samplesOut"></output></label><input type="range" id="samples" min="1" max="32" step="1" value="8">
+      <label>Frames per second</label><select id="fps"><option>24</option><option selected>30</option><option>60</option></select>
+      <div class="row wrap"><button class="btn" id="renderStill">Render still</button><button class="btn" id="renderVideo" title="The selected walkthrough">Render video</button></div>
+      <div class="row wrap"><button class="btn small quiet" id="queueStill">Queue still</button><button class="btn small quiet" id="queueVideo">Queue video</button><button class="btn small" id="queueRun">Render queue</button></div>
+      <div id="queue" class="list"></div>
+      <progress id="progress" max="1" value="0" hidden></progress><button class="btn small quiet" id="cancel" hidden>Cancel</button>
+      <div id="outputs" class="list"></div>
+      <p class="hint" id="ffmpegNote"></p>
+      <h2 class="sub">Scene</h2>
+      <div class="row"><input type="text" id="sceneName" placeholder="Scene name"><button class="btn small" id="sceneSave">Save</button></div>
+      <div id="scenes" class="list"></div>
+    </section>
+    <section data-panel="selected" hidden id="propsBox"><h2>Selected element</h2><div id="props"><p class="hint">Click an element (in detail) to see its properties.</p></div></section>
   </aside>
 </main>
 <dialog id="library" class="rs-dialog"><h2>.bimja files on this PC</h2><div id="libList" class="list"></div><p class="hint" id="libRoots"></p>
   <div class="row end"><button class="btn quiet" id="libClose">Close</button><button class="btn" id="libOpen">Open selected</button></div></dialog>
 <script type="module" src="lib/render-studio.js"></script>
+<script type="module" src="lib/render-panels.js"></script>
 </body>
 </html>

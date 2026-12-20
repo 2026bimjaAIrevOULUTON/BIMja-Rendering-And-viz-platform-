@@ -6,7 +6,7 @@ import { join, resolve, dirname, extname, normalize, sep } from "node:path"; imp
 import { detectEngines } from "./engines.js"; import { detectHardware } from "./hardware.js"; import { startJob, jobs, publicJob, cancelJob } from "./blender.js"; import { estimate, checkJob } from "./job.js";
 import { isUsd, usdStatus } from "./usd.js"; import { isGltf } from "./gltf-import.js";
 import { updateProject, projectSummary, editViz, setPath, renderJobs, sketchProject, planProject, setViewpoint, setMaterial, clearMaterials, select } from "./viz.js";
-import { writeState, clearState, setLocalStudio } from "./studio.js"; import { bimjaRoots, listBimja, bimjaFile } from "./bimja-library.js";
+import { writeState, clearState, setLocalStudio } from "./studio.js"; import { bimjaRoots, listBimja, bimjaFile } from "./bimja-library.js"; import { renderStudioRoutes } from "./render-studio-api.js";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), ".."); const STUDIO = join(ROOT, "studio");
 const PKG = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8"));
@@ -36,6 +36,7 @@ export function createAgent({ port = 7788, host = "127.0.0.1", token = process.e
   const tabs = new Set(); let lastShow = null;
   const broadcast = (cmd) => { const m = { ...cmd, at: Date.now() }; if (m.type === "show") lastShow = m; const line = `data: ${JSON.stringify(m)}\n\n`; for (const t of tabs) t.write(line); return { tabs: tabs.size }; };
   const app = { broadcast, projectsRoot, outRoot, tabs: () => tabs.size, chat };
+  const studioRoutes = renderStudioRoutes({ outRoot, projectsRoot }); // the rendering studio's stills, videos and scenes
   async function liveRoutes(req, res, url, p) { // chat box, studio commands and MCP over HTTP (Streamable HTTP, JSON responses)
     if (p === "/api/events") { res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-store", Connection: "keep-alive" }); res.write(`retry: 2000\ndata: ${JSON.stringify({ type: "hello", tabs: tabs.size + 1 })}\n\n`);
       tabs.add(res); const ping = setInterval(() => res.write(": ping\n\n"), 25000); req.on("close", () => { clearInterval(ping); tabs.delete(res); }); return true; }
@@ -80,6 +81,7 @@ export function createAgent({ port = 7788, host = "127.0.0.1", token = process.e
       // viz projects under projectsRoot: the real-time viewer loads model.frag + viz.json from here and saves recorded walkthroughs back
       if (p === "/api/projects") { mkdirSync(projectsRoot, { recursive: true }); const list = readdirSync(projectsRoot).filter((n) => PROJECT.test(n) && existsSync(join(projectsRoot, n, "scene.json")));
         return send(res, 200, { root: projectsRoot, projects: list.map((n) => { try { const s = projectSummary(join(projectsRoot, n)); return { id: n, name: s.name, elements: s.elements, fragments: !!s.fragments, viewpoints: s.viz.viewpoints.length, paths: Object.keys(s.viz.paths).length }; } catch (e) { return { id: n, error: e.message }; } }) }); }
+      if (await studioRoutes(req, res, p, (limit) => readBody(req, limit))) return;
       // .bimja files on this PC (project folders, the add-in's export folder, BIMJA_FILES): listed, then read by range by the rendering studio
       if (p === "/api/bimja") return send(res, 200, listBimja(bimjaRoots({ projectsRoot })));
       m = p.match(/^\/api\/bimja\/file\/([\w-]+)$/); if (m) { const f = bimjaFile(bimjaRoots({ projectsRoot }), m[1]); if (!f) return send(res, 404, { error: "no such .bimja file" });
