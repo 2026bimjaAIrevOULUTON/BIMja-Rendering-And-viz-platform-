@@ -1,0 +1,2 @@
+# Windows batch files keep CRLF line endings, also in GitHub's "Download ZIP"
+*.cmd -text

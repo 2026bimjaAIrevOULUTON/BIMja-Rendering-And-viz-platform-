@@ -15,9 +15,9 @@ import { listBimja, bimjaFile, bimjaRoots } from "./bimja-library.js"; import { 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".mjs": "text/javascript", ".css": "text/css", ".json": "application/json", ".png": "image/png", ".jpg": "image/jpeg", ".svg": "image/svg+xml", ".bimja": "application/octet-stream" };
 
-export function bimjaStudioHandler({ outRoot = join(HERE, "..", "renders"), mount = "/bimja", studioDir = join(HERE, "..", "studio"), threeDir = join(HERE, "..", "node_modules", "three"), projectsRoot = join(HERE, "..", "projects"), roots, token = null, threeCdn = "https://cdn.jsdelivr.net/npm/three@0.187.0/" } = {}) {
+export function bimjaStudioHandler({ outRoot = join(HERE, "..", "renders"), mount = "/bimja", studioDir = join(HERE, "..", "studio"), threeDir = join(HERE, "..", "node_modules", "three"), vendorThreeDir = join(HERE, "..", "vendor", "three"), projectsRoot = join(HERE, "..", "projects"), roots, token = null, threeCdn = "https://cdn.jsdelivr.net/npm/three@0.187.0/" } = {}) {
   mount = "/" + mount.replace(/^\/+|\/+$/g, ""); if (mount === "/") mount = "";
-  studioDir = resolve(studioDir); threeDir = resolve(threeDir);
+  studioDir = resolve(studioDir); threeDir = resolve(threeDir); vendorThreeDir = resolve(vendorThreeDir);
   const under = (base, rel) => { const p = normalize(join(base, rel)); return p.startsWith(base + sep) ? p : null; };
   const file = (res, f) => { res.writeHead(200, { "Content-Type": TYPES[extname(f)] || "application/octet-stream", "Cache-Control": "no-store" }); createReadStream(f).pipe(res); return true; };
   const json = (res, code, body) => { res.writeHead(code, { "Content-Type": "application/json", "Cache-Control": "no-store" }); res.end(JSON.stringify(body)); return true; };
@@ -29,7 +29,7 @@ export function bimjaStudioHandler({ outRoot = join(HERE, "..", "renders"), moun
     const url = new URL(req.url, "http://local"); let p = decodeURIComponent(url.pathname);
     if (mount && p !== mount && !p.startsWith(mount + "/")) return false; p = p.slice(mount.length) || "/";
     if (p === "/") { res.writeHead(302, { Location: `${mount}/render.html` }); res.end(); return true; }
-    if (p.startsWith("/vendor/three/")) { const f = under(threeDir, p.slice(14)); if (f && existsSync(f) && statSync(f).isFile()) return file(res, f); res.writeHead(302, { Location: threeCdn + p.slice(14) }); res.end(); return true; }
+    if (p.startsWith("/vendor/three/")) { for (const d of [threeDir, vendorThreeDir]) { const f = under(d, p.slice(14)); if (f && existsSync(f) && statSync(f).isFile()) return file(res, f); } res.writeHead(302, { Location: threeCdn + p.slice(14) }); res.end(); return true; }
     if (p.startsWith("/api/")) {
       if (!authed(req, url)) return json(res, 401, { error: "token required" });
       try { if (await studio(req, res, p, body(req))) return true; } catch (e) { return json(res, e.status || 500, { error: e.message }); }
