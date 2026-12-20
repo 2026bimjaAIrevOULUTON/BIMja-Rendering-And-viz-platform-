@@ -243,6 +243,7 @@ $("loadSample").click();
 
 // chat box: the studio hands projects to the real-time viewer, where the chat keeps going (studio/lib/chat-panel.js)
 import("./lib/chat-panel.js").then(({ mountChat }) => mountChat({ agent: hashToken ? { base: location.origin, token: hashToken } : store.get("agent") || null, onShow: (c) => {
-  if (c.project || c.viewpoint || c.path) location.href = `fragments.html?project=${encodeURIComponent(c.project || "")}`;
+  if (c.project) { const keep = Object.fromEntries(["project", "viewpoint", "path", "sun_hour", "mode", "message"].filter((k) => c[k] != null).map((k) => [k, c[k]])); location.href = `fragments.html?show=${encodeURIComponent(JSON.stringify(keep))}`; } // the whole command goes with it
+  else if (c.viewpoint || c.path) toast("Open the project in the real-time viewer first (Fragments viewer link).");
   else if (c.message) toast(c.message);
 } }));
