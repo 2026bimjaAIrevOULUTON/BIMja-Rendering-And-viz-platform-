@@ -13,7 +13,7 @@ const OUT = join(ROOT, "vendor", "three");
 if (!existsSync(join(SRC, "package.json"))) { console.error(`three.js not found in ${SRC} (run npm install first)`); process.exit(2); }
 
 // Every three.js import of the rendering studio's own scripts (render.html and what it loads).
-const studioFiles = ["render-studio.js", "render-panels.js", "render-materials.js", "bimja-runtime.js", "outputs.js"].map((f) => join(ROOT, "studio", "lib", f)).filter(existsSync);
+const studioFiles = ["render-studio.js", "render-panels.js", "render-tree.js", "render-materials.js", "video-encode.js", "bimja-runtime.js", "outputs.js"].map((f) => join(ROOT, "studio", "lib", f)).filter(existsSync);
 const entries = new Set(["build/three.module.js"]);
 for (const f of studioFiles) for (const m of readFileSync(f, "utf8").matchAll(/from\s+["']three\/addons\/([^"']+)["']/g)) entries.add(`examples/jsm/${m[1]}`);
 

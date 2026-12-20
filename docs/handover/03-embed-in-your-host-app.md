@@ -38,5 +38,5 @@ Access: by default the mounted studio has no token, because your host app alread
 
 - `http://127.0.0.1:<your port>/bimja/render.html` opens the studio; other paths are still your app's.
 - **Library** lists files from `projectsRoot` and the add-in's export folder; `pavilion.bimja` from
-  `vendor\bimja\studio\samples` opens with **Open .bimja**.
+  `vendor\bimja\studio\samples` opens with **Open** (the folder icon).
 - The browser console has no errors.

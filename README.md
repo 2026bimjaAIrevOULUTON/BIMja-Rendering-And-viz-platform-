@@ -23,7 +23,7 @@ BIMja Render is one of the BIMja platforms. [BIMja](https://github.com/2026bimja
 ## The main route: Navisworks → .bimja → local rendering studio
 
 ```
-Navisworks ──(BIMja: Export .bimja, whole or one file per model)──> .bimja ──(Library / Open .bimja)──> render.html on 127.0.0.1
+Navisworks ──(BIMja: Export .bimja, whole or one file per model)──> .bimja ──(Library / Open / Add model)──> render.html on 127.0.0.1
 ```
 
 - **.bimja** is BIMja's own model package: every item kept with its properties, repeated parts stored once, a light overview of

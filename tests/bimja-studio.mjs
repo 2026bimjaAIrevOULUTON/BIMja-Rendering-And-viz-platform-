@@ -66,12 +66,58 @@ try {
   const els = [{ category: "Roads", name: "Road 1" }, { class: "IfcCurtainWall", name: "CW" }, { category: "Walls", name: "Wall A" }, { category: "Furniture", name: "Desk" }, { name: "Mystery" }];
   const reg = new Map(); const register = (n, ch) => (ch ? (reg.has(n + JSON.stringify(ch)) ? reg.get(n + JSON.stringify(ch)) : (reg.set(n + JSON.stringify(ch), 2_000_000 + reg.size), 2_000_000 + reg.size - 1)) : libraryId(n));
   let r = resolveModel(model, els, { auto: true, rules: [], hide: [] }, register);
-  ok(r.material[0] === libraryId("asphalt") && r.material[1] === libraryId("glass") && r.material[2] === libraryId("white render") && r.material[4] === -1, "automatic materials by component; unknown keeps its colour");
+  ok(r.auto[0] === libraryId("asphalt") && r.auto[1] === libraryId("glass") && r.auto[2] === libraryId("white render") && r.auto[4] === -1 && r.material.every((m) => m === -1), "automatic materials by component; unknown keeps its colour");
+  ok(r.autoPresets.includes("asphalt") && r.autoPresets.includes("glass"), "the automatic materials in use are listed for the material editor");
   r = resolveModel(model, els, { auto: true, rules: [{ field: "category", text: "wall", material: "brick" }, { field: "name", text: "wall a", material: "stone" }], hide: [{ field: "category", text: "furn" }] }, register);
   ok(r.material[2] === libraryId("stone") && r.hidden[3] === 1 && r.hidden[2] === 0, "later rule wins; hide rule");
   r = resolveModel(model, els, { auto: false, rules: [{ field: "batch", text: "site", material: "concrete", change: { color: "#ff0000" } }], hide: [] }, register);
   ok(r.material.every((m) => m === 2_000_000), "a batch rule with a colour change applies to every element with its own id");
-  ok(resolveModel(model, els, { auto: false, rules: [], hide: [] }).material.every((m) => m === -1) && libraryId("asphalt") >= LIBRARY_BASE, "no rules: the model's own colours"); console.log("  studio materials OK"); }
+  ok(resolveModel(model, els, { auto: false, rules: [], hide: [] }).material.every((m) => m === -1) && libraryId("asphalt") >= LIBRARY_BASE, "no rules: the model's own colours");
+  // the material editor: an edited material of the model is kept (automatic materials leave it alone); tree and id rules; "only this"
+  const m2 = { manifest: { batch: { name: "Site" }, materials: [{ name: "ACP Panel", color: "#c0c0c0" }, { name: "colour #808080", color: "#808080" }] } };
+  r = resolveModel(m2, els, { auto: true, rules: [], hide: [], edits: { "ACP Panel": { color: "#ff0000" } } }, register); ok(r.keep[0] === 1 && r.keep[1] === 0, "an edited model material is kept as edited");
+  const tr = [{ id: "a", name: "Wall", path: ["Walls", "Level 1", "A.nwc"] }, { id: "b", name: "Door", path: ["Doors", "Level 1", "A.nwc"] }, { id: "c", name: "Slab", path: ["Floors", "Level 2", "A.nwc"] }];
+  r = resolveModel(m2, tr, { auto: false, rules: [], hide: [{ field: "tree", text: "A.nwc / Level 1", model: "Site" }] }, register); ok(r.hidden[0] === 1 && r.hidden[1] === 1 && r.hidden[2] === 0, "a tree rule hides a branch and everything under it");
+  r = resolveModel(m2, tr, { auto: false, rules: [], hide: [{ field: "tree", text: "A.nwc / Level", model: "Site" }, { field: "id", text: "c", model: "Other" }] }, register); ok(r.hidden.every((h) => h === 0), "a tree rule matches whole branch names only; a rule for another model does not apply");
+  r = resolveModel(m2, tr, { auto: false, rules: [], hide: [{ field: "id", text: "b" }], only: [{ field: "tree", text: "A.nwc / Level 1", model: "Site" }] }, register); ok(r.hidden[0] === 0 && r.hidden[1] === 1 && r.hidden[2] === 1, "only this: everything outside the branch is hidden; hide rules still apply");
+  console.log("  studio materials OK"); }
+
+// the model tree: branches from the elements' paths (nearest first in the file), counts, finding, the element's branch
+{ const { buildTree, elementsUnder, nodeOfElement, searchTree, treeKey } = await import("../studio/lib/model-tree.js");
+  const els = [{ name: "Wall 1", path: ["Walls", "Level 1", "ARC.nwc"] }, { name: "Wall 2", path: ["Walls", "Level 1", "ARC.nwc"] }, { name: "Door", path: ["Doors", "Level 1", "ARC.nwc"] }, { name: "Slab", path: ["Floors", "Level 2", "ARC.nwc"] }, { name: "Loose", path: [] }, null];
+  let t = buildTree("Site", els); ok(t.count === 5 && t.children.length === 1 && t.items.length === 1 && t.children[0].name === "ARC.nwc" && t.children[0].count === 4, "tree: root first, counts, elements without a path sit under the model");
+  const l1 = t.children[0].children[0]; ok(l1.name === "Level 1" && l1.key === "ARC.nwc / Level 1" && l1.children.map((c) => c.name).join() === "Walls,Doors" && elementsUnder(l1).sort().join() === "0,1,2", "tree: branches in first-seen order; every element under a branch");
+  ok(treeKey(els[0]) === "ARC.nwc / Level 1 / Walls" && nodeOfElement(t, els[2]).name === "Doors" && nodeOfElement(t, { path: ["Nope"] }) === null, "tree: an element's branch");
+  ok(searchTree(t, els, "wall").length === 3 && searchTree(t, els, "level 2")[0].node.name === "Level 2" && searchTree(t, els, "").length === 0, "tree: find by name");
+  t = buildTree("ARC", els.slice(0, 4)); ok(t.name === "ARC" && t.children.map((c) => c.name).join() === "Level 1,Level 2" && nodeOfElement(t, els[3]).name === "Floors" && t.children[0].key === "ARC.nwc / Level 1", "tree: a model whose only branch is its own file shows its contents directly");
+  console.log("  model tree OK"); }
+
+// the camera path of a video: times from gaps, cuts, old saves with absolute times; smooth between keys, exact at keys
+{ const { walkTimes, cameraAtTime } = await import("../studio/lib/walk-path.js");
+  const K = (x, extra = {}) => ({ position: [x, 0, 2], target: [x, 10, 2], fov: 50, ...extra });
+  let w = { keys: [K(0), K(10, { d: 2 }), K(20, { d: 4 }), K(100, { cut: true, d: 9 }), K(110, { d: 1 })] };
+  ok(walkTimes(w).join() === "0,2,6,6,7", "video: key times from the gaps; a cut takes no time");
+  ok(cameraAtTime(w, 0).position[0] === 0 && Math.abs(cameraAtTime(w, 2).position[0] - 10) < 1e-6 && cameraAtTime(w, 6).position[0] === 100 && cameraAtTime(w, 99).position[0] === 110, "video: exact at the keys; at a cut the picture is on the new view; held at the end");
+  const mid = cameraAtTime(w, 1).position[0], near = cameraAtTime(w, 5.99).position[0]; ok(mid > 3 && mid < 7 && near > 19 && near <= 20.001, `video: a smooth move between keys, never towards the view after a cut (${mid.toFixed(2)}, ${near.toFixed(2)})`);
+  ok(Math.abs(cameraAtTime({ keys: [K(0), K(10, { d: 2, fov: 30 })] }, 1).fov - 40) < 1e-9, "video: the lens changes evenly");
+  w = { keys: [K(0, { t: 0 }), K(10, { t: 1 }), K(20, { t: 4 })] }; ok(walkTimes(w).join() === "0,1,4" && Math.abs(cameraAtTime(w, 1).position[0] - 10) < 1e-6, "video: older saves with absolute times still play");
+  console.log("  video path OK"); }
+
+// the MP4 writer: the box structure a player needs, the frames' places in the file, key frames
+{ const { buildMp4, readBoxes } = await import("../studio/lib/mp4-mux.js"); const { h264Level, videoBitrate } = await import("../studio/lib/video-encode.js");
+  const avcC = Uint8Array.from([1, 0x64, 0, 0x1f, 0xff, 0xe1, 0, 4, 0x67, 0x64, 0, 0x1f, 1, 0, 2, 0x68, 0xee]); const frames = Array.from({ length: 7 }, (_, i) => ({ data: new Uint8Array(100 + i).fill(i + 1), key: i % 3 === 0 }));
+  const r = buildMp4({ width: 1920, height: 1080, fps: 30, avcC, colorSpace: { primaries: "bt709", transfer: "bt709", matrix: "bt709", fullRange: false } }, frames); const file = Buffer.concat(r.parts.map((p) => Buffer.from(p.buffer, p.byteOffset, p.byteLength)));
+  const top = readBoxes(file); ok(top.map((b) => b.type).join() === "ftyp,moov,mdat" && file.length === r.bytes && r.frames === 7 && Math.abs(r.duration_s - 7 / 30) < 1e-9, "mp4: ftyp, moov, mdat; the size and length it reports");
+  const find = (list, ...path) => path.reduce((l, t) => (l.children || l).find((b) => b.type === t), list); const stbl = find(top, "moov", "trak", "mdia", "minf", "stbl"); const kids = Object.fromEntries(stbl.children.map((b) => [b.type, b]));
+  ok(["stsd", "stts", "stss", "stsc", "stsz", "stco"].every((t) => kids[t]), "mp4: the sample tables are all there");
+  const u32 = (o) => file.readUInt32BE(o); const co = kids.stco.offset + 16; const places = Array.from({ length: 7 }, (_, i) => u32(co + i * 4));
+  ok(places.every((o, i) => file[o] === i + 1 && file[o + 99 + i] === i + 1) && places[0] === top[2].offset + 8, "mp4: every frame is where the index says it is");
+  ok(u32(kids.stss.offset + 12) === 3 && [1, 4, 7].every((n, i) => u32(kids.stss.offset + 16 + i * 4) === n) && u32(kids.stsz.offset + 16) === 7, "mp4: key frames and frame count");
+  ok(file.includes(Buffer.from("avcC")) && file.includes(Buffer.from("colr")) && file.subarray(4, 12).toString() === "ftypisom", "mp4: H.264 description, colour, brand");
+  let threw = false; try { buildMp4({ width: 2, height: 2, fps: 30, avcC }, [{ data: new Uint8Array(4), key: false }]); } catch { threw = true; } ok(threw, "mp4: a file must start on a key frame");
+  ok(h264Level(1280, 720, 30) === "1f" && h264Level(1920, 1080, 30) === "28" && h264Level(1920, 1080, 60) === "2a" && h264Level(3840, 2160, 30) === "33" && h264Level(3840, 2160, 60) === "34", "mp4: the H.264 level for each size");
+  ok(videoBitrate(1920, 1080, 30, "high") > videoBitrate(1920, 1080, 30, "standard") && videoBitrate(3840, 2160, 60, "best") <= 120e6, "mp4: bitrate by size and quality");
+  console.log("  mp4 writer OK"); }
 
 // the studio's render routes: a still, a video's frames (MP4 when FFmpeg is here), scenes saved and loaded on this PC
 { const t3 = mkdtempSync(join(tmpdir(), "bimja-out-")); const a = createAgent({ port: 0, projectsRoot: join(t3, "p"), outRoot: join(t3, "r") }); const L = await a.listen(); const B = L.split("/#")[0]; const H = { Authorization: `Bearer ${a.token}` };
@@ -82,6 +128,12 @@ try {
     const back = await fetch(`${B}${still.url}?token=${a.token}`); ok(back.status === 200 && (await back.arrayBuffer()).byteLength === png.length, "still served back by its link");
     ok((await fetch(`${B}/api/render-studio/still`, { method: "POST", headers: H, body: "not a png" })).status === 400, "only PNG accepted");
     ok((await fetch(`${B}/api/render-studio/files/..%2F..%2Fx`, { headers: H })).status >= 400, "no reading outside the renders folder");
+    // finished renders from the browser: JPG and PNG images, and the MP4 it encodes itself
+    const jpg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 16, 0x4a, 0x46, 0x49, 0x46, 0, 1, 1, 0, 0, 1, 0, 1, 0, 0, 0xff, 0xd9]); const mp4 = Buffer.concat([Buffer.from([0, 0, 0, 16]), Buffer.from("ftypisom"), Buffer.alloc(4)]);
+    const sj = await (await fetch(`${B}/api/render-studio/file?name=Hero&ext=jpg`, { method: "POST", headers: H, body: jpg })).json(); ok(sj.file.endsWith(".jpg") && existsSync(sj.file) && (await fetch(`${B}${sj.url}`, { headers: H })).headers.get("content-type") === "image/jpeg", "JPG image saved and served as a JPG");
+    const sm = await (await fetch(`${B}/api/render-studio/file?name=Walk&ext=mp4`, { method: "POST", headers: H, body: mp4 })).json(); ok(sm.file.endsWith(".mp4") && sm.bytes === mp4.length, "MP4 from the browser saved");
+    ok((await (await fetch(`${B}/api/render-studio/file?name=p&ext=png`, { method: "POST", headers: H, body: png })).json()).file.endsWith(".png"), "PNG image saved");
+    ok((await fetch(`${B}/api/render-studio/file?name=x&ext=mp4`, { method: "POST", headers: H, body: jpg })).status === 400 && (await fetch(`${B}/api/render-studio/file?name=x&ext=exe`, { method: "POST", headers: H, body: jpg })).status === 400, "the bytes must be what the extension says; only jpg, png and mp4");
     const v = await (await fetch(`${B}/api/render-studio/video`, { method: "POST", headers: H, body: JSON.stringify({ name: "Walk", fps: 2 }) })).json(); ok(v.session, "video session");
     for (const n of [1, 2]) ok((await fetch(`${B}/api/render-studio/video/${v.session}/frame/${n}`, { method: "POST", headers: H, body: png })).status === 200, `frame ${n}`);
     const e = await (await fetch(`${B}/api/render-studio/video/${v.session}/encode`, { method: "POST", headers: H })).json(); ok(e.encoded ? e.file.endsWith(".mp4") : e.frames === 2 && /FFmpeg/.test(e.note), `video encoded or frames kept (${e.encoded ? "mp4" : "frames"})`);
@@ -92,4 +144,4 @@ try {
     ok((await fetch(`${B}/api/render-studio/scenes/..%2Fevil`, { method: "POST", headers: H, body: JSON.stringify(scene) })).status === 400, "scene names checked");
     ok((await fetch(`${B}/api/render-studio/status`)).status === 401, "render routes need the token");
   } finally { a.server.close(); rmSync(t3, { recursive: true, force: true }); } console.log("  studio render routes OK"); }
-console.log(`bimja studio OK: ${checks} checks (cell planning, caches, batch offsets, sun, library, range reads, host-app handler, materials, render routes)`);
+console.log(`bimja studio OK: ${checks} checks (cell planning, caches, batch offsets, sun, library, range reads, host-app handler, materials, model tree, video path, MP4 writer, render routes)`);
