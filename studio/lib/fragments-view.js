@@ -339,7 +339,7 @@ setQuality("high"); setSun(Number($("sun").value)); dressing(); listProjects();
 if (!agent) info("Open a model.frag with its viz.json, or run `bimja-render serve` on this PC and open the link it prints to list your projects.");
 
 // ---------------------------------------------------------------- chat box and live commands (chat, MCP studio_show, the creative studio plugin)
-import("./chat-panel.js").then(({ mountChat }) => mountChat({ agent, project: () => projectId, onShow: async (c) => {
+async function showCommand(c) {
   if (c.project && c.project !== projectId) { $("project").value = c.project; await openProject(c.project); }
   else if (c.reload && projectId) { useViz(await (await api(`/projects/${enc(projectId)}/viz.json`)).json()); sk.summary = null; await showMaterials(); }
   if (c.viewpoint && viz?.viewpoints?.[c.viewpoint]) { walkPath = null; aim(viz.viewpoints[c.viewpoint]); }
@@ -347,4 +347,9 @@ import("./chat-panel.js").then(({ mountChat }) => mountChat({ agent, project: ()
   if (c.sun_hour != null) { $("sun").value = c.sun_hour; setSun(Number(c.sun_hour)); }
   if (c.mode) { $("mode").value = c.mode; setMode(c.mode); }
   if (c.message) info(c.message); dirty();
-} }));
+}
+import("./chat-panel.js").then(({ mountChat }) => mountChat({ agent, project: () => projectId, onShow: showCommand }));
+{ // a command handed over by the studio page (fragments.html?show={...}): project, viewpoint, walkthrough, sun, mode
+  let c = null; try { c = JSON.parse(new URLSearchParams(location.search).get("show") || "null"); } catch {}
+  if (c && typeof c === "object" && /^[\w][\w.-]{0,63}$/.test(c.project || "") && agent) showCommand({ project: c.project, viewpoint: c.viewpoint, path: c.path, sun_hour: Number.isFinite(c.sun_hour) ? c.sun_hour : undefined, mode: ["orbit", "fly", "walk"].includes(c.mode) ? c.mode : undefined, message: typeof c.message === "string" ? c.message.slice(0, 300) : undefined }).catch((e) => info(e.message));
+}

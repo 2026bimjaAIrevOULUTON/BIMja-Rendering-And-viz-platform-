@@ -26,7 +26,8 @@ const agentFromPage = () => { const t = new URLSearchParams(location.hash.slice(
  * mountChat({ agent?, project: () => id of the open project or null, onShow: (cmd) => apply {project, viewpoint, path, sun_hour, mode, reload, message} })
  * Returns { panel, send(text) }.
  */
-export function mountChat({ agent = agentFromPage(), project = () => null, onShow = () => {} } = {}) {
+export function mountChat({ agent: given, project = () => null, onShow = () => {} } = {}) {
+  let agent = given || agentFromPage(); const connected = () => (agent ||= agentFromPage()); // a connection made later (Engines dialog) is picked up
   const style = document.createElement("style"); style.textContent = CSS; document.head.append(style);
   const toggle = Object.assign(document.createElement("button"), { className: "bj-chat-toggle", textContent: "Chat", title: "Tell BIMja Render what to do" }); toggle.setAttribute("aria-expanded", "false");
   const panel = document.createElement("section"); panel.className = "bj-chat"; panel.hidden = true; panel.setAttribute("aria-label", "Chat with BIMja Render");
@@ -34,6 +35,7 @@ export function mountChat({ agent = agentFromPage(), project = () => null, onSho
     <div class="bj-engine">Connecting...</div><ol aria-live="polite"></ol>
     <form><textarea placeholder="e.g. open the pavilion, go to Hero, make walls glass, render" aria-label="Message"></textarea><button type="submit">Send</button></form>`;
   document.body.append(toggle, panel);
+  for (const t of ["keydown", "keyup"]) panel.addEventListener(t, (e) => e.stopPropagation()); // typing here never moves the viewer's camera (W A S D, Q E, H)
   const list = panel.querySelector("ol"), box = panel.querySelector("textarea"), sendBtn = panel.querySelector("form button"), engine = panel.querySelector(".bj-engine");
   let history = []; try { history = JSON.parse(sessionStorage.getItem(KEY)) || []; } catch {}
   const save = () => { try { sessionStorage.setItem(KEY, JSON.stringify(history.slice(-40))); } catch {} };
@@ -47,10 +49,10 @@ export function mountChat({ agent = agentFromPage(), project = () => null, onSho
   toggle.onclick = () => open(panel.hidden); panel.querySelector("[data-act=close]").onclick = () => open(false);
   panel.querySelector("[data-act=clear]").onclick = () => { history = []; save(); draw(); };
 
-  async function status() { if (!agent) { engine.textContent = "Chat runs with the app on your PC: run npm start in the repository and open the link it prints."; sendBtn.disabled = true; return; }
+  async function status() { if (connected()) live(); if (!agent) { engine.textContent = "Chat runs with the app on your PC: run npm start in the repository and open the link it prints."; sendBtn.disabled = true; return; } sendBtn.disabled = false;
     try { const s = await api("/chat/status"); engine.textContent = s.engine === "llm" ? `Model: ${s.model} · ${s.cost}` : `Built-in commands · ${s.cost}${s.enable_model ? " · Install Ollama for free-form chat" : ""}`; engine.title = s.enable_model || s.url || ""; }
     catch (e) { engine.textContent = `Not connected to the app on this PC (${e.message}).`; } }
-  async function send(text) { text = text.trim(); if (!text || !agent) return; history.push({ role: "user", content: text }); save(); add("user", text); box.value = ""; sendBtn.disabled = true;
+  async function send(text) { text = text.trim(); if (!text || !connected()) return; history.push({ role: "user", content: text }); save(); add("user", text); box.value = ""; sendBtn.disabled = true;
     const wait = add("note", "Working...");
     try { const r = await api("/chat", { messages: history.map(({ role, content }) => ({ role, content })), project: project() || undefined }); wait.remove();
       history.push({ role: "assistant", content: r.reply, steps: r.steps }); save(); add("assistant", r.reply, r.steps); }
@@ -60,9 +62,10 @@ export function mountChat({ agent = agentFromPage(), project = () => null, onSho
   box.onkeydown = (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(box.value); } };
 
   // live commands from the chat (this tab or another), MCP tools and the plugin
-  if (agent && typeof EventSource !== "undefined") { const es = new EventSource(`${agent.base}/api/events?token=${encodeURIComponent(agent.token)}`);
+  let es = null; function live() { if (es || !agent || typeof EventSource === "undefined") return; es = new EventSource(`${agent.base}/api/events?token=${encodeURIComponent(agent.token)}`);
     es.onmessage = async (ev) => { let c; try { c = JSON.parse(ev.data); } catch { return; } if (c.type !== "show") return;
       if (c.message) { if (!panel.hidden) add("note", c.message); else { toggle.textContent = "Chat •"; } }
       try { await onShow(c); } catch (e) { add("note", `Could not show that: ${e.message}`); } }; }
+  live();
   return { panel, send, open };
 }
