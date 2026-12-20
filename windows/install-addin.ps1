@@ -9,7 +9,9 @@
 #   ... -Uninstall                         removes the add-in from every Navisworks version
 #
 # What it does:
-#   1. Removes the "downloaded from the internet" mark from the extracted files (Windows otherwise blocks the DLL).
+#   1. Removes the "downloaded from the internet" mark from the extracted files (Windows otherwise blocks the DLL),
+#      and removes older copies of this add-in from the other folders Navisworks loads plug-ins from (its own folders
+#      only; a copy inside another add-in, or one that needs administrator rights, is reported instead).
 #   2. Finds Navisworks Manage / Simulate 2022 to 2027 under Program Files.
 #   3. Compiles the add-in against that Navisworks (the Autodesk DLLs stay where they are and are never copied):
 #      with the .NET SDK if it is installed, otherwise with Microsoft's C# compiler package (Microsoft.Net.Compilers.Toolset
@@ -30,7 +32,9 @@ param(
     # For tests: a stand-in for %APPDATA% (the add-in goes to <PluginsBase>\Autodesk Navisworks <Product> <Version>\Plugins)
     # and DLLs to compile against instead of the three Navisworks API DLLs.
     [string]$PluginsBase,
-    [string[]]$ApiReferences
+    [string[]]$ApiReferences,
+    # For tests: look for older copies of the add-in under these folders instead of the real plug-in locations.
+    [string[]]$SearchRoots
 )
 $ErrorActionPreference = "Stop"
 $Root = Split-Path $PSScriptRoot -Parent
@@ -75,6 +79,52 @@ if (Get-Process -Name "Roamer" -ErrorAction SilentlyContinue) {
     throw "Navisworks is running. Save your work, close Navisworks, then run this again."
 }
 
+# 1b. Older copies of this add-in in the other places Navisworks loads plug-ins from. Navisworks loads only one copy, and an
+#     older one wins over the one installed here: its buttons show and the new ones (BIMja: Export .bimja) do not.
+#     Only this add-in's own folders are removed: a folder named BIMja.NavisworksBridge, or a BIMja*.bundle. A copy that
+#     sits inside another add-in's folder is reported, never deleted.
+function Find-OldCopies {
+    $roots = @()
+    if ($SearchRoots) { $roots = $SearchRoots }
+    elseif (-not $PluginsBase) {
+        foreach ($b in @($env:ProgramFiles, $env:ProgramW6432) | Where-Object { $_ } | Select-Object -Unique) {
+            $roots += Get-ChildItem -LiteralPath (Join-Path $b "Autodesk") -Directory -Filter "Navisworks *" -ErrorAction SilentlyContinue | ForEach-Object { Join-Path $_.FullName "Plugins" }
+            $roots += Join-Path $b "Autodesk\ApplicationPlugins"
+        }
+        if ($env:LOCALAPPDATA) { $roots += Get-ChildItem -LiteralPath $env:LOCALAPPDATA -Directory -Filter "Autodesk Navisworks *" -ErrorAction SilentlyContinue | ForEach-Object { Join-Path $_.FullName "Plugins" } }
+        foreach ($b in @($env:APPDATA, $env:ProgramData, $env:CommonProgramFiles) | Where-Object { $_ }) { $roots += Join-Path $b "Autodesk\ApplicationPlugins" }
+    }
+    $found = @()
+    foreach ($r in $roots | Select-Object -Unique) {
+        if (Test-Path -LiteralPath $r) { $found += @(Get-ChildItem -LiteralPath $r -Recurse -File -Filter "$Name*.dll" -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName }) }
+    }
+    return @($found | Sort-Object -Unique)
+}
+$script:OldLeft = @()
+function Remove-OldCopies {
+    $old = @(Find-OldCopies)
+    if ($old.Count -eq 0) { return }
+    Step "Older copies of the add-in"
+    foreach ($dll in $old) {
+        if (-not (Test-Path -LiteralPath $dll)) { continue }   # went with a folder removed just before
+        $dir = Split-Path $dll -Parent
+        $bundle = $null; $d = $dir
+        while ($d) { if ((Split-Path $d -Leaf) -like "BIMja*.bundle") { $bundle = $d; break }; $up = Split-Path $d -Parent; if ($up -eq $d) { break }; $d = $up }
+        $target = if ($bundle) { $bundle } elseif ((Split-Path $dir -Leaf) -eq $Name) { $dir } else { $null }
+        if (-not $target) {
+            Say "Found inside another add-in's folder, left in place: $dll"
+            $script:OldLeft += "$dll (inside another add-in: remove or update that add-in)"
+            continue
+        }
+        try { Remove-Item -LiteralPath $target -Recurse -Force -ErrorAction Stop; Say "Removed the older copy: $target" }
+        catch {
+            Say "Could not remove $target ($($_.Exception.Message))"
+            $script:OldLeft += "$target (needs administrator rights: ask IT to delete this folder)"
+        }
+    }
+}
+Remove-OldCopies
+
 if ($Uninstall) {
     $removed = 0
     Get-ChildItem -LiteralPath $AppData -Directory -Filter "Autodesk Navisworks *" -ErrorAction SilentlyContinue | ForEach-Object {
@@ -82,6 +132,7 @@ if ($Uninstall) {
         if (Test-Path $t) { Remove-Item $t -Recurse -Force; Say "Removed $t"; $removed++ }
     }
     if ($removed -eq 0) { Say "The add-in was not installed for this Windows user." } else { Say "Done. Start Navisworks again; the BIMja buttons are gone." }
+    if ($script:OldLeft.Count -gt 0) { Say ""; Say "Still on this PC (BIMja buttons from these can remain):"; $script:OldLeft | ForEach-Object { Say "  $_" } }
     Done 0
 }
 
@@ -230,4 +281,14 @@ Say "  1. Start Navisworks and open your model. The buttons are on the 'Tool add
 Say "  2. Select what to export (or nothing for the whole model), press BIMja: Export .bimja, and choose"
 Say "     Yes = one file per loaded model (batches) or No = one file for everything."
 Say "  3. Double-click START-RENDERING-STUDIO.cmd in this folder and open the .bimja files in the studio."
+Say ""
+Say "The 'Tool add-ins' tab is at the right end of the Navisworks ribbon; there is no separate BIMja tab."
+Say "You should see four buttons: BIMja: Connect, BIMja: Export .bimja, BIMja: Send / Update scene, BIMja: Render view."
+Say "If any is missing, keep Navisworks open and double-click CHECK-NAVISWORKS-ADDIN.cmd."
+if ($script:OldLeft.Count -gt 0) {
+    Write-Host ""
+    Write-Host "ATTENTION: an older copy of the add-in is still on this PC and Navisworks may load it instead of the new one:" -ForegroundColor Yellow
+    $script:OldLeft | ForEach-Object { Write-Host "  $_" -ForegroundColor Yellow }
+    Write-Host "Until it is gone, 'BIMja: Export .bimja' can be missing from the Tool add-ins tab." -ForegroundColor Yellow
+}
 Done 0

@@ -45,6 +45,21 @@ namespace BIMja.NavisworksBridge.Navisworks
                 _server = s; Status = "listening on " + s.Url + " (this PC only)";
             }
             catch (Exception e) { Status = "could not start: " + e.Message; Debug.WriteLine("BIMja bridge: " + Status); }
+            LoadLog();
+        }
+
+        /// <summary>One line in %LOCALAPPDATA%\BIMja\navisworks-addin.log each time Navisworks loads the add-in (never the token),
+        /// so CHECK-NAVISWORKS-ADDIN.cmd can tell "Navisworks did not load it" from "loaded, but the bridge could not start".</summary>
+        static void LoadLog()
+        {
+            try
+            {
+                var f = Path.Combine(Path.GetDirectoryName(BridgeFile.DefaultPath), "navisworks-addin.log");
+                Directory.CreateDirectory(Path.GetDirectoryName(f));
+                if (File.Exists(f) && new FileInfo(f).Length > 64 * 1024) File.Delete(f);
+                File.AppendAllText(f, $"{DateTime.UtcNow:o} loaded by Navisworks {Exporter.NavisworksVersion} (process {Process.GetCurrentProcess().Id}), add-in {typeof(Bridge).Assembly.GetName().Version}; bridge {Status}{Environment.NewLine}");
+            }
+            catch (Exception) { /* a log line must never stop Navisworks */ }
         }
 
         internal static void Stop()

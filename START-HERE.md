@@ -30,6 +30,9 @@ download Microsoft's C# compiler package (Microsoft.Net.Compilers.Toolset, about
    It finds every Navisworks Manage / Simulate on the PC, compiles the add-in for each, and copies it to
    `%APPDATA%\Autodesk Navisworks <Product> <Version>\Plugins\BIMja.NavisworksBridge\`.
    Answer `y` if it asks to download the compiler package. Safe to run again; it replaces the add-in.
+   It also removes older copies of the BIMja add-in from the other folders Navisworks loads plug-ins from, so the new
+   buttons show. A copy it cannot remove (inside another add-in, or needing administrator rights) is listed at the end.
+   To see whether Navisworks picked it up: start Navisworks, then double-click **`CHECK-NAVISWORKS-ADDIN.cmd`**.
 
 3. **Only if Node.js is not installed** (check: open Command Prompt and type `node -v`):
    - From nodejs.org, download the **Windows Binary (.zip)** for x64, version 20 or newer (LTS).
@@ -73,7 +76,7 @@ Double-click **`UNINSTALL-NAVISWORKS-ADDIN.cmd`** (close Navisworks first), then
 | `No Navisworks Manage or Simulate found` | Navisworks is installed somewhere else. In Command Prompt, in this folder: `INSTALL-NAVISWORKS-ADDIN.cmd -NavisworksDir "D:\Apps\Navisworks Manage 2026"` |
 | `The download failed` (compiler package) | Your network blocks nuget.org. On any PC, download https://www.nuget.org/api/v2/package/Microsoft.Net.Compilers.Toolset/4.11.0 , put the `.nupkg` file in this folder's `tools` folder, and run the installer again. |
 | `Compiling the add-in ... failed` | Copy the messages above the line into an issue on the repository. Your Navisworks version may need a small change. `-Version 2026` installs one version only. |
-| No **BIMja** buttons in Navisworks | Look on the **Tool add-ins** tab (not Add-ins). Run the installer again with Navisworks closed. Check that `%APPDATA%\Autodesk Navisworks <Product> <Version>\Plugins\BIMja.NavisworksBridge\BIMja.NavisworksBridge.dll` exists for the version you start. |
+| No **BIMja** buttons in Navisworks, or **BIMja: Export .bimja** is missing | A missing button means Navisworks is loading an older copy of the add-in: run the installer again (it removes older copies and lists any it could not). The buttons are on the **Tool add-ins** tab at the right end of the ribbon (not Add-ins; there is no separate BIMja tab yet). With Navisworks open, double-click **`CHECK-NAVISWORKS-ADDIN.cmd`**: it says whether Navisworks loaded the add-in and what to try. An add-in installed while Navisworks was open only loads at the next start. |
 | Navisworks says the add-in could not be loaded | Run the installer again (it unblocks the DLL). If your company only allows signed add-ins, IT has to allow this folder. |
 | `Node.js 20 or newer was not found` / `older than version 20` | Step 3: put the portable Node.js in `tools\node`. The launcher uses it before any other Node on the PC. |
 | `address already in use` / the page does not open | Another program uses port 7788. Run `START-RENDERING-STUDIO.cmd 7790` from Command Prompt. |
