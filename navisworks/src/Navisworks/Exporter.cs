@@ -28,6 +28,9 @@ namespace BIMja.NavisworksBridge.Navisworks
         public int BatchMaxItems = 200000;
         public ExportJob Job;                 // the bridge's job for this export (request id, cancel); null for the ribbon buttons
         public bool WholeWhenNothingSelected; // the ribbon buttons: with nothing selected, export the whole model
+        public List<ModelItem> Roots;         // export these items (and everything under them) instead of the selection: what Send / Update remembered
+        public IDictionary<string, KnownPart> Known; // .bimja only: batches as they were exported last time; one with the same signature is not exported again
+        internal MaterialFinder Finder;       // set by the export: material names, also from the branch a material was assigned to
     }
 
     public static class Exporter
@@ -53,6 +56,36 @@ namespace BIMja.NavisworksBridge.Navisworks
             return list;
         }
 
+        /// <summary>Items with geometry under these roots, hidden ones left out unless asked for.</summary>
+        internal static List<ModelItem> GeometryItems(IEnumerable<ModelItem> roots, bool includeHidden)
+        {
+            var seen = new HashSet<ModelItem>(); var list = new List<ModelItem>();
+            foreach (ModelItem sel in roots)
+                foreach (ModelItem it in sel.DescendantsAndSelf)
+                {
+                    if (!it.HasGeometry || !seen.Add(it)) continue;
+                    if (!includeHidden && it.AncestorsAndSelf.Any(a => a.IsHidden)) continue;
+                    list.Add(it);
+                }
+            return list;
+        }
+
+        /// <summary>What this export starts from: the roots it was given, else the selection (or the loaded models).</summary>
+        static List<ModelItem> RootsOf(Document doc, ExportOptions o) => o.Roots != null && o.Roots.Count > 0 ? o.Roots : Roots(doc, o.WholeWhenNothingSelected).ToList();
+
+        /// <summary>The box around roots, in model units (null when none has a box).</summary>
+        static double[] BoxOf(IEnumerable<ModelItem> roots)
+        {
+            double[] all = null;
+            foreach (ModelItem root in roots)
+            {
+                var b = Geometry.Box(root.BoundingBox()); if (b == null) continue;
+                if (all == null) { all = (double[])b.Clone(); continue; }
+                for (int k = 0; k < 3; k++) { all[k] = Math.Min(all[k], b[k]); all[k + 3] = Math.Max(all[k + 3], b[k + 3]); }
+            }
+            return all;
+        }
+
         /// <summary>What an export starts from: the selected items, or (ribbon buttons, nothing selected) the loaded models.</summary>
         static IEnumerable<ModelItem> Roots(Document doc, bool wholeWhenNothingSelected)
         {
@@ -74,40 +107,68 @@ namespace BIMja.NavisworksBridge.Navisworks
             return all;
         }
 
-        /// <summary>The material an item is drawn with in Navisworks, by name: Item > Material, else the Material or Autodesk Material tab. Null when it has none.</summary>
-        internal static string MaterialName(ModelItem it)
-        {
-            var n = Prop(it, "Item", "Material") ?? Prop(it, "Material", "Name") ?? Prop(it, "Autodesk Material", "Name");
-            return string.IsNullOrWhiteSpace(n) ? null : n.Trim();
-        }
-
         /// <summary>
-        /// GET /api/materials: the materials of the open model as they are now (name, colour, opacity, how many items), for the
-        /// studio's "Sync from Navisworks". scope: selection (the selected items) | all (every loaded model); default: the selection
-        /// when something is selected, else all. Stops after max_seconds (default 25) and says so (partial).
+        /// GET /api/materials: the materials of the open model as they are now, for the studio's "Sync from Navisworks".
+        /// scope: selection (the selected items) | export (what was exported to the studio in this session) | all (every loaded
+        /// model). Default: the selection when something is selected, else what was exported, else all.
+        /// Answers: materials (name, colour, opacity, items, and what Navisworks says about an Autodesk material) and assignments
+        /// (which branch of the selection tree, or which item, carries which Autodesk material now).
+        /// Stops after max_seconds (default 25) and says so (partial).
         /// </summary>
         public static Dictionary<string, object> Materials(string scope, double maxSeconds)
         {
-            var doc = Doc; var whole = scope == "all" || (scope != "selection" && doc.CurrentSelection.SelectedItems.Count == 0);
-            if (scope == "selection" && doc.CurrentSelection.SelectedItems.Count == 0) throw new BridgeException(409, "Nothing is selected in Navisworks. Select items, or ask for scope all.");
-            var list = new MaterialList(); var seen = new HashSet<ModelItem>(); var started = DateTime.UtcNow; bool partial = false;
-            IEnumerable<ModelItem> roots = whole ? doc.Models.RootItems : (IEnumerable<ModelItem>)doc.CurrentSelection.SelectedItems;
-            foreach (ModelItem root in roots)
+            var doc = Doc; var key = Bridge.DocumentKey(); int selected = doc.CurrentSelection.SelectedItems.Count; var remembered = ExportMemory.Roots(key);
+            if (scope == "selection" && selected == 0) throw new BridgeException(409, "Nothing is selected in Navisworks. Select items, or ask for scope export or all.");
+            string used; IEnumerable<ModelItem> roots;
+            if (scope == "all") { used = "all"; roots = doc.Models.RootItems; }
+            else if (scope == "selection" || (scope != "export" && selected > 0)) { used = "selection"; roots = doc.CurrentSelection.SelectedItems; }
+            else if (remembered.Count > 0) { used = "export"; roots = remembered; }
+            else if (selected > 0) { used = "selection"; roots = doc.CurrentSelection.SelectedItems; }
+            else { used = "all"; roots = doc.Models.RootItems; }
+            var finder = new MaterialFinder(doc, key); var list = new MaterialList(); var assigned = new MaterialAssignments();
+            var places = new Dictionary<ModelItem, KeyValuePair<List<string>, string>>(); // node with a material -> (tree path, item name when it is one item)
+            var seen = new HashSet<ModelItem>(); var started = DateTime.UtcNow; bool partial = false; long read = 0;
+            try
             {
-                foreach (ModelItem it in root.DescendantsAndSelf)
+                foreach (ModelItem root in roots)
                 {
-                    if (!it.HasGeometry || !seen.Add(it)) continue;
-                    var col = it.Geometry.ActiveColor;
-                    list.Add(MaterialName(it), col.R, col.G, col.B, 1 - it.Geometry.ActiveTransparency);
-                    if ((list.Items & 255) == 0 && (DateTime.UtcNow - started).TotalSeconds > maxSeconds) { partial = true; break; }
+                    foreach (ModelItem it in root.DescendantsAndSelf)
+                    {
+                        if (!it.HasGeometry || !seen.Add(it)) continue;
+                        var col = it.Geometry.ActiveColor; string name;
+                        var node = finder.AssignedNode(it, out name);
+                        if (node != null)
+                        {
+                            if (!list.Described(name)) list.Describe(name, finder.Info(node, name));
+                            if (!places.TryGetValue(node, out var at))
+                            {
+                                var path = node.Ancestors.Take(32).Select(a => a.DisplayName ?? "").Reverse().ToList(); // from the loaded file down to the node's parent
+                                if (node.HasGeometry) at = new KeyValuePair<List<string>, string>(path, node.DisplayName ?? "");
+                                else { path.Add(node.DisplayName ?? ""); at = new KeyValuePair<List<string>, string>(path, null); }
+                                places[node] = at;
+                            }
+                            assigned.Add(at.Key, at.Value, name);
+                        }
+                        else name = MaterialFinder.OwnName(it);
+                        list.Add(name, col.R, col.G, col.B, 1 - it.Geometry.ActiveTransparency);
+                        if ((++read & 63) == 0 && (DateTime.UtcNow - started).TotalSeconds > maxSeconds) { partial = true; break; }
+                    }
+                    if (partial) break;
                 }
-                if (partial) break;
             }
+            catch (Exception e) when (used == "export" && !(e is BridgeException))
+            {
+                ExportMemory.Forget(); // the model was reloaded: what was remembered no longer exists
+                throw new BridgeException(409, "The model changed since the last export (it was reloaded). Press Export BIMja or Send / Update in Navisworks, then sync again.");
+            }
+            var rows = assigned.ToJson(4000, out var truncated);
             return new Dictionary<string, object>
             {
-                ["document"] = string.IsNullOrEmpty(doc.FileName) ? doc.Title : Path.GetFileName(doc.FileName), ["scope"] = whole ? "all" : "selection",
-                ["items"] = list.Items, ["unnamed_items"] = list.Unnamed, ["partial"] = partial, ["materials"] = list.ToJson(),
-                ["note"] = partial ? $"Stopped after {maxSeconds:0} s: {list.Items:N0} items read. Select less in Navisworks, or pass a larger max_seconds." : null,
+                ["document"] = string.IsNullOrEmpty(doc.FileName) ? doc.Title : Path.GetFileName(doc.FileName), ["scope"] = used,
+                ["scope_note"] = used == "selection" ? "the items selected in Navisworks" : used == "export" ? "what was exported to the studio from this model" : "the whole model",
+                ["items"] = list.Items, ["unnamed_items"] = list.Unnamed, ["partial"] = partial, ["seconds"] = Math.Round((DateTime.UtcNow - started).TotalSeconds, 1),
+                ["materials"] = list.ToJson(), ["assignments"] = rows, ["assignments_truncated"] = truncated, ["autodesk_material_nodes"] = finder.AssignedNodes,
+                ["note"] = partial ? $"Navisworks read {list.Items:N0} items in {maxSeconds:0} s and stopped there. To read the rest fast: select the part you changed in Navisworks, then press Sync again (it then reads only the selection)." : null,
             };
         }
 
@@ -182,7 +243,10 @@ namespace BIMja.NavisworksBridge.Navisworks
                 mb.Build(c, s, offset, out var pos, out var idx);
                 var id = it.InstanceGuid != Guid.Empty ? it.InstanceGuid.ToString() : "nw" + n;
                 var col = it.Geometry.ActiveColor; var extras = Extras(it, id, o.Properties);
-                var material = extras.TryGetValue("material", out var named) && named is string ns && ns.Trim().Length > 0 ? ns.Trim() : MaterialName(it);
+                // the material by name: the nearest Autodesk material on the item or above it (assigned in Navisworks, or from Revit), else the item's own
+                string own = extras.TryGetValue("material", out var named) ? named as string : null; string material = null;
+                ModelItem node = o.Finder == null ? null : o.Finder.AssignedNode(it, out material);
+                if (node != null) o.Finder.Info(node, material); else material = MaterialFinder.OwnName(it, own);
                 if (material != null && o.Properties != "none") extras["material"] = material;
                 return simp.Add(new ItemMesh { Name = it.DisplayName, Positions = pos, Indices = idx, Color = new[] { col.R, col.G, col.B }, Opacity = 1 - it.Geometry.ActiveTransparency, MaterialName = material, Extras = extras });
             }
@@ -198,11 +262,19 @@ namespace BIMja.NavisworksBridge.Navisworks
             return Math.Abs(cx) > 1000 || Math.Abs(cy) > 1000 ? new[] { Math.Round(cx), Math.Round(cy), 0.0 } : new[] { 0.0, 0, 0 };
         }
 
+        static double[] OriginOffset(IEnumerable<ModelItem> roots, double s)
+        {
+            var box = BoxOf(roots) ?? new double[6];
+            double cx = (box[0] + box[3]) / 2 * s, cy = (box[1] + box[4]) / 2 * s;
+            return Math.Abs(cx) > 1000 || Math.Abs(cy) > 1000 ? new[] { Math.Round(cx), Math.Round(cy), 0.0 } : new[] { 0.0, 0, 0 };
+        }
+
         public static Dictionary<string, object> Export(ExportOptions o)
         {
             if (string.Equals(o.Format, "bimja", StringComparison.OrdinalIgnoreCase)) return ExportBimja(o);
             if (!string.Equals(o.Format ?? "glb", "glb", StringComparison.OrdinalIgnoreCase)) throw new BridgeException(400, "format must be glb or bimja");
             var doc = Doc; var s = Scale(doc); var items = GeometryItems(doc, o.IncludeHidden, o.WholeWhenNothingSelected);
+            o.Finder = new MaterialFinder(doc, Bridge.DocumentKey());
             if (items.Count == 0) throw new BridgeException(409, "Nothing with geometry is selected in Navisworks. Select items first.");
             var dir = o.ExactDir != null ? BridgeFile.SourceFolder(o.ExactDir) : BridgeFile.NewExportFolder(o.OutDir, o.Name ?? doc.Title ?? "navisworks", DateTime.Now);
             var warnings = new List<object>();
@@ -256,46 +328,162 @@ namespace BIMja.NavisworksBridge.Navisworks
         /// <summary>The top of an item's tree: the loaded model (NWC, NWD, DWG ...) it belongs to.</summary>
         static ModelItem ModelRoot(ModelItem it) => it.AncestorsAndSelf.LastOrDefault() ?? it;
 
+        static readonly System.Text.RegularExpressions.Regex FileName = new System.Text.RegularExpressions.Regex(
+            @"\.(nwc|nwd|nwf|rvt|rfa|dwg|dxf|dgn|ifc|ifczip|fbx|skp|3ds|dwf|dwfx|stp|step|igs|iges|sat|ipt|iam|sldprt|sldasm|prt|catpart|catproduct|pln|3dm|obj|stl|rcp|rcs|las|e57|pts|vue|jt|man|cv7|dri|rvm|wrl)$",
+            System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+        /// <summary>Is this node of the selection tree a file (an appended model, or a file inside an NWD or NWF)?</summary>
+        static bool IsFile(ModelItem a) => string.Equals(a.ClassDisplayName, "File", StringComparison.OrdinalIgnoreCase) || FileName.IsMatch((a.DisplayName ?? "").Trim());
+
+        /// <summary>
+        /// The model file an item belongs to, for "one .bimja file per model": the loaded file, or, when that file holds other
+        /// files (an NWD or NWF with its NWC files inside), the file inside it. So a federated NWD still gives one .bimja per NWC.
+        /// </summary>
+        static ModelItem BatchRoot(ModelItem it)
+        {
+            var chain = it.AncestorsAndSelf.ToList(); if (chain.Count == 0) return it; // the item first, the loaded file last
+            var pick = chain[chain.Count - 1];
+            for (int k = chain.Count - 2; k >= 1; k--) { if (IsFile(chain[k])) pick = chain[k]; else break; }
+            return pick;
+        }
+
+        /// <summary>
+        /// The model files (loaded files, and files inside an NWD or NWF) with these names: what "one .bimja per model file"
+        /// exported under those names before. For Send / Update in a new Navisworks session, where nothing is remembered.
+        /// Children are read through reflection, so an API without that member finds only the loaded files themselves.
+        /// </summary>
+        internal static List<ModelItem> FileNodes(Document doc, ICollection<string> names)
+        {
+            var found = new List<ModelItem>(); if (names == null || names.Count == 0) return found;
+            var want = new HashSet<string>(names.Select(n => (n ?? "").Trim()), StringComparer.OrdinalIgnoreCase);
+            void Walk(ModelItem node, int depth)
+            {
+                if (want.Contains((node.DisplayName ?? "").Trim())) { found.Add(node); return; }
+                if (depth >= 6) return;
+                try
+                {
+                    if (!(node.GetType().GetProperty("Children")?.GetValue(node, null) is System.Collections.IEnumerable kids)) return;
+                    foreach (object k in kids) if (k is ModelItem child && IsFile(child)) Walk(child, depth + 1);
+                }
+                catch (Exception) { }
+            }
+            foreach (ModelItem root in doc.Models.RootItems) Walk(root, 0);
+            return found;
+        }
+
+        /// <summary>The source file of a loaded model with its date and size ("" when Navisworks does not say): a refreshed NWC changes it.</summary>
+        static string FileStamp(Document doc, ModelItem top)
+        {
+            try
+            {
+                foreach (object m in (System.Collections.IEnumerable)(object)doc.Models)
+                {
+                    var t = m.GetType(); if (!(t.GetProperty("RootItem")?.GetValue(m, null) is ModelItem root) || !root.Equals(top)) continue;
+                    foreach (var name in new[] { "SourceFileName", "FileName" })
+                    {
+                        var f = t.GetProperty(name)?.GetValue(m, null) as string;
+                        if (!string.IsNullOrEmpty(f) && File.Exists(f)) return Path.GetFileName(f) + "|" + File.GetLastWriteTimeUtc(f).Ticks + "|" + new FileInfo(f).Length;
+                    }
+                }
+            }
+            catch (Exception) { }
+            return "";
+        }
+
         static string SafeName(string s) { var t = new string((s ?? "model").Select(ch => char.IsLetterOrDigit(ch) || ch == '-' || ch == '_' ? ch : '-').ToArray()).Trim('-'); return t.Length == 0 ? "model" : (t.Length > 60 ? t.Substring(0, 60) : t); }
+
+        sealed class Batch { public string Name; public ModelItem Node; public List<ModelItem> Items = new List<ModelItem>(); public string Signature; }
+
+        /// <summary>What a batch is now, to tell whether it changed since it was last exported (see Core/ExportSignature.cs).</summary>
+        static string Signature(Document doc, Batch b, ExportOptions o, SimplifyOptions so, string mode)
+        {
+            var sig = new ExportSignature().Add("bimja").Add(typeof(Exporter).Assembly.GetName().Version.ToString()).Add(mode).Add(b.Name)
+                .Add(so.Preset).Add(so.MinSizeM).Add(so.DetailM).Add(so.Instances ? 1L : 0L).Add(o.Properties).Add(o.IncludeHidden ? 1L : 0L).Add(doc.Units.ToString());
+            if (b.Node != null)
+            {
+                sig.Add(FileStamp(doc, ModelRoot(b.Node)));
+                var box = Geometry.Box(b.Node.BoundingBox()); if (box != null) foreach (var v in box) sig.Add(v);
+            }
+            foreach (var it in b.Items)
+            {
+                var col = it.Geometry.ActiveColor; string mat = null;
+                if (o.Finder != null) o.Finder.AssignedNode(it, out mat); // another Autodesk material on the item or on a branch above it is a change too
+                sig.AddItem((it.InstanceGuid != Guid.Empty ? it.InstanceGuid.ToString() : it.DisplayName) + "\u0001" + (mat ?? ""), col.R, col.G, col.B, it.Geometry.ActiveTransparency);
+            }
+            return sig.Value;
+        }
 
         /// <summary>
         /// Export the selection as .bimja for the local rendering studio: one file for the whole selection, or batches (one file per
-        /// loaded model, or per batch_max_items items). Every batch shares one origin offset and one batch set id, so the studio
+        /// model file, or per batch_max_items items). Every batch shares one origin offset and one batch set id, so the studio
         /// federates them in place. Files go to a new dated folder under out_dir (default Documents\BIMja\navisworks-exports).
+        /// With o.Known (Send / Update), a batch whose signature is the same as last time is not exported again: it is listed
+        /// under "unchanged" with the file written then.
         /// </summary>
         public static Dictionary<string, object> ExportBimja(ExportOptions o)
         {
-            var doc = Doc; var s = Scale(doc); var items = GeometryItems(doc, o.IncludeHidden, o.WholeWhenNothingSelected);
-            if (items.Count == 0) throw new BridgeException(409, o.WholeWhenNothingSelected ? "The model has nothing with geometry to export (hidden items are left out)." : "Nothing with geometry is selected in Navisworks. Select items first.");
+            var doc = Doc; var s = Scale(doc); var roots = RootsOf(doc, o); var items = GeometryItems(roots, o.IncludeHidden);
+            if (items.Count == 0) throw new BridgeException(409, o.WholeWhenNothingSelected || o.Roots != null ? "There is nothing with geometry to export (hidden items are left out)." : "Nothing with geometry is selected in Navisworks. Select items first.");
             var mode = (o.Batches ?? "whole").Trim().ToLowerInvariant(); if (mode != "whole" && mode != "models" && mode != "items") throw new BridgeException(400, "batches must be whole, models or items");
             var title = o.Name ?? doc.Title ?? "navisworks";
-            var dir = o.ExactDir != null ? Directory.CreateDirectory(o.ExactDir).FullName : BridgeFile.NewExportFolder(o.OutDir, title, DateTime.Now);
-            var offset = OriginOffset(doc, s, o.WholeWhenNothingSelected);
-            // batches: (name, items)
-            var batches = new List<(string name, List<ModelItem> list)>();
-            if (mode == "models") foreach (var g in items.GroupBy(ModelRoot)) batches.Add((g.Key.DisplayName, g.ToList()));
-            else if (mode == "items") { int per = Math.Max(1000, o.BatchMaxItems); for (int k = 0; k < items.Count; k += per) batches.Add(($"{title} part {k / per + 1}", items.Skip(k).Take(per).ToList())); }
-            else batches.Add((title, items));
+            var offset = OriginOffset(roots, s);
+            var batches = new List<Batch>();
+            if (mode == "models")
+            {
+                var by = new Dictionary<ModelItem, Batch>(); var names = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+                foreach (var it in items)
+                {
+                    var node = BatchRoot(it);
+                    if (!by.TryGetValue(node, out var b))
+                    {
+                        var name = string.IsNullOrWhiteSpace(node.DisplayName) ? title : node.DisplayName.Trim();
+                        names[name] = names.TryGetValue(name, out var n) ? n + 1 : 1; if (names[name] > 1) name += $" ({names[name]})"; // two files with one name stay two batches
+                        by[node] = b = new Batch { Name = name, Node = node }; batches.Add(b);
+                    }
+                    b.Items.Add(it);
+                }
+            }
+            else if (mode == "items") { int per = Math.Max(1000, o.BatchMaxItems); for (int k = 0; k < items.Count; k += per) batches.Add(new Batch { Name = $"{title} part {k / per + 1}", Items = items.Skip(k).Take(per).ToList() }); }
+            else batches.Add(new Batch { Name = title, Items = items });
             SimplifyOptions so;
             try { so = SimplifyOptions.From(o.Simplify, o.MinSizeM, o.DetailM, o.Instances, items.Count); }
             catch (ArgumentException e) { throw new BridgeException(400, e.Message); }
+
+            // what changed since last time: a batch with the signature it had then keeps the file written then
+            var unchanged = new List<object>(); var parts = new List<object>(); var todo = new List<Batch>();
+            o.Finder = new MaterialFinder(doc, Bridge.DocumentKey());
+            foreach (var b in batches)
+            {
+                b.Signature = Signature(doc, b, o, so, mode);
+                if (o.Known != null && o.Known.TryGetValue(b.Name, out var k) && k.Signature == b.Signature && File.Exists(k.File))
+                {
+                    unchanged.Add(new Dictionary<string, object> { ["name"] = b.Name, ["file"] = k.File, ["items"] = b.Items.Count });
+                    parts.Add(new Dictionary<string, object> { ["name"] = b.Name, ["signature"] = b.Signature, ["file"] = k.File });
+                }
+                else todo.Add(b);
+            }
+            var files = new List<object>(); var warnings = new List<object>(); long allTriangles = 0; int allItems = 0;
+            var result = new Dictionary<string, object> { ["dir"] = null, ["format"] = "bimja", ["batches"] = mode, ["files"] = files, ["unchanged"] = unchanged, ["parts"] = parts, ["items"] = 0, ["triangles"] = 0L, ["simplify"] = so.Preset, ["viewpoints"] = 0, ["warnings"] = warnings };
+            if (todo.Count == 0) return result; // nothing changed: no folder, no files
+
+            var dir = o.ExactDir != null ? Directory.CreateDirectory(o.ExactDir).FullName : BridgeFile.NewExportFolder(o.OutDir, title, DateTime.Now);
             var vps = Viewpoints(doc, s, offset);
-            var set = Guid.NewGuid().ToString(); var files = new List<object>(); var warnings = new List<object>(); long allTriangles = 0; int allItems = 0;
+            var set = Guid.NewGuid().ToString(); int total = todo.Sum(b => b.Items.Count);
             MatrixConvention? convention = null; int mismatched = 0, failed = 0; int done = 0;
             var progress = NwApp.BeginProgress("BIMja: exporting .bimja");
             try
             {
-                for (int bi = 0; bi < batches.Count; bi++)
+                for (int bi = 0; bi < todo.Count; bi++)
                 {
-                    var (name, list) = batches[bi]; var batchWarnings = new List<object>(); long triangles = 0; int exported = 0;
-                    var file = Path.Combine(dir, batches.Count == 1 ? SafeName(name) + ".bimja" : $"{bi + 1:00}-{SafeName(name)}.bimja");
+                    var name = todo[bi].Name; var list = todo[bi].Items; var batchWarnings = new List<object>(); long triangles = 0; int exported = 0;
+                    var file = Path.Combine(dir, batches.Count == 1 ? SafeName(name) + ".bimja" : $"{batches.IndexOf(todo[bi]) + 1:00}-{SafeName(name)}.bimja");
                     Simplifier simp; Dictionary<string, object> stats;
                     using (var w = new BimjaWriter(dir))
                     {
                         simp = new Simplifier(w, so);
                         for (int n = 0; n < list.Count; n++)
                         {
-                            ExportJobs.ThrowIfCancelled(o.Job); if (!progress.Update((double)(done + n) / items.Count)) throw new ExportCancelledException("export cancelled in Navisworks");
+                            ExportJobs.ThrowIfCancelled(o.Job); if (!progress.Update((double)(done + n) / total)) throw new ExportCancelledException("export cancelled in Navisworks");
                             var r = AddItem(list[n], done + n, s, offset, simp, o, ref convention, ref mismatched, ref failed, batchWarnings);
                             if (r == null || r.Drop) continue;
                             triangles += r.Triangles; exported++;
@@ -304,23 +492,27 @@ namespace BIMja.NavisworksBridge.Navisworks
                         done += list.Count;
                         if (simp.ItemsSmall > 0) batchWarnings.Add($"{simp.ItemsSmall:N0} items smaller than {so.MinSizeM * 100:0.#} cm were left out (simplify {so.Preset})");
                         if (exported == 0) { warnings.Add($"{name}: nothing with triangles, no file written"); continue; }
-                        stats = w.Save(file, new Dictionary<string, object>
+                        var manifest = new Dictionary<string, object>
                         {
                             ["source"] = new Dictionary<string, object> { ["from"] = "navisworks", ["file"] = string.IsNullOrEmpty(doc.FileName) ? null : Path.GetFileName(doc.FileName), ["navisworks"] = NavisworksVersion, ["add_in"] = typeof(Exporter).Assembly.GetName().Version.ToString(), ["units"] = doc.Units.ToString(), ["to_metres"] = s },
                             ["document"] = new Dictionary<string, object> { ["title"] = doc.Title },
                             ["origin_offset_m"] = offset.Cast<object>().ToList(),
-                            ["batch"] = new Dictionary<string, object> { ["set"] = set, ["index"] = bi + 1, ["count"] = batches.Count, ["name"] = name, ["key"] = mode },
+                            ["batch"] = new Dictionary<string, object> { ["set"] = set, ["index"] = batches.IndexOf(todo[bi]) + 1, ["count"] = batches.Count, ["name"] = name, ["key"] = mode },
                             ["viewpoints"] = vps["viewpoints"], ["simplify"] = simp.Report(), ["warnings"] = batchWarnings, ["properties"] = o.Properties,
-                        });
+                        };
+                        var info = o.Finder.AllInfo(); if (info.Count > 0) manifest["material_info"] = info; // what Navisworks says about its Autodesk materials (category, colour, image...)
+                        stats = w.Save(file, manifest);
                     }
                     allTriangles += triangles; allItems += exported; warnings.AddRange(batchWarnings.Select(x => (object)$"{name}: {x}"));
                     files.Add(new Dictionary<string, object> { ["file"] = file, ["name"] = name, ["items"] = exported, ["triangles"] = triangles, ["stats"] = stats });
+                    parts.Add(new Dictionary<string, object> { ["name"] = name, ["signature"] = todo[bi].Signature, ["file"] = file });
                 }
             }
             finally { NwApp.EndProgress(); }
             if (failed > 5) warnings.Add($"{failed} items could not be read in total");
             if (mismatched > 0) warnings.Add($"{mismatched} items do not line up with their Navisworks bounding box; check them in the studio");
-            return new Dictionary<string, object> { ["dir"] = dir, ["format"] = "bimja", ["batches"] = mode, ["set"] = set, ["files"] = files, ["items"] = allItems, ["triangles"] = allTriangles, ["simplify"] = so.Preset, ["viewpoints"] = ((List<object>)vps["viewpoints"]).Count, ["warnings"] = warnings };
+            result["dir"] = dir; result["set"] = set; result["items"] = allItems; result["triangles"] = allTriangles; result["viewpoints"] = ((List<object>)vps["viewpoints"]).Count;
+            return result;
         }
 
         public static Dictionary<string, object> Viewpoints() { var doc = Doc; return Viewpoints(doc, Scale(doc), new[] { 0.0, 0, 0 }); }

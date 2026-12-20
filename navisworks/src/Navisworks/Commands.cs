@@ -8,6 +8,8 @@ using System.IO;
 using System.Linq;
 using System.Windows.Forms;
 using BIMja.NavisworksBridge.Core;
+using Document = Autodesk.Navisworks.Api.Document;
+using ModelItem = Autodesk.Navisworks.Api.ModelItem;
 using NwApp = Autodesk.Navisworks.Api.Application;
 
 namespace BIMja.NavisworksBridge.Navisworks
@@ -88,22 +90,41 @@ namespace BIMja.NavisworksBridge.Navisworks
                    (warnings.Count > 0 ? "\n\nCheck:\n" + string.Join("\n", warnings.Take(8).Select(w => "  " + w)) : "");
         }
 
-        static Dictionary<string, object> ExportNow(string batches, string outDir, string tag)
+        static List<string> Files(Dictionary<string, object> r) => ((List<object>)r["files"]).Cast<Dictionary<string, object>>().Select(f => (string)f["file"]).ToList();
+        static List<string> Unchanged(Dictionary<string, object> r) => ((List<object>)r["unchanged"]).Cast<Dictionary<string, object>>().Select(f => (string)f["file"]).ToList();
+
+        /// <summary>
+        /// Export roots (and everything under them) as .bimja and remember it: the roots for the next Send / Update (this
+        /// session), and each batch's signature and file (on disk) so a batch that did not change is not exported again.
+        /// known: the batches of the last export to compare with, or null to export everything.
+        /// </summary>
+        static Dictionary<string, object> ExportNow(string batches, string outDir, string tag, List<ModelItem> roots, IDictionary<string, KnownPart> known)
         {
+            var key = Bridge.DocumentKey();
             var (job, _) = ExportJobs.Shared.Begin("ribbon-" + tag + "-" + DateTime.UtcNow.ToString("yyyyMMddHHmmss"), DateTime.UtcNow); // API callers see it and get a 409, not a hang
-            var r = (Dictionary<string, object>)ExportJobs.Shared.Run(job, () => Exporter.Export(new ExportOptions { Format = "bimja", Batches = batches, OutDir = outDir, Simplify = "auto", Job = job, WholeWhenNothingSelected = true }));
-            var files = ((List<object>)r["files"]).Cast<Dictionary<string, object>>().Select(f => (string)f["file"]).ToList();
-            try { AppState.SetLastExport(AppState.DefaultPath, Bridge.DocumentKey(), (string)r["dir"], files, batches); } catch (Exception) { /* remembering the export must never fail it */ }
+            var r = (Dictionary<string, object>)ExportJobs.Shared.Run(job, () => Exporter.Export(new ExportOptions { Format = "bimja", Batches = batches, OutDir = outDir, Simplify = "auto", Job = job, Roots = roots, Known = known }));
+            try
+            {
+                ExportMemory.Remember(key, roots);
+                var parts = ((List<object>)r["parts"]).Cast<Dictionary<string, object>>().Select(p => new KnownPart { Name = (string)p["name"], Signature = (string)p["signature"], File = (string)p["file"] }).ToList();
+                AppState.SetParts(AppState.DefaultPath, key, parts);
+                var all = parts.Select(p => p.File).Where(File.Exists).ToList();
+                if (all.Count > 0) AppState.SetLastExport(AppState.DefaultPath, key, r["dir"] as string ?? Path.GetDirectoryName(all[0]), all, batches);
+            }
+            catch (Exception) { /* remembering the export must never fail it */ }
             return r;
         }
 
-        static List<string> Files(Dictionary<string, object> r) => ((List<object>)r["files"]).Cast<Dictionary<string, object>>().Select(f => (string)f["file"]).ToList();
+        /// <summary>The selected items, as a list that stays valid after the selection changes.</summary>
+        static List<ModelItem> Selected(Document doc) { var l = new List<ModelItem>(); foreach (ModelItem i in doc.CurrentSelection.SelectedItems) l.Add(i); return l; }
+        static List<ModelItem> WholeModel(Document doc) { var l = new List<ModelItem>(); foreach (ModelItem i in doc.Models.RootItems) l.Add(i); return l; }
 
         internal static void ExportBimja()
         {
             var doc = NwApp.ActiveDocument ?? throw new BridgeException(409, "Open a model in Navisworks first.");
-            var what = doc.CurrentSelection.SelectedItems.Count == 0 ? "Nothing is selected, so the whole model is exported (hidden items are left out)." : "The selected items are exported.";
-            var ask = MessageBox.Show(what + "\n\nYes: one .bimja file per loaded model (add them to the studio one by one)\nNo: one .bimja file for everything\nCancel: stop",
+            var roots = Selected(doc); bool whole = roots.Count == 0; if (whole) roots = WholeModel(doc);
+            var what = whole ? "Nothing is selected, so the whole model is exported (hidden items are left out). A large model can take several minutes." : "The selected items are exported.";
+            var ask = MessageBox.Show(what + "\n\nYes: one .bimja file per model file (each NWC, also inside an NWD): add them to the studio one by one, and Send / Update later sends only the ones that changed\nNo: one .bimja file for everything\nCancel: stop",
                 "Export BIMja", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question);
             if (ask == DialogResult.Cancel) return;
             string outDir;
@@ -113,23 +134,66 @@ namespace BIMja.NavisworksBridge.Navisworks
                 if (pick.ShowDialog() != DialogResult.OK) return;
                 outDir = pick.SelectedPath;
             }
-            var r = ExportNow(ask == DialogResult.Yes ? "models" : "whole", outDir, "bimja");
+            var r = ExportNow(ask == DialogResult.Yes ? "models" : "whole", outDir, "bimja", roots, null);
             var open = MessageBox.Show("Exported " + Summary(r) + "\n\nShow them in the rendering studio now?\n(Yes: models with the same name are replaced, the others are added. No: add them later with Library or Add model.)",
                 "Export BIMja", MessageBoxButtons.YesNo, MessageBoxIcon.Information);
             if (open == DialogResult.Yes) MessageBox.Show(ShowInStudio(null, Files(r), "update"), Title);
             else { try { Process.Start("explorer.exe", "\"" + r["dir"] + "\""); } catch (Exception) { } }
         }
 
+        /// <summary>
+        /// Send / Update: what was exported from this model before (in this Navisworks session), plus what is selected now,
+        /// is looked at again; only model files that are new or changed are exported, the others keep their file. The open
+        /// studio page then replaces the changed models. In a new Navisworks session the model files sent before are found
+        /// again by name (after a question). It never exports the whole model without asking.
+        /// </summary>
         internal static void Send()
         {
             Bridge.Start();
-            var last = AppState.LastExport(AppState.DefaultPath, Bridge.DocumentKey());
+            var doc = NwApp.ActiveDocument ?? throw new BridgeException(409, "Open a model in Navisworks first.");
+            var key = Bridge.DocumentKey(); var last = AppState.LastExport(AppState.DefaultPath, key);
+            var roots = ExportMemory.Roots(key); var selected = Selected(doc); bool remembered = roots.Count > 0;
+            if (selected.Count > 0) roots.AddRange(selected); // what is selected now is added to what the studio has
+            var known = AppState.Parts(AppState.DefaultPath, key);
+            if (roots.Count == 0 && known.Count > 0 && (last?.batches ?? "models") == "models")
+            {
+                // a new Navisworks session: the model files sent before are found again by their names
+                var files = Exporter.FileNodes(doc, known.Keys.ToList());
+                if (files.Count > 0)
+                {
+                    var names = files.Select(f => f.DisplayName).Take(6).ToList();
+                    var again = MessageBox.Show($"Nothing is selected. Before, {files.Count} model file(s) of this model were sent to the studio:\n  " + string.Join("\n  ", names) + (files.Count > names.Count ? "\n  ..." : "") +
+                        "\n\nYes: look at these files again and send only the ones that changed (each changed file is sent whole)\nNo: stop (select items first to send just those)",
+                        "Send / Update", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
+                    if (again != DialogResult.Yes) return;
+                    roots = files;
+                }
+            }
+            if (roots.Count == 0)
+            {
+                var ask = MessageBox.Show("Nothing is selected, and nothing was exported from this model since Navisworks started.\n\n" +
+                    "Select what you want in the studio and press Send / Update again (fast), or:\n\nYes: send the whole model (a large model can take several minutes)\nNo: stop",
+                    "Send / Update", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2);
+                if (ask != DialogResult.Yes) return;
+                roots = WholeModel(doc);
+            }
             string parent = DefaultExportFolder;
             try { if (last?.dir != null && Directory.Exists(Path.GetDirectoryName(last.Value.dir))) parent = Path.GetDirectoryName(last.Value.dir); } catch (ArgumentException) { }
             Directory.CreateDirectory(parent);
-            var r = ExportNow(last?.batches ?? "models", parent, "send");
-            var studio = ShowInStudio(null, Files(r), "update");
-            MessageBox.Show("Sent " + Summary(r) + "\n\n" + studio + "\nMaterials, light, views and videos set in the studio are kept.", Title, MessageBoxButtons.OK, MessageBoxIcon.Information);
+            Dictionary<string, object> r;
+            try { r = ExportNow(last?.batches ?? "models", parent, "send", roots, known); }
+            catch (Exception e) when (remembered && !(e is BridgeException) && !(e is ExportCancelledException))
+            {
+                ExportMemory.Forget(); // the model was reloaded: the remembered items are gone
+                throw new BridgeException(409, "The model changed since the last export (it was reloaded). Select what you want in the studio and press Send / Update again.");
+            }
+            var fresh = Files(r); var same = Unchanged(r); var all = fresh.Concat(same).ToList();
+            var studio = ShowInStudio(null, all, "update"); // files already open there are left as they are; changed ones replace the model of the same name
+            var head = fresh.Count == 0
+                ? $"Nothing changed in Navisworks since the last send: {same.Count} model file(s) are up to date, nothing was exported."
+                : "Sent " + Summary(r) + (same.Count > 0 ? $"\n\n{same.Count} model file(s) did not change and were not exported again." : "");
+            MessageBox.Show(head + "\n\n" + studio + "\nMaterials, light, views and videos set in the studio are kept. A material changed in Navisworks counts as a change and is sent." +
+                (fresh.Count == 0 ? "\n\n(To send everything again anyway, use Export BIMja.)" : ""), Title, MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
 
         // ------------------------------------------------------------------ Project

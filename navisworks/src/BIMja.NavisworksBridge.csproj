@@ -12,7 +12,7 @@
          older copy that Navisworks still finds somewhere can never stand in for this one. -->
     <AssemblyName>BIMja.RenderStudio</AssemblyName>
     <RootNamespace>BIMja.NavisworksBridge</RootNamespace>
-    <Version>0.3.0</Version>
+    <Version>0.3.1</Version>
     <!-- The BIMja ribbon tab (Navisworks/Ribbon.cs) and the plain buttons that hide when it is shown. The installers build with
          these first and fall back to fewer when a Navisworks release lacks the API types: pass -p:BimjaDefines= to build without. -->
     <BimjaDefines Condition="'$(BimjaDefines)' == ''">BIMJA_RIBBON;BIMJA_HIDE</BimjaDefines>

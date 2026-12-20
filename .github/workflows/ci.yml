@@ -124,13 +124,13 @@ jobs:
           Write-Host "$($n.FullName), PE machine $machine"
           if ("$machine" -ne "Amd64") { throw "the add-in must be x64" }
           if (Get-Item $dll -Stream Zone.Identifier -ErrorAction SilentlyContinue) { throw "the downloaded mark was not removed" }
-          if ($n.Version.ToString() -ne "0.3.0.0") { throw "add-in version is $($n.Version)" }
+          if ($n.Version.ToString() -ne "0.3.1.0") { throw "add-in version is $($n.Version)" }
           $text = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($dll))
           foreach ($t in "BIMjaRibbon", "FallbackState", "ID_BIMja_Export") { if (-not $text.Contains($t)) { throw "the installed add-in was built without the BIMja ribbon tab ($t)" } }
           $v = "$bundle\Contents\v23"
           foreach ($f in "BIMjaRibbon.xaml", "en-US\BIMjaRibbon.xaml", "BIMjaConnect_16.ico", "BIMjaExport_32.ico", "Images\BIMjaSend_32.ico", "Images\BIMjaProject_32.ico") { if (-not (Test-Path "$v\$f")) { throw "the ribbon tab's file is not installed: $f" } }
           $note = Get-Content "$env:RUNNER_TEMP\localdata\BIMja\install.json" -Raw | ConvertFrom-Json
-          if ($note.root -ne "$env:RUNNER_TEMP\x\bimja-render" -or $note.version -ne "0.3.0") { throw "install.json is wrong: $($note | ConvertTo-Json -Compress)" }
+          if ($note.root -ne "$env:RUNNER_TEMP\x\bimja-render" -or $note.version -ne "0.3.1") { throw "install.json is wrong: $($note | ConvertTo-Json -Compress)" }
           if (-not (Test-Path (Join-Path $note.root "START-RENDERING-STUDIO.cmd"))) { throw "install.json does not point at the folder with the studio" }
           if (Get-Item "$env:RUNNER_TEMP\x\bimja-render\navisworks\src\Core\BimjaWriter.cs" -Stream Zone.Identifier -ErrorAction SilentlyContinue) { throw "source files still marked" }
       - name: CHECK-NAVISWORKS-ADDIN.cmd reports the install (Navisworks not running here)

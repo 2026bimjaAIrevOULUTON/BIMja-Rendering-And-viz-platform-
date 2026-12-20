@@ -3,8 +3,10 @@
 import * as THREE from "three";
 import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js";
 import { runtime, state, renderer, scene, camera, composer, sun, sky, ground, materialHooks, frameHooks, selection, select, setSun, aim, currentView, listViews, allViews, tickedViews, fitShadow, prepareFinal, resize, dirty, api, agentInfo, controls, openSources, librarySource, modelName, info, esc } from "./render-studio.js";
-import { LIBRARY, LIBRARY_BASE, libraryId, libraryMaterial, resolveModel, RULE_FIELDS, TEXTURES, setEdits, refreshMaterial, appearanceOf, baseOf, setSynced, syncApplies } from "./render-materials.js";
-import { fileMaterialName } from "./material-resolve.js";
+import { LIBRARY, LIBRARY_BASE, libraryId, libraryMaterial, resolveModel, RULE_FIELDS, TEXTURES, setEdits, refreshMaterial, appearanceOf, baseOf, setSynced, syncApplies, setNamedLooks, fileBase, lookOf, swatchOf, editFor } from "./render-materials.js";
+import { fileMaterialName, navLookup } from "./material-resolve.js";
+import { MATERIAL_GROUPS, groupOf, lookForName, isColourName } from "./material-rules.js";
+import { treeKey } from "./model-tree.js";
 import { viewpointCamera } from "./bimja-decode.js";
 import { Mp4Recorder, mp4Support } from "./video-encode.js";
 import { walkTimes, cameraAtTime as cameraAt } from "./walk-path.js";
@@ -23,99 +25,207 @@ export function setWorkspace(mode) {
 for (const b of document.querySelectorAll(".modes [data-mode]")) b.onclick = () => setWorkspace(b.dataset.mode);
 
 // ---------------------------------------------------------------- materials
-state.materials = { auto: true, rules: [], hide: [], only: [], edits: {} };
-const custom = []; const customKey = new Map(); // library materials with a colour change get their own id from 2,000,000
-function register(name, change) { if (!change || !Object.keys(change).length) return libraryId(name); const k = `${name}|${JSON.stringify(change)}`; let id = customKey.get(k);
-  if (id === undefined) { id = 2_000_000 + custom.length; custom.push({ name, change }); customKey.set(k, id); } return id; }
-materialHooks.library = (id) => (id >= 2_000_000 ? (custom[id - 2_000_000] ? libraryMaterial(custom[id - 2_000_000].name, custom[id - 2_000_000].change) : null) : LIBRARY[id - LIBRARY_BASE] ? libraryMaterial(LIBRARY[id - LIBRARY_BASE]) : null);
+state.materials = { auto: true, rules: [], nav: [], hide: [], only: [], edits: {} };
+const custom = []; const customKey = new Map(); // library materials with a change (a rule's colour) or under another name (a material Navisworks assigned) get their own id from 2,000,000
+function register(name, change, label) { const ch = change && Object.keys(change).length ? change : null; if (!ch && !label) return libraryId(name); const k = `${name}|${JSON.stringify(ch || {})}|${label || ""}`; let id = customKey.get(k);
+  if (id === undefined) { id = 2_000_000 + custom.length; custom.push({ name, change: ch || {}, label: label || null }); customKey.set(k, id); } return id; }
+/** The material an assignment from Navisworks is drawn with: the library's look for its name under its Navisworks name, else the colour Navisworks has for it. */
+function navId(name) { const l = lookForName(name); const src = state.materials.synced?.[name]?.base; const own = src ? { color: src.color, opacity: src.opacity ?? 1 } : null;
+  if (l) return register(l.preset, l.keep && own ? own : {}, name); return own ? register("white", { ...own, roughness: 0.7 }, name) : -1; }
+/** The name the material editor knows a material id by. */
+const idName = (id) => (id >= 2_000_000 ? custom[id - 2_000_000]?.label || custom[id - 2_000_000]?.name : LIBRARY[id - LIBRARY_BASE]) || null;
+materialHooks.library = (id) => (id >= 2_000_000 ? (custom[id - 2_000_000] ? libraryMaterial(custom[id - 2_000_000].name, custom[id - 2_000_000].change, custom[id - 2_000_000].label) : null) : LIBRARY[id - LIBRARY_BASE] ? libraryMaterial(LIBRARY[id - LIBRARY_BASE]) : null);
 for (const [k, v] of Object.entries(RULE_FIELDS)) $("ruleField").append(new Option(v, k));
-for (const n of LIBRARY) $("ruleMat").append(new Option(n, n));
-let applying = null; const resolved = new Map(); let usedLibrary = []; // model -> the last resolve; library materials in use
+/** Fill a <select> with the library, grouped like the picker. */
+function libraryOptions(sel, first) { if (first != null) sel.append(new Option(first, "")); for (const g of [...MATERIAL_GROUPS, "Other"]) { const names = LIBRARY.filter((n) => groupOf(n) === g); if (!names.length) continue; const og = document.createElement("optgroup"); og.label = g; for (const n of names) og.append(new Option(n, n)); sel.append(og); } }
+libraryOptions($("ruleMat"));
+let applying = null; const resolved = new Map(); let usedLibrary = [], usedNav = []; let counts = { rule: 0, nav: 0, named: 0, auto: 0, plain: 0 }; // model -> the last resolve; library and Navisworks-assigned materials in use; where the elements got their material from
 /** Re-apply materials and hiding to every open model (detail cells rebuild; the whole-model overview covers the gap). */
 export async function applyMaterials() {
-  if (applying) clearTimeout(applying); await new Promise((r) => { applying = setTimeout(r, 120); }); applying = null; const used = new Set(state.materials.rules.map((r) => r.material));
+  if (applying) clearTimeout(applying); await new Promise((r) => { applying = setTimeout(r, 120); }); applying = null; const used = new Set(state.materials.rules.map((r) => r.material)); const nav = new Set(); const c = { rule: 0, nav: 0, named: 0, auto: 0, plain: 0 };
+  setNamedLooks(state.materials.auto);
   for (const m of [...resolved.keys()]) if (!runtime.models.includes(m)) resolved.delete(m);
-  for (const m of runtime.models) { const els = await runtime.elements(m); const r = resolveModel(m, els, state.materials, register); resolved.set(m, r); for (const p of r.autoPresets) used.add(p);
+  for (const m of runtime.models) { const els = await runtime.elements(m); const r = resolveModel(m, els, state.materials, register, navId); resolved.set(m, r); for (const p of r.autoPresets) used.add(p); for (const p of r.navMaterials) nav.add(p); for (const k of Object.keys(c)) c[k] += r.counts[k];
     runtime.setOverrides(m, { material: r.material, auto: r.auto, keep: r.keep, hidden: r.hidden }); }
-  usedLibrary = [...used]; listMaterials(); dirty(); saveLocal();
+  usedLibrary = [...used]; usedNav = [...nav]; counts = c; listMaterials(); showSelected(); dirty(); saveLocal();
 }
 setEdits(state.materials.edits, dirty);
+const plural = (n, one, many = `${one}s`) => `${n.toLocaleString()} ${n === 1 ? one : many}`;
+/** What the materials on screen come from, in one sentence. */
+function countsText() {
+  const c = counts, total = c.rule + c.nav + c.named + c.auto + c.plain; if (!total) return ""; const bits = [];
+  if (c.named) bits.push(`${c.named.toLocaleString()} by their Navisworks material name`); if (c.auto) bits.push(`${c.auto.toLocaleString()} by what they are`); if (c.nav) bits.push(`${c.nav.toLocaleString()} from the last sync with Navisworks`); if (c.rule) bits.push(`${c.rule.toLocaleString()} set by you`);
+  if (!state.materials.auto) return `Navisworks colours: ${plural(total, "part")} as in Navisworks${c.rule + c.nav ? ` (${[c.nav ? `${c.nav.toLocaleString()} from the last sync` : "", c.rule ? `${c.rule.toLocaleString()} set by you` : ""].filter(Boolean).join(", ")})` : ""}. Press Automatic materials for library materials.`;
+  return `Automatic materials: ${(total - c.plain).toLocaleString()} of ${plural(total, "part")} have a library material${bits.length ? ` (${bits.join(", ")})` : ""}.${c.plain ? ` ${c.plain.toLocaleString()} keep their Navisworks colour: nothing in their name, material or tree branch says what they are. Select them and press Change material.` : ""}`;
+}
 
 // ---- the material editor: every material of the open models, and the library materials in use
 let editing = null; // the material name in the editor
 function materialEntries() {
   const map = new Map(); const edits = state.materials.edits;
-  for (const name of usedLibrary) map.set(name, { name, kind: "library", base: baseOf(name) || { color: "#bfbfbf" } });
-  for (const m of runtime.models) (m.manifest.materials || []).forEach((src, i) => { const name = fileMaterialName(src, i); if (!map.has(name)) map.set(name, { name, kind: "model", base: baseOf(name) || { color: src.color || "#bfbfbf", opacity: src.opacity ?? 1, roughness: src.roughness ?? 0.8, metalness: src.metalness ?? 0 } }); });
+  for (const name of usedNav) map.set(name, { name, kind: "navisworks", base: baseOf(name) || { color: state.materials.synced?.[name]?.base.color || "#bfbfbf" } });
+  for (const name of usedLibrary) if (!map.has(name)) map.set(name, { name, kind: "library", base: baseOf(name) || { color: "#bfbfbf" } });
+  for (const m of runtime.models) (m.manifest.materials || []).forEach((src, i) => { const name = fileMaterialName(src, i); if (!map.has(name)) map.set(name, { name, kind: "model", base: baseOf(name) || fileBase(name, { color: src.color || "#bfbfbf", opacity: src.opacity ?? 1, roughness: src.roughness ?? 0.8, metalness: src.metalness ?? 0, created: Date.parse(m.manifest.created) || 0 }) }); });
   for (const name of Object.keys(edits)) if (!map.has(name)) map.set(name, { name, kind: LIBRARY.includes(name) ? "library" : "model", base: baseOf(name) || { color: "#bfbfbf" } });
-  return [...map.values()];
+  const order = { navisworks: 0, model: 1, library: 2 }; return [...map.values()].sort((a, b) => order[a.kind] - order[b.kind] || (isColourName(a.name) ? 1 : 0) - (isColourName(b.name) ? 1 : 0)); // named materials before plain colours
 }
+const KIND = { navisworks: "Assigned in Navisworks since the export", model: "Materials from the model", library: "Library materials in use" };
 function listMaterials() {
   const box = $("matList"); box.textContent = ""; const f = $("matFilter").value.trim().toLowerCase(); const all = materialEntries(); const edits = state.materials.edits; let group = null;
-  $("matNote").textContent = !runtime.models.length ? "" : state.materials.auto ? `Automatic materials are on: ${usedLibrary.length} library material${usedLibrary.length === 1 ? "" : "s"} in use. Click one to change it everywhere.` : "Showing the colours from Navisworks. Click a material to edit it, or press Auto apply.";
-  $("matAuto").classList.toggle("on", !!state.materials.auto);
+  $("matNote").textContent = !runtime.models.length ? "" : countsText();
+  $("matAuto").classList.toggle("on", !!state.materials.auto); $("matPlain").classList.toggle("on", !state.materials.auto); $("matAuto").setAttribute("aria-pressed", String(!!state.materials.auto)); $("matPlain").setAttribute("aria-pressed", String(!state.materials.auto));
   if (!all.length) { box.innerHTML = "<p class='hint'>Open a model to see its materials.</p>"; return; }
-  for (const x of all) { if (f && !x.name.toLowerCase().includes(f)) continue;
-    if (x.kind !== group) { group = x.kind; const h = document.createElement("small"); h.className = "folder"; h.textContent = group === "library" ? "Library materials in use" : "Materials from the model"; box.append(h); }
-    const a = appearanceOf(x.base, edits[x.name]); const d = document.createElement("div"); d.className = `item${editing === x.name ? " on" : ""}`;
-    d.innerHTML = `<span class="swatch${a.texture !== "none" ? " tex" : ""}" style="background:${esc(a.color)}"></span><span class="grow" title="${esc(x.name)}">${esc(x.name)}</span>${edits[x.name] ? "<small>edited</small>" : a.opacity < 0.95 ? "<small>glass</small>" : ""}`;
+  for (const x of all) { if (f && !x.name.toLowerCase().includes(f) && !String(x.base.look || "").includes(f)) continue;
+    if (x.kind !== group) { group = x.kind; const h = document.createElement("small"); h.className = "folder"; h.textContent = KIND[group]; box.append(h); }
+    const a = appearanceOf(x.base, editFor(edits, x.name, x.base)); const d = document.createElement("div"); d.className = `item${editing === x.name ? " on" : ""}`; const looks = edits[x.name]?.preset || (edits[x.name] ? null : x.base.look);
+    d.innerHTML = `<span class="swatch pic" style="background-image:url(${swatchOf(a, 32)})"></span><span class="grow" title="${esc(x.name)}${looks ? ` (drawn as ${esc(looks)})` : ""}">${esc(x.name)}</span>${edits[x.name] ? "<small>edited</small>" : looks && looks !== x.name ? `<small>${esc(looks)}</small>` : a.opacity < 0.95 ? "<small>glass</small>" : ""}`;
     d.onclick = () => editMaterial(x.name); box.append(d); }
 }
 $("matFilter").oninput = listMaterials;
-for (const n of ["", ...LIBRARY]) $("mePreset").append(new Option(n || "(as it is in the model)", n));
+libraryOptions($("mePreset"), "(as it is in the model)");
 for (const t of ["none", ...TEXTURES, "image"]) $("meTexture").append(new Option(t === "none" ? "No texture" : t === "image" ? "Picture" : t[0].toUpperCase() + t.slice(1), t));
 /** Open a material in the editor. */
 export function editMaterial(name) {
-  editing = name; const base = baseOf(name) || materialEntries().find((x) => x.name === name)?.base || { color: "#bfbfbf" }; const e = state.materials.edits[name]; const a = appearanceOf(base, e);
+  editing = name; const base = baseOf(name) || materialEntries().find((x) => x.name === name)?.base || { color: "#bfbfbf" }; const e = state.materials.edits[name]; const a = appearanceOf(base, editFor(state.materials.edits, name, base));
   $("matEdit").hidden = document.body.dataset.mode !== "materials"; $("meName").textContent = name; $("mePreset").value = e?.preset || ""; $("meColor").value = new THREE.Color(a.color).getHexString().replace(/^/, "#");
+  $("meSwatch").style.backgroundImage = `url(${swatchOf(a, 96)})`; const looks = e?.preset || (e ? null : base.look);
+  $("meLooks").textContent = looks && looks !== name ? `Drawn as the library's "${looks}"${!e && base.keptColour ? " in the model's colour" : ""}. Every part with this material changes with it.` : "Every part drawn with this material changes with it.";
   $("meOpacity").value = a.opacity; $("meOpacityOut").textContent = `${Math.round(a.opacity * 100)}%`; $("meTexture").value = a.texture; $("meTexture").querySelector("option[value=image]").hidden = !a.image;
   $("meTile").value = a.tile || 2; $("meTileOut").textContent = a.texture === "none" ? "" : `${Number(a.tile || 2).toFixed(1)} m`; $("meTile").disabled = a.texture === "none";
-  $("meRough").value = a.roughness; $("meRoughOut").textContent = Number(a.roughness).toFixed(2); $("meMetal").value = a.metalness; $("meMetalOut").textContent = Number(a.metalness).toFixed(2); listMaterials();
+  $("meRough").value = a.roughness; $("meRoughOut").textContent = Number(a.roughness).toFixed(2); $("meMetal").value = a.metalness; $("meMetalOut").textContent = Number(a.metalness).toFixed(2);
+  $("meCoat").value = a.clearcoat; $("meCoatOut").textContent = Number(a.clearcoat).toFixed(2);
+  const said = state.materials.navInfo?.[name] || runtime.models.map((m) => m.manifest.material_info?.[name]).find(Boolean); const rows = said && typeof said === "object" ? Object.entries(said).slice(0, 60) : []; // what Navisworks says about it: from the last sync, else from the export
+  $("meNav").hidden = !rows.length; $("meNavRows").innerHTML = rows.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(typeof v === "object" ? JSON.stringify(v) : v)}</dd>`).join("");
+  listMaterials();
 }
 /** Change the material in the editor: values are merged into its edit (null removes a value); a first edit of one of the model's materials rebuilds the cells once. */
 function changeMaterial(change, { replace = false } = {}) {
-  if (!editing) return; const edits = state.materials.edits; const had = !!edits[editing]; const e = replace ? { ...change } : { ...(edits[editing] || {}), ...change }; for (const k of Object.keys(e)) if (e[k] == null) delete e[k];
+  if (!editing) return; const edits = state.materials.edits; const had = !!edits[editing]; const e = replace ? { ...change } : { ...(editFor(edits, editing, baseOf(editing)) || {}), ...change }; // a first edit starts from what is on screen for (const k of Object.keys(e)) if (e[k] == null) delete e[k];
   if (Object.keys(e).length) edits[editing] = e; else delete edits[editing]; refreshMaterial(editing);
   if (had !== !!edits[editing]) applyMaterials(); else { saveLocal(); } editMaterial(editing);
 }
 $("mePreset").onchange = (e) => changeMaterial(e.target.value ? { preset: e.target.value } : {}, { replace: true });
+$("mePick").onclick = run(async () => { if (!editing) return; const p = await pickMaterial({ title: `Library material for ${editing}`, hint: "Every part drawn with this material gets the look you pick. You can still change its colour, texture and finish afterwards." }); if (p) changeMaterial({ preset: p.name }, { replace: true }); });
 $("meColor").oninput = (e) => changeMaterial({ color: e.target.value });
 $("meOpacity").oninput = (e) => changeMaterial({ opacity: Number(e.target.value) });
 $("meTexture").onchange = (e) => changeMaterial({ texture: e.target.value });
 $("meTile").oninput = (e) => changeMaterial({ tile: Number(e.target.value) });
 $("meRough").oninput = (e) => changeMaterial({ roughness: Number(e.target.value) });
 $("meMetal").oninput = (e) => changeMaterial({ metalness: Number(e.target.value) });
+$("meCoat").oninput = (e) => changeMaterial({ clearcoat: Number(e.target.value) });
 $("meReset").onclick = () => changeMaterial({}, { replace: true });
 $("meImage").onchange = run(async (e) => { const f = e.target.files[0]; e.target.value = ""; if (!f || !editing) return; const bmp = await createImageBitmap(f); const k = Math.min(1, 1024 / Math.max(bmp.width, bmp.height));
   const c = document.createElement("canvas"); c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k); c.getContext("2d").drawImage(bmp, 0, 0, c.width, c.height);
   changeMaterial({ image: c.toDataURL("image/jpeg", 0.85), texture: "image", color: "#ffffff", tile: state.materials.edits[editing]?.tile || 2 }); });
-$("meSelect").onclick = run(async () => { if (!editing) return; const id = libraryId(editing);
+$("meSelect").onclick = run(async () => { if (!editing) return;
   for (const m of runtime.models) { const els = await runtime.elements(m); const r = resolved.get(m); const list = [];
-    for (let e = 0; e < els.length; e++) { const el = els[e]; if (!el) continue; if (el.material === editing || (id >= 0 && r && r.material[e] < 0 && r.auto[e] === id)) list.push(e); }
-    if (list.length) { await select(m, list, { label: `Material: ${editing}`, from: "material" }); info(`${list.length.toLocaleString()} elements use ${editing}${runtime.models.length > 1 ? ` in ${modelName(m)}` : ""}.`); return; } }
+    for (let e = 0; e < els.length; e++) { const el = els[e]; if (!el) continue; if (drawnWith(m, e, el) === editing) list.push(e); }
+    if (list.length) { await select(m, list, { label: `Material: ${editing}`, from: "material", material: editing }); info(`${list.length.toLocaleString()} elements use ${editing}${runtime.models.length > 1 ? ` in ${modelName(m)}` : ""}.`); return; } }
   info("This export does not say which elements use that colour. Export again with the current add-in to get material names."); });
-$("matAuto").onclick = () => { state.materials.auto = true; $("autoMat").checked = true; applyMaterials(); info("Automatic materials applied: each part gets a material by what it is and by its Navisworks material name."); };
-$("matPlain").onclick = () => { state.materials.auto = false; $("autoMat").checked = false; applyMaterials(); info("Showing the colours from Navisworks. Your own edits and rules are kept."); };
+$("matAuto").onclick = run(async () => { state.materials.auto = true; $("autoMat").checked = true; await applyMaterials(); info(countsText()); });
+$("matPlain").onclick = run(async () => { state.materials.auto = false; $("autoMat").checked = false; await applyMaterials(); info("Showing the colours from Navisworks. Your own edits and changes are kept."); });
 $("autoMat").onchange = (e) => { state.materials.auto = e.target.checked; applyMaterials(); };
-/** Read the materials as they are now in the open Navisworks model (through the add-in) and use them as the starting point of the model's materials. */
-$("matSync").onclick = run(async () => {
-  info("Asking Navisworks for its materials..."); const r = await (await api("/render-studio/navisworks-materials")).json(); let n = 0, known = 0;
+
+// ---- Sync from Navisworks: the materials as they are now in the open Navisworks model (through the add-in)
+/**
+ * Read Navisworks' materials and use them here: a colour that changed there since the export is taken over, and an Autodesk
+ * material assigned to a branch or an item since the export is drawn here under its Navisworks name, with the library's look
+ * when the name says what it is. Navisworks reads what is selected there, else what was exported, else the whole model.
+ * quiet: after Send / Update (no message unless something changed; no error when Navisworks is not connected).
+ */
+export async function syncFromNavisworks({ quiet = false } = {}) {
+  if (!quiet) info("Asking Navisworks for its materials..."); let r;
+  try { r = await (await api("/render-studio/navisworks-materials?scope=auto")).json(); } catch (e) { if (quiet) return null; throw e; }
+  let n = 0, known = 0; const at = Date.now();
   // the open models' materials by name, as exported (read from the files, so it does not matter which cells have streamed in yet)
   const mine = new Map(); for (const m of runtime.models) (m.manifest.materials || []).forEach((src, i) => { const name = fileMaterialName(src, i); if (!mine.has(name)) mine.set(name, []); mine.get(name).push({ color: src.color || "#bfbfbf", opacity: src.opacity ?? 1, created: Date.parse(m.manifest.created) || 0 }); });
-  const S = { ...(state.materials.synced || {}) }; const shown = (name, b) => (syncApplies(S[name], b) ? { ...S[name].base, created: b.created } : b); // what is on screen now
+  const S = { ...(state.materials.synced || {}) }; const info2 = { ...(state.materials.navInfo || {}) };
   // a material of this model is changed only when Navisworks no longer has its colour under that name (it was changed there since the export)
-  for (const m of r.materials || []) { const list = mine.get(m.name); if (!list) continue; known++; const base = { color: m.color, opacity: m.opacity ?? 1 }; const now = [...(m.colours?.length ? m.colours : []).map((v) => ({ color: v.color, opacity: v.opacity ?? 1 })), base];
-    const next = { base, now, at: Date.now() }; if (list.some((b) => syncApplies(next, shown(m.name, b)))) n++; S[m.name] = next; }
-  state.materials.synced = S; setSynced(S);
-  listMaterials(); dirty(); const read = (r.materials || []).length;
-  info(!read ? "Navisworks has no named materials in this model." : !known ? `Navisworks sent ${read} materials, none with a name this model uses. Export again with Export BIMja so the names line up.` : n ? `Synced from Navisworks: ${n} material${n === 1 ? "" : "s"} changed there since the export and updated here (${read} read). Your own edits stay on top.${state.materials.auto ? " Parts with an automatic material keep it: press Navisworks colours to see the model's own." : ""}` : `In sync: the ${known} materials of this model match Navisworks (${read} read).`);
-  if (r.partial) info(`${r.note || "Navisworks stopped reading early."}`);
-});
-// the selected element's material (from a click in the view): one press opens it in the editor
-let selectedMaterial = null;
-document.addEventListener("bimja:selected", (e) => { const d = e.detail; lastSelected = d; selectedMaterial = d?.material || (d?.elements?.length === 1 ? d.record?.material : null) || null; $("selEditMat").hidden = !selectedMaterial; if (selectedMaterial) $("selEditMat").textContent = `Edit its material: ${selectedMaterial}`; });
+  for (const m of r.materials || []) { if (!m?.name) continue; const base = { color: m.color, opacity: m.opacity ?? 1 }; const now = [...(m.colours?.length ? m.colours : []).map((v) => ({ color: v.color, opacity: v.opacity ?? 1 })), base]; const next = { base, now, at };
+    if (m.info && typeof m.info === "object" && Object.keys(m.info).length) info2[m.name] = m.info; // the rows of Navisworks' Autodesk Material tab: { property: value }
+    const list = mine.get(m.name); if (list) { known++; if (list.some((b) => syncApplies(next, b))) n++; } S[m.name] = next; }
+  // the Autodesk materials on branches and items: kept where a part of an open model has another material in its file
+  const rows = (r.assignments || []).filter((a) => a && typeof a.tree === "string" && a.material).map((a) => ({ tree: a.tree, ...(a.item != null ? { item: String(a.item) } : {}), material: String(a.material), at }));
+  const keyOf = (a) => `${a.tree.toLowerCase()}\u0001${a.item != null ? a.item.toLowerCase() : "\u0002"}`; const hit = new Map(); let parts = 0;
+  for (const m of runtime.models) { const look = navLookup(rows, { manifest: {} }); if (!look) break; const els = await runtime.elements(m); for (const el of els) { if (!el) continue; const a = look(el); if (a && a.material !== el.material) { hit.set(keyOf(a), a); parts++; } } }
+  const whole = r.scope !== "selection" && !r.partial && !r.assignments_truncated; const old = whole ? [] : (state.materials.nav || []).filter((a) => !rows.some((b) => keyOf(a) === keyOf(b))); // a full read replaces what was known; a read of the selection replaces those branches only
+  const before = (state.materials.nav || []).length; state.materials.nav = [...old, ...hit.values()]; state.materials.synced = S; state.materials.navInfo = info2; setSynced(S);
+  const assigned = [...new Set([...hit.values()].map((a) => a.material))]; if (hit.size || before) await applyMaterials(); else { listMaterials(); dirty(); saveLocal(); }
+  const read = (r.materials || []).length; const where = r.scope_note ? `, from ${r.scope_note}` : ""; const tail = r.partial ? ` ${r.note || "Navisworks stopped reading early: select less there and sync again."}` : "";
+  if (quiet && !n && !hit.size) return r;
+  const got = hit.size ? ` ${plural(parts, "part")} got ${assigned.length === 1 ? `the material ${assigned[0]}` : `${assigned.length} materials`} assigned in Navisworks since the export${assigned.length > 1 ? ` (${assigned.slice(0, 4).join(", ")}${assigned.length > 4 ? "..." : ""})` : ""}.` : "";
+  info(!read ? `Navisworks has no materials on these items${r.scope_note ? ` (${r.scope_note})` : ""}.${tail}`
+    : n ? `Synced from Navisworks: ${n} material${n === 1 ? "" : "s"} changed there since the export and updated here (${read} read${where}).${got} Your own edits stay on top.${state.materials.auto && !hit.size ? " Materials with a telling name keep the library's look: press Navisworks colours to see the model's own." : ""}${tail}`
+    : hit.size ? `Synced from Navisworks:${got} ${plural(read, "material")} read${where}.${tail}`
+    : known ? `In sync: the ${plural(known, "material")} of this model that Navisworks read ${known === 1 ? "matches" : "match"} (${read} read${where}).${r.autodesk_material_nodes === 0 ? " Navisworks reports no Autodesk materials on these items: they carry colours only." : ""}${tail}`
+    : `Navisworks sent ${plural(read, "material")}${where}, none with a name this model uses. Press Send / Update in Navisworks so the names line up.${tail}`);
+  return r;
+}
+$("matSync").onclick = run(() => syncFromNavisworks());
+
+// ---- the library picker: every library material as a picture, by group, with a search
+let pickDone = null; let pickGroup = "All";
+/** Let the person pick a library material. scope: { selection: text, material: text } adds the choice between the selection only and every part with the material. Resolves { name, scope } or null. */
+export function pickMaterial({ title = "Material library", hint = "", scope = null } = {}) {
+  const dlg = $("matPick"); if (pickDone) pickDone(null); $("mpTitle").textContent = title; $("mpFor").textContent = hint; $("mpScopeRow").hidden = !scope;
+  if (scope) { $("mpScopeSel").textContent = scope.selection; $("mpScopeMat").textContent = scope.material; dlg.querySelector("input[name=mpScope][value=selection]").checked = true; }
+  $("mpFind").value = ""; drawPicker(); dlg.showModal(); $("mpFind").focus();
+  return new Promise((done) => { pickDone = (v) => { pickDone = null; if (dlg.open) dlg.close(); done(v); }; });
+}
+let pickJob = 0;
+function drawPicker() {
+  const f = $("mpFind").value.trim().toLowerCase(); const chips = $("mpGroups"); chips.textContent = "";
+  for (const g of ["All", ...MATERIAL_GROUPS]) { const b = document.createElement("button"); b.type = "button"; b.className = `chip${g === pickGroup ? " on" : ""}`; b.textContent = g; b.onclick = () => { pickGroup = g; drawPicker(); }; chips.append(b); }
+  const grid = $("mpGrid"); grid.textContent = ""; const names = LIBRARY.filter((n) => (f ? n.includes(f) || groupOf(n).toLowerCase().includes(f) : pickGroup === "All" || groupOf(n) === pickGroup));
+  const order = new Map(MATERIAL_GROUPS.map((g, i) => [g, i])); names.sort((a, b) => (order.get(groupOf(a)) ?? 99) - (order.get(groupOf(b)) ?? 99));
+  if (!names.length) { grid.innerHTML = "<p class='hint'>No library material has that name. Pick the nearest one, then change its colour and finish in the material editor.</p>"; return; }
+  const cards = names.map((n) => { const b = document.createElement("button"); b.type = "button"; b.className = "mp-card"; b.dataset.name = n; b.title = `${n} (${groupOf(n)})`; b.innerHTML = `<span class="mp-pic"></span><span class="mp-name">${esc(n)}</span>`;
+    b.onclick = () => pickDone?.({ name: n, scope: $("mpScopeRow").hidden ? null : $("matPick").querySelector("input[name=mpScope]:checked").value }); grid.append(b); return b; });
+  const job = ++pickJob; let k = 0; const step = () => { if (job !== pickJob) return; const until = performance.now() + 12; while (k < cards.length && performance.now() < until) { cards[k].firstChild.style.backgroundImage = `url(${swatchOf(lookOf(cards[k].dataset.name), 96)})`; k++; } if (k < cards.length) setTimeout(step, 0); }; step(); // the pictures are drawn a few at a time, so the dialog opens at once
+}
+$("mpFind").oninput = drawPicker; $("mpClose").onclick = () => pickDone?.(null); $("matPick").addEventListener("close", () => pickDone?.(null));
+$("matLibrary").onclick = run(async () => { const d = lastSelected; if (d?.elements?.length) { await changeSelected(); return; } const p = await pickMaterial({ hint: "Nothing is selected: this only shows the library. Select a part in the view or a branch in the model tree first, then press Change material." }); if (p) info(`Select a part or a branch first, then press Change material to give it ${p.name}.`); });
+
+// ---- the selection: change its material (a library material for just this part or branch) or edit the material it is drawn with
+let lastSelected = null; let selectedMaterial = null;
+/** The name of the material an element is drawn with, as the material editor lists it (or null when the file does not say). */
+function drawnWith(model, e, rec) {
+  const r = resolved.get(model); const M = state.materials; if (r && r.material[e] >= 0) return idName(r.material[e]);
+  if (typeof rec?.material === "string" && (M.edits[rec.material] || (M.auto && lookForName(rec.material)))) return rec.material;
+  if (r && r.auto[e] >= 0) return idName(r.auto[e]); return typeof rec?.material === "string" && rec.material ? rec.material : null;
+}
+const modelKey = (m) => m.manifest.batch?.name || m.name;
+/** The selection as a material rule's match: one element by its id (or its place in the tree), a tree branch, a whole model; null when it is neither. */
+function selectionMatch(d) {
+  if (!d?.model || !d.elements?.length || d.from === "material") return null; const model = modelKey(d.model);
+  if (d.elements.length === 1) { const r = d.record || {}; if (r.id != null && r.id !== "") return { field: "id", text: String(r.id), model }; const k = treeKey(r); return k ? { field: "tree", text: k, item: String(r.name ?? ""), model } : null; }
+  if (d.branch != null) return d.branch ? { field: "tree", text: d.branch, model } : { field: "all", text: "*", model };
+  return null;
+}
+const sameMatch = (a, b) => a.field === b.field && a.text === b.text && (a.model || "") === (b.model || "") && (a.item ?? null) === (b.item ?? null);
+function showSelected() {
+  const d = lastSelected; const has = !!d?.elements?.length; selectedMaterial = null;
+  if (has) { const r = resolved.get(d.model); const ruled = d.elements.length === 1 && r && r.material[d.element] >= 0 ? idName(r.material[d.element]) : null; // a change of yours or an assignment from Navisworks; else the material the click hit; else what the file says
+    selectedMaterial = d.from === "material" ? d.material : d.elements.length === 1 ? ruled || d.under || drawnWith(d.model, d.element, d.record) || null : null; }
+  const match = has ? selectionMatch(d) : null; const mine = match ? state.materials.rules.findLast?.((r) => sameMatch(r, match)) : null;
+  $("selChange").disabled = !has; $("selEditMat").disabled = !selectedMaterial; $("selEditMat").textContent = selectedMaterial ? `Edit material: ${selectedMaterial}` : "Edit material"; $("selReset").hidden = !mine;
+  $("selMat").textContent = !has ? "Select a part in the view or a branch in the model tree, then change or edit its material." : mine ? `You gave this ${d.elements.length === 1 ? "part" : "branch"} the material ${mine.material}.` : selectedMaterial ? `Drawn with ${selectedMaterial}.` : d.elements.length > 1 ? `${d.elements.length.toLocaleString()} parts selected: Change material gives them all one material.` : "";
+}
+document.addEventListener("bimja:selected", (e) => { const d = (lastSelected = e.detail);
+  if (d?.elements?.length === 1) { const r = resolved.get(d.model); d.under = r && r.material[d.element] >= 0 && idName(r.material[d.element]) === d.material ? null : d.material; } // the material under a change of yours is not what the click hit
+  showSelected(); });
+/** Change material: pick from the library for what is selected. */
+async function changeSelected() {
+  const d = lastSelected; if (!d?.elements?.length) { info("Select a part in the view or a branch in the model tree first."); return; } setWorkspace("materials");
+  const match = selectionMatch(d); const mat = selectedMaterial; const count = d.elements.length; const what = count === 1 ? `Only this part (${d.record?.name || "the selected element"})` : `Only these ${count.toLocaleString()} parts${d.branch ? ` (${d.branch.split(" / ").pop()})` : ""}`;
+  const p = await pickMaterial({ title: "Change material", hint: match ? "" : `Every part drawn with ${mat} gets the look you pick.`, scope: match && mat ? { selection: what, material: `Every part drawn with ${mat}` } : null }); if (!p) return;
+  if (!match || p.scope === "material") { if (!mat) { info("This selection has no single material to change. Select one part, or a branch in the model tree."); return; } editing = mat; changeMaterial({ preset: p.name }, { replace: true }); info(`${mat} now looks like ${p.name}, on every part drawn with it.`); return; }
+  const M = state.materials; M.rules = M.rules.filter((r) => !sameMatch(r, match)); M.rules.push({ ...match, material: p.name }); listRules(); await applyMaterials();
+  info(`${count === 1 ? "This part" : `${count.toLocaleString()} parts`} now ${count === 1 ? "has" : "have"} the material ${p.name}. Press Edit material to fine-tune it, or Undo change to go back.`);
+}
+$("selChange").onclick = run(changeSelected);
 $("selEditMat").onclick = () => { if (selectedMaterial) { setWorkspace("materials"); editMaterial(selectedMaterial); $("matEdit").scrollIntoView({ block: "nearest" }); } };
-let lastSelected = null;
+$("selReset").onclick = run(async () => { const match = selectionMatch(lastSelected); if (!match) return; const M = state.materials; M.rules = M.rules.filter((r) => !sameMatch(r, match)); listRules(); await applyMaterials(); info("The material change on this selection was removed."); });
 
 // ---- rules (advanced): pick elements by a field, give them a library material or hide them
 function listRules() {
@@ -284,7 +394,7 @@ const fileName = () => (runtime.models.length ? `${($("title").textContent || "i
 const FORMAT = "bimja-studio-scene";
 export function sceneState() { return { format: FORMAT, version: 2, files: runtime.models.map((m) => ({ name: m.name, size: m.source.size, batch: m.manifest.batch, ...(m.source.library ? { library: m.source.library } : {}) })), workspace: state.workspace, camera: currentView(), sun: state.sun, light: state.light, materials: state.materials, views: state.views, walks: state.walks.map(({ name, keys }) => ({ name, keys })) }; }
 export function useScene(s) {
-  if (s.format !== FORMAT) throw new Error("not a studio project"); Object.assign(state.sun, s.sun || {}); const M = { auto: true, rules: [], hide: [], only: [], edits: {}, ...(s.materials || {}) }; for (const k of Object.keys(state.materials)) delete state.materials[k]; Object.assign(state.materials, M); setEdits(state.materials.edits, dirty); setSynced(state.materials.synced);
+  if (s.format !== FORMAT) throw new Error("not a studio project"); Object.assign(state.sun, s.sun || {}); const M = { auto: true, rules: [], nav: [], hide: [], only: [], edits: {}, ...(s.materials || {}) }; for (const k of Object.keys(state.materials)) delete state.materials[k]; Object.assign(state.materials, M); setEdits(state.materials.edits, dirty); setSynced(state.materials.synced);
   state.views = s.views || []; state.walks = s.walks || []; walkSel = state.walks.length - 1; editing = null; $("matEdit").hidden = true;
   $("autoMat").checked = state.materials.auto; $("time").value = state.sun.hour; $("day").value = state.sun.day; $("lat").value = state.sun.lat; $("north").value = state.sun.north;
   setLight(s.light || {}); listRules(); listWalks(); listViews(); if (s.camera) aim(s.camera); showFov(); applyMaterials();
@@ -328,4 +438,4 @@ listRules(); listWalks(); listMaterials();
   if (project) (async () => { let sources = []; const want = (q.get("open") || "").split(",").filter(Boolean);
     if (want.length) { try { const lib = (await (await api("/bimja")).json()).files; const seen = new Set(); sources = lib.filter((f) => (want.includes(f.id) || want.includes(f.name)) && !seen.has(f.name) && seen.add(f.name)).map((f) => librarySource(f.id, f.name, f.size)); } catch { /* no Library: the saved project still opens */ } }
     await openProjectOr(project, sources); })().catch((e) => info(e.message)); }
-window.bimjaRender = { renderStill, renderVideo, cameraAtTime, applyMaterials, setLight, useScene, sceneState, openProject, setWorkspace, editMaterial, state };
+window.bimjaRender = { renderStill, renderVideo, cameraAtTime, applyMaterials, setLight, useScene, sceneState, openProject, setWorkspace, editMaterial, pickMaterial, syncFromNavisworks, state };

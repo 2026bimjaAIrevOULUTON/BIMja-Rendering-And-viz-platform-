@@ -132,7 +132,8 @@ namespace BIMja.NavisworksBridge.Navisworks
                 case "GET /api/materials": // the materials as they are now, for the studio's "Sync from Navisworks" (read only)
                     {
                         var scope = QueryValue(r, "scope"); var secs = double.TryParse(QueryValue(r, "max_seconds"), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var ms) ? Math.Max(1, Math.Min(600, ms)) : 25;
-                        if (scope != null && scope != "all" && scope != "selection") throw new BridgeException(400, "scope must be all or selection");
+                        if (scope == "auto" || scope == "") scope = null;
+                        if (scope != null && scope != "all" && scope != "selection" && scope != "export") throw new BridgeException(400, "scope must be selection, export or all");
                         return OnMain(() => Exporter.Materials(scope, secs));
                     }
                 case "GET /api/site": return OnMain(Site.Facts); // read only: levels, floors, doors, stairs for walkthrough planning (Navisworks/Site.cs)

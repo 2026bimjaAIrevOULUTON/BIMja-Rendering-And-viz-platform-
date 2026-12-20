@@ -4,7 +4,7 @@
 
 1. In Navisworks, select what to render (the whole model: click in the scene, Ctrl+A; or pick models in the Selection Tree).
 2. **BIMja tab > Export BIMja**.
-   - **Yes**: one file per loaded model (each NWC, NWD or DWG under the root): batches. Use this for big federated models;
+   - **Yes**: one file per model file (each loaded NWC, NWD or DWG; inside a federated NWD, each NWC): batches. Use this for big federated models;
      each batch exports and opens on its own, and together they line up in place.
    - **No**: one file for the whole selection.
 3. Pick the folder (default `Documents\BIMja\navisworks-exports`). A dated folder is made inside it, with the files and a

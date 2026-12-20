@@ -119,6 +119,36 @@ namespace BIMja.NavisworksBridge.Core
             }
         }
 
+        /// <summary>Remember each exported batch of a document (its name, signature and file), so "Send / Update" can leave
+        /// out the ones that did not change. Parts with the same name are replaced; the others stay.</summary>
+        public static void SetParts(string path, string documentKey, IEnumerable<KnownPart> parts)
+        {
+            lock (Gate)
+            {
+                var o = Load(path); var all = Section(o, "parts"); var mine = Section(all, documentKey);
+                foreach (var p in parts) if (!string.IsNullOrEmpty(p?.Name)) mine[p.Name] = new Dictionary<string, object> { ["signature"] = p.Signature, ["file"] = p.File, ["at"] = DateTime.UtcNow.ToString("o") };
+                if (all.Count > 60) foreach (var k in all.Keys.Where(k => k != documentKey).Take(all.Count - 60).ToList()) all.Remove(k);
+                Save(path, o);
+            }
+        }
+
+        /// <summary>The batches exported from a document whose .bimja file still exists, by name.</summary>
+        public static Dictionary<string, KnownPart> Parts(string path, string documentKey)
+        {
+            lock (Gate)
+            {
+                var r = new Dictionary<string, KnownPart>(StringComparer.Ordinal); var all = Section(Load(path), "parts");
+                if (!(all.TryGetValue(documentKey, out var v) && v is IDictionary<string, object> mine)) return r;
+                foreach (var kv in mine)
+                {
+                    if (!(kv.Value is IDictionary<string, object> e)) continue;
+                    var file = Json.GetString(e, "file"); var sig = Json.GetString(e, "signature");
+                    if (!string.IsNullOrEmpty(file) && !string.IsNullOrEmpty(sig) && File.Exists(file)) r[kv.Key] = new KnownPart { Name = kv.Key, Signature = sig, File = file };
+                }
+                return r;
+            }
+        }
+
         public static void AddRecent(string path, string projectFile)
         {
             lock (Gate)

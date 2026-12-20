@@ -45,6 +45,38 @@ static class AppTests
         File.Delete(bad); Check(AppState.Recent(state).Count == 1, "a deleted project leaves the recent list");
         File.WriteAllText(state, "{ broken"); Check(AppState.LastExport(state, "x") == null, "a broken state file is ignored");
 
+        // ---- Send / Update: what changed since the last export
+        ExportSignature Sig(params string[] ids) { var g = new ExportSignature().Add("bimja").Add("0.3.1").Add("models").Add("light").Add(0.05); foreach (var id in ids) g.AddItem(id, 0.5, 0.5, 0.5, 0); return g; }
+        var s1 = Sig("a", "b", "c").Value;
+        Check(s1 == Sig("a", "b", "c").Value && s1.StartsWith("v1:3:"), "the same items give the same signature: " + s1);
+        Check(s1 != Sig("a", "b").Value && s1 != Sig("a", "c", "b").Value && s1 != Sig("a", "b", "d").Value, "another item, order or count changes the signature");
+        Check(new ExportSignature().AddItem("a", 0.5, 0.5, 0.5, 0).Value != new ExportSignature().AddItem("a", 0.5, 0.5, 0.6, 0).Value && new ExportSignature().AddItem("a", 0.5, 0.5, 0.5, 0).Value != new ExportSignature().AddItem("a", 0.5, 0.5, 0.5, 0.3).Value, "a colour or transparency change changes the signature");
+        Check(new ExportSignature().Add("ab").Add("c").Value != new ExportSignature().Add("a").Add("bc").Value && new ExportSignature().Add((string)null).Value != new ExportSignature().Add("").Value, "values do not run into each other");
+        Check(new ExportSignature().Add(1.0000001).Value == new ExportSignature().Add(1.0).Value && new ExportSignature().Add(1.001).Value != new ExportSignature().Add(1.0).Value, "noise below a micro-unit is ignored");
+        var state2 = Path.Combine(root, "state2", "navisworks-app.json");
+        Check(AppState.Parts(state2, "C:\\m\\tower.nwd").Count == 0, "no parts remembered at first");
+        AppState.SetParts(state2, "C:\\m\\tower.nwd", new[] { new KnownPart { Name = "ARC.nwc", Signature = "v1:3:aa", File = a }, new KnownPart { Name = "STR.nwc", Signature = "v1:9:bb", File = b }, new KnownPart { Name = "MEP.nwc", Signature = "v1:1:cc", File = Path.Combine(root, "gone.bimja") } });
+        AppState.SetParts(state2, "C:\\m\\tower.nwd", new[] { new KnownPart { Name = "STR.nwc", Signature = "v1:9:dd", File = b } });
+        AppState.SetParts(state2, "untitled:Other", new[] { new KnownPart { Name = "ARC.nwc", Signature = "v1:1:zz", File = a } });
+        var parts = AppState.Parts(state2, "C:\\m\\tower.nwd");
+        Check(parts.Count == 2 && parts["ARC.nwc"].Signature == "v1:3:aa" && parts["STR.nwc"].Signature == "v1:9:dd" && parts["STR.nwc"].File == b, "parts per document: the newer one replaces, the others stay, a file that is gone is left out");
+        Check(AppState.Parts(state2, "untitled:Other")["ARC.nwc"].Signature == "v1:1:zz", "a second document keeps its own parts");
+        AppState.SetLastExport(state2, "C:\\m\\tower.nwd", root, new[] { a }, "models");
+        Check(AppState.Parts(state2, "C:\\m\\tower.nwd").Count == 2 && AppState.LastExport(state2, "C:\\m\\tower.nwd").Value.files.Count == 1, "parts and the last export live side by side");
+
+        // ---- material assignments for the studio's sync
+        var asg = new MaterialAssignments();
+        for (int k = 0; k < 5; k++) asg.Add(new[] { "Site.nwd", "Roads.nwc", "Carriageway" }, null, "Asphalt - Wet");
+        asg.Add(new[] { "Site.nwd", "Roads.nwc" }, "Kerb 1", "Concrete - Cast"); asg.Add(new[] { "Site.nwd", "Roads.nwc" }, "Kerb 2", "Concrete - Cast"); asg.Add(new[] { "Site.nwd" }, null, " ");
+        var rows = asg.ToJson(10, out var cut).Cast<Dictionary<string, object>>().ToList();
+        Check(asg.Count == 3 && !cut && rows.Count == 3 && (string)rows[0]["tree"] == "Site.nwd / Roads.nwc / Carriageway" && (string)rows[0]["material"] == "Asphalt - Wet" && (long)rows[0]["items"] == 5 && !rows[0].ContainsKey("item"), "a branch with a material: " + Json.Write(rows[0]));
+        Check((string)rows[1]["tree"] == "Site.nwd / Roads.nwc" && (string)rows[1]["item"] == "Kerb 1" && (string)rows[2]["item"] == "Kerb 2", "single items keep their name next to their branch");
+        Check(asg.ToJson(2, out cut).Count == 2 && cut, "a long list is cut and says so");
+        var named = new MaterialList(); named.Add("Asphalt - Wet", 0.2, 0.2, 0.2, 1);
+        named.Describe("Asphalt - Wet", new Dictionary<string, object> { ["Category"] = "Sitework" }); named.Describe("Asphalt - Wet", new Dictionary<string, object> { ["Category"] = "Other" }); named.Describe("None", new Dictionary<string, object>());
+        var first = (Dictionary<string, object>)named.ToJson()[0];
+        Check(named.Described("Asphalt - Wet") && !named.Described("None") && first["info"] is Dictionary<string, object> inf && (string)inf["Category"] == "Sitework" && named.InfoJson().Count == 1, "what Navisworks says about a material travels with it (first one kept)");
+
         // ---- the studio on this PC
         var sf = Path.Combine(root, "studio.json");
         Check(StudioLink.Read(sf) == null, "no studio file, no studio");

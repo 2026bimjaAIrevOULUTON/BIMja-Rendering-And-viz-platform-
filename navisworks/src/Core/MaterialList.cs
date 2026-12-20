@@ -12,6 +12,7 @@ namespace BIMja.NavisworksBridge.Core
     {
         sealed class Variant { public string Color; public double Opacity; public long Count; }
         readonly Dictionary<string, Dictionary<string, Variant>> _byName = new Dictionary<string, Dictionary<string, Variant>>(StringComparer.Ordinal);
+        readonly Dictionary<string, Dictionary<string, object>> _info = new Dictionary<string, Dictionary<string, object>>(StringComparer.Ordinal);
         public long Items { get; private set; }
         public long Unnamed { get; private set; }
 
@@ -31,6 +32,11 @@ namespace BIMja.NavisworksBridge.Core
 
         public int Count => _byName.Count;
 
+        /// <summary>What Navisworks says about a material (the rows of its Autodesk Material tab: category, colour, image...). The first one given for a name is kept.</summary>
+        public void Describe(string name, Dictionary<string, object> info) { if (!string.IsNullOrWhiteSpace(name) && info != null && info.Count > 0 && !_info.ContainsKey(name)) _info[name] = info; }
+        public bool Described(string name) => name != null && _info.ContainsKey(name);
+        public Dictionary<string, object> InfoJson() { var o = new Dictionary<string, object>(); foreach (var kv in _info) o[kv.Key] = kv.Value; return o; }
+
         /// <summary>[{ name, color, opacity, items, colours: [{ color, opacity, items }] }], most used first. color and opacity are the most common variant.</summary>
         public List<object> ToJson(int maxVariants = 12)
         {
@@ -38,10 +44,15 @@ namespace BIMja.NavisworksBridge.Core
             {
                 var vs = kv.Value.Values.OrderByDescending(v => v.Count).ToList();
                 return new { name = kv.Key, top = vs[0], total = vs.Sum(v => v.Count), vs };
-            }).OrderByDescending(m => m.total).ThenBy(m => m.name, StringComparer.Ordinal).Select(m => (object)new Dictionary<string, object>
+            }).OrderByDescending(m => m.total).ThenBy(m => m.name, StringComparer.Ordinal).Select(m =>
             {
-                ["name"] = m.name, ["color"] = m.top.Color, ["opacity"] = m.top.Opacity, ["items"] = m.total,
-                ["colours"] = m.vs.Take(maxVariants).Select(v => (object)new Dictionary<string, object> { ["color"] = v.Color, ["opacity"] = v.Opacity, ["items"] = v.Count }).ToList(),
+                var d = new Dictionary<string, object>
+                {
+                    ["name"] = m.name, ["color"] = m.top.Color, ["opacity"] = m.top.Opacity, ["items"] = m.total,
+                    ["colours"] = m.vs.Take(maxVariants).Select(v => (object)new Dictionary<string, object> { ["color"] = v.Color, ["opacity"] = v.Opacity, ["items"] = v.Count }).ToList(),
+                };
+                if (_info.TryGetValue(m.name, out var info)) d["info"] = info;
+                return (object)d;
             }).ToList();
         }
     }

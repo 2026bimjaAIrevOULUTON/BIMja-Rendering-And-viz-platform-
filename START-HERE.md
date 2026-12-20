@@ -58,16 +58,20 @@ download Microsoft's C# compiler package (Microsoft.Net.Compilers.Toolset, about
 
 6. **Open and render.** In the studio: **Library** (top bar) lists your exports: tick one and **Open**, then tick the
    next and **Add to scene**, one model at a time. (Or the **Open** and **Add model** buttons, to pick files in
-   Explorer.) Then **Materials** (auto apply, edit any material), **Photo** (JPG or PNG images) and **Video** (stops
+   Explorer.) Then **Materials** (automatic materials, a library of 150 materials, change or edit the material of
+   what you select), **Photo** (JPG or PNG images) and **Video** (stops
    along a strip, rendered as an MP4). Outputs go to the `renders` folder here. The studio's own guide: [docs/RENDER-STUDIO.md](docs/RENDER-STUDIO.md).
 
 The other buttons on the **BIMja** tab:
 
 - **Connect** opens the studio for you (it starts `START-RENDERING-STUDIO.cmd` when the studio is not running) and
   links Navisworks to it. In the studio, **Materials > Sync from Navisworks** then reads the model's materials as
-  they are in Navisworks now.
-- **Send / Update** exports again with the same choices and updates the open studio page: models with the same name
-  are replaced, materials, light, views and videos set in the studio are kept.
+  they are in Navisworks now (what is selected in Navisworks, else what was exported): the Autodesk materials you
+  assigned there come across by name.
+- **Send / Update** looks again at what the studio already has from this model, plus what is selected now, and
+  sends only the model files that are new or changed (also a changed material). Unchanged files are not exported
+  again, so it is quick. Models with the same name are replaced in the studio; materials, light, views and videos
+  set there are kept. It never sends the whole model without asking.
 - **Project** saves the Navisworks file, the export and the studio setup together as one `.BIMjaApp` file, and opens
   one again: Navisworks opens the model and the studio opens in the browser with the same scene.
 
