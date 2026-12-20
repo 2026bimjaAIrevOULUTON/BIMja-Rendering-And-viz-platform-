@@ -24,19 +24,21 @@ const stats = w.save(join(projects, "hall", "hall.bimja"), { cell_triangles: 600
 const agent = createAgent({ port: 0, projectsRoot: projects, outRoot: join(tmp, "renders") }); const link = await agent.listen(); const base = link.split("/#")[0];
 const chrome = spawn(CHROME, ["--headless=new", "--no-sandbox", "--remote-debugging-port=0", `--user-data-dir=${join(tmp, "chrome")}`, "--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist", "--window-size=1280,800", "about:blank"], { stdio: ["ignore", "ignore", "pipe"] });
 const wsUrl = await new Promise((ok, no) => { let err = ""; chrome.stderr.on("data", (d) => { err += d; const m = /DevTools listening on (ws:\/\/\S+)/.exec(err); if (m) ok(m[1]); }); chrome.on("exit", (c) => no(new Error(`chrome exited (${c}): ${err}`))); setTimeout(() => no(new Error("chrome did not start")), 30000); });
-const port = new URL(wsUrl).port; let id = 0; const errors = [];
+const port = new URL(wsUrl).port; let id = 0; const errors = [], logs = [];
 async function connect(url) { const ws = new WebSocket(url); const waiting = new Map(); const events = [];
   ws.onmessage = (e) => { const m = JSON.parse(e.data); if (m.id && waiting.has(m.id)) { const p = waiting.get(m.id); waiting.delete(m.id); m.error ? p.no(new Error(m.error.message)) : p.ok(m.result); } else events.push(m); if (m.method) onEvent(m); };
   await new Promise((ok, no) => { ws.onopen = ok; ws.onerror = no; });
   return { send: (method, params = {}) => new Promise((ok, no) => { const i = ++id; waiting.set(i, { ok, no }); ws.send(JSON.stringify({ id: i, method, params })); }), close: () => ws.close() }; }
 function onEvent(m) {
   if (m.method === "Runtime.exceptionThrown") errors.push(m.params.exceptionDetails?.exception?.description || m.params.exceptionDetails?.text);
-  if (m.method === "Runtime.consoleAPICalled" && m.params.type === "error") errors.push(m.params.args.map((a) => a.value ?? a.description).join(" "));
+  if (m.method === "Runtime.consoleAPICalled") { const t = m.params.args.map((a) => a.value ?? a.description).join(" "); logs.push(`${m.params.type}: ${t}`); if (m.params.type === "error") errors.push(t); }
+  if (m.method === "Log.entryAdded" && m.params.entry.level === "error") errors.push(`${m.params.entry.text} ${m.params.entry.url || ""}`);
 }
 let page, failed = null;
 try {
-  const target = await (await fetch(`http://127.0.0.1:${port}/json/new?${encodeURI(`${base}/render.html?open=hall.bimja#token=${agent.token}`)}`, { method: "PUT" })).json();
-  page = await connect(target.webSocketDebuggerUrl); await page.send("Runtime.enable"); await page.send("Page.enable");
+  const target = await (await fetch(`http://127.0.0.1:${port}/json/new?about:blank`, { method: "PUT" })).json();
+  page = await connect(target.webSocketDebuggerUrl); await page.send("Runtime.enable"); await page.send("Page.enable"); await page.send("Log.enable");
+  await page.send("Page.navigate", { url: `${base}/render.html?open=hall.bimja#token=${agent.token}` }); // navigated after enabling, so errors while loading are caught
   const evaluate = async (expr) => { const r = await page.send("Runtime.evaluate", { expression: expr, awaitPromise: true, returnByValue: true }); if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description || r.exceptionDetails.text); return r.result.value; };
   const waitFor = async (expr, ms = 60000) => { const t0 = Date.now(); while (Date.now() - t0 < ms) { try { const v = await evaluate(expr); if (v) return v; } catch {} await new Promise((r) => setTimeout(r, 250)); } throw new Error(`timed out waiting for ${expr}; errors: ${errors.join(" | ")}`); };
   const shot = async (name) => { if (!process.env.BIMJA_SHOTS) return; mkdirSync(process.env.BIMJA_SHOTS, { recursive: true }); const r = await page.send("Page.captureScreenshot", { format: "png" }); writeFileSync(join(process.env.BIMJA_SHOTS, `${name}.png`), Buffer.from(r.data, "base64")); };
@@ -66,6 +68,8 @@ try {
   }
   assert.deepEqual(errors.filter((e) => !/favicon|DevTools/.test(e)), [], "no errors in the page");
   console.log(`studio-browser OK: ${s1.cells} cells, ${s1.detail} in detail, ${(s1.triangles / 1e3).toFixed(0)}k triangles, picked element ${picked}, picture spread ${spread}`);
-} catch (e) { failed = e; console.error("studio-browser FAILED:", e.message); if (errors.length) console.error("page errors:", errors.join("\n")); }
+} catch (e) { failed = e; console.error("studio-browser FAILED:", e.message); if (errors.length) console.error("page errors:", errors.join("\n")); if (logs.length) console.error("page console:", logs.slice(-30).join("\n"));
+  try { const r = await page.send("Runtime.evaluate", { expression: "JSON.stringify({ info: document.getElementById('info')?.textContent, hud: document.getElementById('hud')?.textContent, studio: !!window.bimjaStudio, models: window.bimjaStudio?.runtime.models.length })", returnByValue: true }); console.error("page state:", r.result.value);
+    if (process.env.BIMJA_SHOTS) { mkdirSync(process.env.BIMJA_SHOTS, { recursive: true }); const sh = await page.send("Page.captureScreenshot", { format: "png" }); writeFileSync(join(process.env.BIMJA_SHOTS, "failure.png"), Buffer.from(sh.data, "base64")); } } catch {} }
 finally { try { page?.close(); } catch {} chrome.kill(); await new Promise((r) => { chrome.once("exit", r); setTimeout(r, 5000); }); agent.server.close(); try { rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } catch {} }
 process.exit(failed ? 1 : 0);
