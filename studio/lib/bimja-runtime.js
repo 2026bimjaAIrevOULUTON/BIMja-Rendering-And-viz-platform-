@@ -77,11 +77,12 @@ export class BimjaRuntime {
   async chunkRaw(model, name) { const key = `${model.id}:${name}`; let b = this.raw.get(key); if (b) return b; const e = model.reader.manifest.chunkByName.get(name); b = { codec: e.codec, bytes: await model.source.read(e.offset, e.length) }; this.raw.set(key, b, e.length); return b; }
 
   async load(c) {
-    c.state = "loading"; this.loading++; this.stats.loading = this.loading; const m = c.model;
+    c.state = "loading"; this.loading++; this.stats.loading = this.loading; const m = c.model; const version = m.overrides || 0;
     try {
       const cell = await this.chunkRaw(m, c.info.chunk); const pages = []; for (const p of c.info.pages) pages.push({ index: p, ...(await this.chunkRaw(m, m.manifest.pages[p].chunk)) });
       const id = this.nextId++; const batches = await new Promise((ok, no) => { this.pending.set(id, { ok, no }); this.worker.postMessage({ type: "cell", id, model: m.id, repeat: this.repeat, cell: { codec: cell.codec, bytes: cell.bytes }, pages: pages.map((p) => ({ index: p.index, codec: p.codec, bytes: p.bytes })) }); });
       if (c.state !== "loading" || !this.models.includes(m)) return; // cleared or let go meanwhile
+      if ((m.overrides || 0) !== version) { c.state = "overview"; this.plan(true); return; } // built with old materials: load again
       const g = this.buildDetail(m, batches); g.userData = { cell: c }; c.detail = g; c.drawn = batches.triangles;
       m.group.add(g); if (c.overview) c.overview.visible = false; // the swap: detail in, overview out, same frame
       c.state = "detail"; this.stats.detail++; this.stats.triangles += batches.triangles; this.onChange();
@@ -107,7 +108,7 @@ export class BimjaRuntime {
 
   /** Re-run the materials and visibility rules: send them to the worker and rebuild the cells in detail (their overview covers the gap). */
   setOverrides(model, { material, hidden } = {}) {
-    this.worker.postMessage({ type: "overrides", model: model.id, material, hidden });
+    model.overrides = (model.overrides || 0) + 1; this.worker.postMessage({ type: "overrides", model: model.id, material, hidden });
     for (const c of model.cells) if (c.state === "detail") { this.unload(c); }
     this.plan(true);
   }

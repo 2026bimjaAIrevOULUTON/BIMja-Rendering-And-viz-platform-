@@ -21,7 +21,7 @@ for (let i = 0; i < 3000; i++) w.instance(w.element({ id: `rack-${i}`, name: `Ra
 w.viewpoint({ name: "Aisle", position: [2, 5, 1.7], target: [60, 5, 1.5], fov_v_deg: 60 }); w.viewpoint({ name: "Aerial", position: [-40, -40, 60], target: [80, 45, 0], fov_v_deg: 45 });
 const stats = w.save(join(projects, "hall", "hall.bimja"), { cell_triangles: 6000, overview_triangles: 20000 });
 
-const agent = createAgent({ port: 0, projectsRoot: projects }); const link = await agent.listen(); const base = link.split("/#")[0];
+const agent = createAgent({ port: 0, projectsRoot: projects, outRoot: join(tmp, "renders") }); const link = await agent.listen(); const base = link.split("/#")[0];
 const chrome = spawn(CHROME, ["--headless=new", "--no-sandbox", "--remote-debugging-port=0", `--user-data-dir=${join(tmp, "chrome")}`, "--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist", "--window-size=1280,800", "about:blank"], { stdio: ["ignore", "ignore", "pipe"] });
 const wsUrl = await new Promise((ok, no) => { let err = ""; chrome.stderr.on("data", (d) => { err += d; const m = /DevTools listening on (ws:\/\/\S+)/.exec(err); if (m) ok(m[1]); }); chrome.on("exit", (c) => no(new Error(`chrome exited (${c}): ${err}`))); setTimeout(() => no(new Error("chrome did not start")), 30000); });
 const port = new URL(wsUrl).port; let id = 0; const errors = [];
@@ -33,7 +33,7 @@ function onEvent(m) {
   if (m.method === "Runtime.exceptionThrown") errors.push(m.params.exceptionDetails?.exception?.description || m.params.exceptionDetails?.text);
   if (m.method === "Runtime.consoleAPICalled" && m.params.type === "error") errors.push(m.params.args.map((a) => a.value ?? a.description).join(" "));
 }
-let page;
+let page, failed = null;
 try {
   const target = await (await fetch(`http://127.0.0.1:${port}/json/new?${encodeURI(`${base}/render.html?open=hall.bimja#token=${agent.token}`)}`, { method: "PUT" })).json();
   page = await connect(target.webSocketDebuggerUrl); await page.send("Runtime.enable"); await page.send("Page.enable");
@@ -53,10 +53,19 @@ try {
   assert.ok(spread > 20, `the picture is not blank (brightness spread ${spread})`);
   const picked = await evaluate("(() => { const s = bimjaStudio; const r = new s.THREE.Raycaster(); r.setFromCamera(new s.THREE.Vector2(0, -0.2), s.camera); const h = s.runtime.pick(r); return h ? h.element : null; })()");
   assert.ok(picked !== null, "an element picked in the aisle");
-  if (await evaluate("typeof window.bimjaRender === 'object'")) { // the render interface (PR: studio render interface)
-    const still = await evaluate("bimjaRender.renderStill({ width: 640, height: 360, samples: 4, save: false }).then(r => r.width + 'x' + r.height)"); assert.equal(still, "640x360", "a still renders");
+  if (await evaluate("typeof window.bimjaRender === 'object'")) { // the render interface: materials, a still saved on this PC, a short video
+    const mats = await evaluate("(async () => { await bimjaRender.applyMaterials(); await bimjaStudio.runtime.settle(60000); const names = new Set(); bimjaStudio.runtime.root.traverse(o => { if (o.isMesh && !o.userData.overview && o.material?.name) names.add(o.material.name); }); return [...names]; })()");
+    assert.ok(mats.includes("equipment") && mats.includes("concrete"), `automatic materials applied (${mats})`);
+    const still = await evaluate("bimjaRender.renderStill({ width: 640, height: 360, samples: 4, name: 'ci-still' }).then(r => JSON.stringify(r))"); const st = JSON.parse(still);
+    assert.equal(st.width, 640, "a still renders"); assert.ok(st.saved?.file?.endsWith(".png") && st.saved.bytes > 1000, `still saved on this PC (${still})`);
+    await shot("studio-still-done");
+    const vid = JSON.parse(await evaluate(`(async () => { const v = bimjaStudio.runtime.models[0].manifest.viewpoints[0]; const w = { name: 'ci-walk', keys: [{ position: v.position, target: v.target, fov: 60, t: 0 }, { position: [v.position[0] + 20, v.position[1], v.position[2]], target: [v.target[0] + 20, v.target[1], v.target[2]], fov: 60, t: 1 }] };
+      return JSON.stringify(await bimjaRender.renderVideo({ walk: w, fps: 4, width: 320, height: 180, samples: 1 })); })()`));
+    assert.equal(vid.frames, 5, "five frames for one second at 4 fps"); assert.ok(vid.encoded ? vid.file.endsWith(".mp4") : /FFmpeg/.test(vid.note), `video encoded, or frames kept without FFmpeg (${JSON.stringify(vid)})`);
+    console.log(`  render interface: materials ${mats.join(", ")}; still ${st.saved.bytes} bytes; video ${vid.encoded ? `${vid.bytes} bytes MP4` : "frames kept (no FFmpeg)"}`);
   }
   assert.deepEqual(errors.filter((e) => !/favicon|DevTools/.test(e)), [], "no errors in the page");
   console.log(`studio-browser OK: ${s1.cells} cells, ${s1.detail} in detail, ${(s1.triangles / 1e3).toFixed(0)}k triangles, picked element ${picked}, picture spread ${spread}`);
-} finally { page?.close(); chrome.kill(); agent.server.close(); rmSync(tmp, { recursive: true, force: true }); }
-process.exit(0);
+} catch (e) { failed = e; console.error("studio-browser FAILED:", e.message); if (errors.length) console.error("page errors:", errors.join("\n")); }
+finally { try { page?.close(); } catch {} chrome.kill(); await new Promise((r) => { chrome.once("exit", r); setTimeout(r, 5000); }); agent.server.close(); try { rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } catch {} }
+process.exit(failed ? 1 : 0);
