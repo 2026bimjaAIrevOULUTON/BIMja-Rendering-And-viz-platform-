@@ -88,6 +88,35 @@ The rule is a short list in [`studio/lib/device.js`](studio/lib/device.js), chec
 
 The cloud runner is not faster than a good PC; it takes long jobs off your machine. A phone cannot reach the agent on your PC (it listens on 127.0.0.1), so phones use the browser and the cloud unless you connect through an SSH tunnel.
 
+## Run it on your PC and drive it by chat
+
+The repository is the app. Clone it, start it, and tell it what to do in the chat box:
+
+```bash
+git clone https://github.com/2026bimjaAIrevOULUTON/BIMja-Rendering-And-viz-platform-
+cd BIMja-Rendering-And-viz-platform-
+npm run setup      # viewer packages (Fragments, web-ifc, three); Blender and FFmpeg are optional
+npm start          # opens http://127.0.0.1:7788/#token=… in your browser
+```
+
+Press **Chat** (bottom right) and type: `sample` (an invented pavilion to try it on), `projects`, `open pavilion`, `go to Hero`, `play Approach`, `sun 6pm`, `make walls glass`, `hide furniture`, `render`, then `start render`. The page follows: projects open in the real-time viewer, the camera moves, the sun changes.
+
+- **Free by default.** With [Ollama](https://ollama.com) on the PC (`ollama pull gpt-oss:20b`, or `qwen3:8b` on smaller machines) the chat understands free-form requests and uses all of BIMja Render's tools. Nothing leaves your PC. Without a model it still runs the built-in commands above.
+- **Any other model.** Set `BIMJA_CHAT_URL`, `BIMJA_CHAT_MODEL` and `BIMJA_CHAT_KEY` for any OpenAI-compatible server (LM Studio, OpenRouter, OpenAI and others) before `npm start`. The key stays in the app's process on your PC; you pay that provider for what you use.
+- **From a shell:** `npm run chat -- "open pavilion"` talks to the running app.
+
+### Plug it into Claude: BIMja Creative Studio
+
+The plugin launches the app from your clone and lets Claude drive it while you watch (open a project, jump to a viewpoint, change materials, prepare renders). In Claude Code:
+
+```
+/plugin install bimja-creative-studio --marketplace 2026bimjaAIrevOULUTON/BIMja-Rendering-And-viz-platform-
+```
+
+(Older Claude Code: `/plugin marketplace add 2026bimjaAIrevOULUTON/BIMja-Rendering-And-viz-platform-`, then `/plugin install bimja-creative-studio@bimja`.) Set its **BIMja Render folder** to your clone, or start Claude Code inside the clone. Then ask "open BIMja Render". The tools are `studio_launch`, `studio_status`, `studio_projects` and `studio_show`, next to all the render and viz tools.
+
+Other MCP clients can use the same server: `node <clone>/bin/bimja-render.mjs mcp` (stdio), or, while the app runs, `POST http://127.0.0.1:7788/mcp` with `Authorization: Bearer <token>` (MCP over HTTP). Details: [docs/CHAT-AND-PLUGIN.md](docs/CHAT-AND-PLUGIN.md).
+
 ## Quick start
 
 You need Node 20+ and either Blender 4.2+ or Python with `bpy`. `npm run setup` installs and checks the rest (Fragments, web-ifc, three, `bpy` when possible) and reports anything missing, such as FFmpeg.

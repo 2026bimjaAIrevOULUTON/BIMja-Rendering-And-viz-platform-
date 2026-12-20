@@ -337,3 +337,14 @@ renderer.setAnimationLoop((now) => {
 });
 setQuality("high"); setSun(Number($("sun").value)); dressing(); listProjects();
 if (!agent) info("Open a model.frag with its viz.json, or run `bimja-render serve` on this PC and open the link it prints to list your projects.");
+
+// ---------------------------------------------------------------- chat box and live commands (chat, MCP studio_show, the creative studio plugin)
+import("./chat-panel.js").then(({ mountChat }) => mountChat({ agent, project: () => projectId, onShow: async (c) => {
+  if (c.project && c.project !== projectId) { $("project").value = c.project; await openProject(c.project); }
+  else if (c.reload && projectId) { useViz(await (await api(`/projects/${enc(projectId)}/viz.json`)).json()); sk.summary = null; await showMaterials(); }
+  if (c.viewpoint && viz?.viewpoints?.[c.viewpoint]) { walkPath = null; aim(viz.viewpoints[c.viewpoint]); }
+  if (c.path && viz?.paths?.[c.path]) playPath(c.path, viz.paths[c.path]);
+  if (c.sun_hour != null) { $("sun").value = c.sun_hour; setSun(Number(c.sun_hour)); }
+  if (c.mode) { $("mode").value = c.mode; setMode(c.mode); }
+  if (c.message) info(c.message); dirty();
+} }));

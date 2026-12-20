@@ -1,0 +1,25 @@
+---
+name: creative-studio
+description: Use when the person wants to open, show, present or render a BIM model with BIMja Render, or asks to open the BIMja studio, the real-time viewer or the chat. Launches the local web app and drives what they see.
+---
+
+# BIMja Creative Studio
+
+BIMja Render is a web app that runs on the person's own PC (127.0.0.1, protected by a token). This plugin starts it from
+their clone of the repository and lets you steer it while they watch.
+
+1. `studio_launch` starts the app (or finds the one already running) and returns a link. Give the person the link; pass
+   `open: true` only when they are at this PC and asked you to open it. The app stops when this Claude session ends,
+   unless they started it themselves with `npm start`.
+2. `studio_projects` lists the projects: an `id` for `studio_show` and an absolute `folder` for the `viz_*` tools.
+3. `studio_show` changes every open tab: `{project}` opens it in the real-time viewer, `{viewpoint}` jumps to a saved
+   view, `{path}` plays a walkthrough, `{sun_hour}` sets the time of day, `{mode: "walk"}`, `{message}` shows a note.
+   After `viz_set_material`, `viz_set_visibility`, `viz_set_viewpoint` or `viz_set_path`, call `studio_show {reload: true}`.
+4. Renders: `viz_render_jobs` writes the jobs and an estimate. Tell the person the frames and time and get their yes
+   before `render_start`. Cloud renders (`render_cloud_start`) run on GitHub under their account: ask first.
+
+The app also has its own chat box (bottom right) that does the same from the browser, with a free local model through
+Ollama or built-in commands. If `studio_setup` is the only tool, the repository isn't found yet: give the person its steps.
+
+Rules: never print the token anywhere public; client models and renders stay in `projects/` (git-ignored); label renders
+as presentation images, not survey or engineering outputs.

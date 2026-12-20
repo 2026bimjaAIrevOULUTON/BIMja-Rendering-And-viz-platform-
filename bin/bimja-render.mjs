@@ -4,8 +4,9 @@ import { readFileSync, writeFileSync } from "node:fs"; import { join } from "nod
 const [cmd, arg, ...rest] = process.argv.slice(2); const opt = (k, d) => { const i = rest.indexOf(k); return i >= 0 ? rest[i + 1] : d; };
 const json = (p) => JSON.parse(readFileSync(p, "utf8")); const out = (o) => console.log(JSON.stringify(o, null, 1));
 const help = `bimja-render — BIMja Render & Viz platform
-  serve [--port 7788]        web studio + render API on this PC (prints the link with its token)
-  mcp                        MCP server on stdio for Claude / Codex / Cursor
+  serve [--port 7788] [--open]   the web app on this PC: studio, real-time viewer, chat box and MCP at /mcp (prints the link with its token)
+  mcp                        MCP server on stdio for Claude / Codex / Cursor (studio_launch starts the web app inside it)
+  chat "<message>" [--project id]   talk to the app's chat from a shell (the running app, or this process)
   engines                    what can render here (Blender, FFmpeg, ZBrush, FreeCAD, cloud)
   shots <scene.json>         suggested shots for a scene
   estimate <job.json>        frames and CPU time
@@ -25,9 +26,12 @@ const help = `bimja-render — BIMja Render & Viz platform
   viz sketch <project> '{"name":"Walk","points":[[x,y],...],"stops":[...]}' | @sketch.json   trace a sketched walkthrough
   tool list | tool <name> '<json arguments>' | tool <name> @args.json   call any MCP tool from a shell (agents without MCP)`;
 if (!cmd || cmd === "help" || cmd === "--help") { console.log(help); process.exit(0); }
-if (cmd === "serve") { const { createAgent } = await import("../src/agent.js"); const a = createAgent({ port: +(opt("--port", arg === "--port" ? rest[0] : 7788)) }); const link = await a.listen();
-  console.log(`BIMja Render studio: ${link}\n(the token in the link protects the API; it changes every start unless BIMJA_RENDER_TOKEN is set)`); }
-else if (cmd === "mcp") { const { serveMcp } = await import("../src/mcp.js"); serveMcp(); }
+if (cmd === "serve") { const { createAgent } = await import("../src/agent.js"); const a = createAgent({ port: +(opt("--port", arg === "--port" ? rest[0] : 7788)), state: true }); const link = await a.listen();
+  console.log(`BIMja Render studio: ${link}\n(the token in the link protects the API; it changes every start unless BIMJA_RENDER_TOKEN is set)\nChat: the box at the bottom right of the app. Stop with Ctrl+C.`);
+  if (process.argv.includes("--open")) { const { openBrowser } = await import("../src/studio.js"); openBrowser(link); }
+  for (const sig of ["SIGINT", "SIGTERM"]) process.once(sig, () => process.exit(0)); }
+else if (cmd === "mcp") { const { serveMcp } = await import("../src/mcp.js"); serveMcp().on("close", () => process.exit(0)); } // the web app started by studio_launch stops with the MCP client
+else if (cmd === "chat" && arg) { const { chatCli } = await import("../src/chat.js"); const r = await chatCli(arg, { project: opt("--project") }); console.log(r.reply); if (r.steps?.length) console.error(r.steps.map((s) => `  ${s.ok ? "✓" : "✗"} ${s.tool} ${s.summary || ""}`).join("\n")); process.exit(0); }
 else if (cmd === "engines") { const { detectEngines } = await import("../src/engines.js"); out(detectEngines()); }
 else if (cmd === "shots") { const { sceneBBox } = await import("../src/mcp.js"); const { autoShots } = await import("../studio/lib/shots.js"); const b = sceneBBox(arg); out({ ...b, shots: autoShots(b.bbox) }); }
 else if (cmd === "estimate") { const { estimate } = await import("../src/job.js"); out(estimate(json(arg))); }
