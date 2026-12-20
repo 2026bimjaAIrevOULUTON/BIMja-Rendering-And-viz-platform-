@@ -39,6 +39,23 @@ else { foreach ($i in $installed) { Say ("Installed:  yes, for {0} (built {1:yyy
 $roamer = @(Get-Process -Name "Roamer" -ErrorAction SilentlyContinue)
 if ($roamer.Count -gt 0) { Say ("Navisworks: running since {0:HH:mm}" -f ($roamer | Sort-Object StartTime | Select-Object -First 1).StartTime) } else { Say "Navisworks: not running" }
 
+# 2b. Which copy of the add-in is Navisworks using? An older copy somewhere else (the Navisworks program folder, an
+#     ApplicationPlugins bundle, another add-in that ships it) wins over the one just installed, and shows old buttons.
+$loadedFrom = @()
+foreach ($p in $roamer) { try { $loadedFrom += @($p.Modules | Where-Object { $_.ModuleName -like "BIMja*.dll" } | ForEach-Object { $_.FileName }) } catch { } }
+$loadedFrom = @($loadedFrom | Sort-Object -Unique)
+$expected = @($installed | ForEach-Object { $_.Dll.FullName })
+$foreign = @($loadedFrom | Where-Object { $expected -notcontains $_ })
+foreach ($f in $loadedFrom) { Say ("In use:     {0} (built {1:yyyy-MM-dd HH:mm})" -f $f, (Get-Item -LiteralPath $f).LastWriteTime) }
+# Other copies on disk, loaded or not
+$places = @()
+if ($env:ProgramFiles) { $places += Get-ChildItem -LiteralPath (Join-Path $env:ProgramFiles "Autodesk") -Directory -Filter "Navisworks *" -ErrorAction SilentlyContinue | ForEach-Object { Join-Path $_.FullName "Plugins" } }
+if (-not $PluginsBase) { foreach ($b in $env:APPDATA, $env:ProgramData, $env:ProgramFiles) { if ($b) { $places += Join-Path $b "Autodesk\ApplicationPlugins" } } }
+$copies = @()
+foreach ($pl in $places) { if (Test-Path -LiteralPath $pl) { $copies += @(Get-ChildItem -LiteralPath $pl -Recurse -Filter "BIMja*.dll" -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName }) } }
+$copies = @($copies | Where-Object { $expected -notcontains $_ } | Sort-Object -Unique)
+foreach ($c in $copies) { Say ("Other copy: {0} (built {1:yyyy-MM-dd HH:mm})" -f $c, (Get-Item -LiteralPath $c).LastWriteTime) }
+
 # 3. Did Navisworks load the add-in? (the add-in writes one log line each time it loads)
 $log = Join-Path $data "navisworks-addin.log"
 $lastLoad = $null
@@ -70,11 +87,22 @@ Step "Result"
 $code = 0
 if ($installed.Count -eq 0) { Say "The add-in is not installed for this Windows user."; $code = 1 }
 elseif ($roamer.Count -eq 0) { Say "Start Navisworks, open a model, and run this check again." }
+elseif ($foreign.Count -gt 0) {
+    $code = 1
+    Say "Navisworks is using ANOTHER copy of the BIMja add-in, not the one this folder installed:"
+    foreach ($f in $foreign) { Say "  $f" }
+    Say "That copy is older or comes with another add-in, so buttons such as 'BIMja: Export .bimja' can be missing."
+    Say "Close Navisworks, remove that copy (its whole folder; a copy under Program Files needs IT or administrator"
+    Say "rights), start Navisworks and run this check again."
+}
 elseif ($answers) {
     Say "Navisworks has loaded the add-in."
     Say "Its buttons are on the 'Tool add-ins' tab of the Navisworks ribbon (the last tabs on the right, after 'Render'"
     Say "and 'BIM 360'; Navisworks may call it 'Tool add-ins 1'):"
-    Say "  BIMja: Connect, BIMja: Send / Update scene, BIMja: Export .bimja, BIMja: Render view"
+    Say "  BIMja: Connect, BIMja: Export .bimja, BIMja: Send / Update scene, BIMja: Render view"
+    Say "If one of the four is missing, Navisworks is running an older add-in: close every Navisworks window, run"
+    Say "INSTALL-NAVISWORKS-ADDIN.cmd again, start Navisworks and run this check again."
+    if ($copies.Count -gt 0) { Say "Note: other copies of the add-in exist on this PC (listed above). If a button is missing, remove them." }
     Say "There is no separate 'BIMja' tab yet. If the 'Tool add-ins' tab is missing while this says loaded, report that."
 } else {
     $code = 1
