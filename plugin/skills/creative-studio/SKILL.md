@@ -15,7 +15,10 @@ their clone of the repository and lets you steer it while they watch.
 3. `studio_show` changes every open tab: `{project}` opens it in the real-time viewer, `{viewpoint}` jumps to a saved
    view, `{path}` plays a walkthrough, `{sun_hour}` sets the time of day, `{mode: "walk"}`, `{message}` shows a note.
    After `viz_set_material`, `viz_set_visibility`, `viz_set_viewpoint` or `viz_set_path`, call `studio_show {reload: true}`.
-4. Renders: `viz_render_jobs` writes the jobs and an estimate. Tell the person the frames and time and get their yes
+4. A GLB to show (for example Navisworks → Datasmith → Unreal → GLB): `gltf_inspect {file}`, pass on its verdict, then
+   `viz_project_update {project, from: [".../arc.glb", ".../str.glb"]}` (several files federate) and `studio_show {project}`.
+   The person can also use Import IFC / USD / GLB and Add GLB in the viewer. See docs/GLB-ROUTE.md.
+5. Renders: `viz_render_jobs` writes the jobs and an estimate. Tell the person the frames and time and get their yes
    before `render_start`. Cloud renders (`render_cloud_start`) run on GitHub under their account: ask first.
 
 The app also has its own chat box (bottom right) that does the same from the browser, with a free local model through

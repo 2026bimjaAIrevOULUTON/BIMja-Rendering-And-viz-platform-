@@ -52,6 +52,10 @@ async function loadSceneText(text, name) {
 $("sceneFile").onchange = async (e) => {
   const f = e.target.files[0]; if (!f) return;
   try {
+    // A GLB opened here is read whole into the browser: fine for a quick look, but a heavy one (a federated Navisworks model
+    // through Datasmith and Unreal) runs out of memory or draws incompletely. Those go through the real-time viewer's Import,
+    // which streams them as Fragments parts.
+    if (/\.(glb|gltf)$/i.test(f.name) && f.size > 300 * 1048576 && !confirm(`${f.name} is ${Math.round(f.size / 1048576)} MB. A file this size is better imported in the real-time viewer (fragments.html, Import IFC / USD / GLB), which streams it in parts. Open it here anyway?`)) return;
     if (/\.(glb|gltf)$/i.test(f.name)) { const url = URL.createObjectURL(f); const g = await new GLTFLoader().loadAsync(url); URL.revokeObjectURL(url);
       const root = new THREE.Group(); g.scene.rotation.x = Math.PI / 2; root.add(g.scene); root.updateMatrixWorld(true); // glTF is y-up
       const flat = flattenGltf(root);

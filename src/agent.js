@@ -4,7 +4,7 @@
 import http from "node:http"; import { readFileSync, existsSync, statSync, createReadStream, createWriteStream, rmSync, mkdirSync, writeFileSync, readdirSync } from "node:fs";
 import { join, resolve, dirname, extname, normalize, sep } from "node:path"; import { fileURLToPath } from "node:url"; import { randomBytes, timingSafeEqual } from "node:crypto";
 import { detectEngines } from "./engines.js"; import { detectHardware } from "./hardware.js"; import { startJob, jobs, publicJob, cancelJob } from "./blender.js"; import { estimate, checkJob } from "./job.js";
-import { isUsd, usdStatus } from "./usd.js";
+import { isUsd, usdStatus } from "./usd.js"; import { isGltf } from "./gltf-import.js";
 import { updateProject, projectSummary, editViz, setPath, renderJobs, sketchProject, planProject, setViewpoint, setMaterial, clearMaterials, select } from "./viz.js";
 import { writeState, clearState, setLocalStudio } from "./studio.js";
 
@@ -76,9 +76,13 @@ export function createAgent({ port = 7788, host = "127.0.0.1", token = process.e
       if (p === "/api/projects") { mkdirSync(projectsRoot, { recursive: true }); const list = readdirSync(projectsRoot).filter((n) => PROJECT.test(n) && existsSync(join(projectsRoot, n, "scene.json")));
         return send(res, 200, { root: projectsRoot, projects: list.map((n) => { try { const s = projectSummary(join(projectsRoot, n)); return { id: n, name: s.name, elements: s.elements, fragments: !!s.fragments, viewpoints: s.viz.viewpoints.length, paths: Object.keys(s.viz.paths).length }; } catch (e) { return { id: n, error: e.message }; } }) }); }
       if (p === "/api/usd") return send(res, 200, usdStatus()); // can this PC import USD (Python + usd-core)? The web app asks before an upload
-      m = p.match(/^\/api\/projects\/([\w.-]+)\/import$/); if (m && req.method === "POST") { // upload a model file from the web app: .ifc or OpenUSD (.usd .usda .usdc .usdz)
-        if (!PROJECT.test(m[1])) return send(res, 400, { error: "project id: letters, digits, . _ -" }); const name = String(url.searchParams.get("file") || ""); const ext = (name.match(/\.(ifc|usd|usda|usdc|usdz)$/i) || [])[1];
-        if (!ext) return send(res, 400, { error: "file must be .ifc, .usd, .usda, .usdc or .usdz" }); const usd = isUsd(name);
+      m = p.match(/^\/api\/projects\/([\w.-]+)\/import$/); if (m && req.method === "POST") { // upload a model file from the web app: .ifc, OpenUSD (.usd .usda .usdc .usdz) or GLB
+        if (!PROJECT.test(m[1])) return send(res, 400, { error: "project id: letters, digits, . _ -" }); const name = String(url.searchParams.get("file") || ""); const ext = (name.match(/\.(ifc|usd|usda|usdc|usdz|glb|gltf)$/i) || [])[1];
+        if (!ext) return send(res, 400, { error: "file must be .ifc, .usd, .usda, .usdc, .usdz, .glb or .gltf" }); const usd = isUsd(name);
+        if (isGltf(name)) { // GLB: saved under uploads/ and moved into source/models/ (no second copy); add=1 federates it with the project's other GLBs
+          const dir = join(projectsRoot, m[1]); const key = name.replace(/^.*[\\/]/, "").replace(/\.(glb|gltf)$/i, "").replace(/[^\w.-]+/g, "-").replace(/^[^\w]+/, "").slice(0, 60) || "model";
+          mkdirSync(join(dir, "uploads"), { recursive: true }); const f = join(dir, "uploads", `${key}.${ext.toLowerCase()}`); await saveUpload(req, f);
+          try { return send(res, 200, await updateProject(dir, f, { name: url.searchParams.get("name") || m[1], add: url.searchParams.get("add") === "1", move: true, keys: [key] })); } finally { rmSync(f, { force: true }); } }
         if (usd) { const st = usdStatus(); if (!st.ready) return send(res, 503, { error: `USD import needs Python with usd-core and numpy on this PC: ${st.install}`, code: "missing_dependency", install: st.install }); }
         const dir = join(projectsRoot, m[1]); mkdirSync(join(dir, "source"), { recursive: true }); const f = join(dir, "source", `upload.${ext.toLowerCase()}`); await saveUpload(req, f);
         const o = { name: url.searchParams.get("name") || m[1] }; for (const k of ["simplify", "properties"]) if (url.searchParams.get(k)) o[k] = url.searchParams.get(k);

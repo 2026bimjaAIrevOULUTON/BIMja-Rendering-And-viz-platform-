@@ -36,6 +36,7 @@ jobs:
       - run: BIMJA_REQUIRE_FRAGMENTS=1 BIMJA_CSHARP_GLB="$RUNNER_TEMP/nw/test.glb" node tests/navisworks.mjs
       - run: BIMJA_REQUIRE_FRAGMENTS=1 BIMJA_CSHARP_SIMPLIFY="$RUNNER_TEMP/nw" node tests/simplify.mjs
       - run: node tests/viz.mjs
+      - run: BIMJA_REQUIRE_FRAGMENTS=1 node tests/gltf-import.mjs
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
