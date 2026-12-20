@@ -7,7 +7,7 @@
 // models/<name>.glb, federated into one project, with elements named from the glTF node tree.
 // This module talks to that add-in over 127.0.0.1, and turns an export folder into a BIMja render scene, shots and
 // render jobs, and optionally an IFC4 file and a Fragments (.frag) model for the web viewer. See docs/NAVISWORKS-BRIDGE.md.
-import { readFileSync, writeFileSync, existsSync, mkdirSync, statSync, renameSync } from "node:fs"; import { join, resolve, isAbsolute } from "node:path"; import { homedir } from "node:os";
+import { readFileSync, writeFileSync, existsSync, mkdirSync, statSync, renameSync } from "node:fs"; import { join, resolve, isAbsolute } from "node:path"; import { homedir } from "node:os"; import { randomUUID } from "node:crypto";
 import { openModel, glbMeshes, glbTriangles } from "./glb.js"; import { fileWriter, indexLine, clearHeavy, clearSingle, heavyTriangles, partTriangles, writeScenePart, SCENE_INDEX, PARTS_DIR, PARTS_INDEX, PARTS_FORMAT, SCENE_PARTS_DIR, SCENE_PARTS_FORMAT } from "./heavy.js"; import { sceneToIfc } from "./ifc.js"; import { ifcToFragments, fragmentsAvailable } from "./fragments.js";
 import { autoShots } from "../studio/lib/shots.js"; import { gltfToScene, partBox } from "./instances.js";
 
@@ -293,27 +293,71 @@ export async function importExport(dir, { out, materials = "model", fragments = 
 }
 
 // ------------------------------------------------------------------ the add-in's local API
-/** Where the add-in said it listens: BIMJA_NAVISWORKS_URL/TOKEN, else the file it writes at start (%LOCALAPPDATA%\BIMja\navisworks-bridge.json). */
-export function bridgeInfo(env = process.env) {
+// Transport (issue #12, docs/NAVISWORKS-BRIDGE.md "Connection, timeouts and retries"). Every failure carries a code and
+// whether trying again can help (retryable):
+//   not_connected    no bridge file, or nothing listens at its address: Navisworks is not open (retryable once it is)
+//   stale_bridge     the bridge file names a Navisworks process that has ended (crash): start Navisworks again
+//   unauthorized     the token was refused: the file is from another Navisworks session
+//   timeout          no answer in time: the bridge may still be working (a long export); check, do not repeat a write
+//   connection_lost  the connection dropped after the request was sent: it may have arrived; check, do not repeat a write
+//   conflict         409: another export runs, the open document changed, or nothing is selected
+//   bad_arg          400: the request itself is wrong
+//   bridge_error     5xx or any other refusal (503 while Navisworks closes is retryable)
+//   cancelled        the export was cancelled (in Navisworks, or with navisworks_cancel_export)
+//   export_unknown   after a lost reply, the bridge has no record of the request (Navisworks restarted, or an older add-in)
+const RETRYABLE = { not_connected: true, stale_bridge: false, unauthorized: false, timeout: true, connection_lost: true, conflict: false, bad_arg: false, bridge_error: false, cancelled: false, export_unknown: false };
+const bridgeFail = (m, code, extra = {}) => { throw Object.assign(new Error(m), { code, retryable: RETRYABLE[code] ?? false, ...extra }); };
+/** Is this process still running? Only checked on Windows, where the bridge file's pid is a process on this PC. */
+export function pidAlive(pid) {
+  if (process.platform !== "win32" || !Number.isInteger(pid) || pid <= 0) return true;
+  try { process.kill(pid, 0); return true; } catch (e) { return e.code === "EPERM"; }
+}
+/**
+ * Where the add-in said it listens: BIMJA_NAVISWORKS_URL/TOKEN, else the file it writes at start (%LOCALAPPDATA%\BIMja\navisworks-bridge.json).
+ * Throws stale_bridge when the file names a Navisworks process that has ended (alive(pid) false; tests pass their own).
+ */
+export function bridgeInfo(env = process.env, { alive = pidAlive } = {}) {
   let info = null;
   if (env.BIMJA_NAVISWORKS_URL) info = { url: env.BIMJA_NAVISWORKS_URL, token: env.BIMJA_NAVISWORKS_TOKEN || "", from: "environment" };
   else { const f = env.BIMJA_NAVISWORKS_BRIDGE_FILE || join(env.LOCALAPPDATA || join(homedir(), "AppData", "Local"), "BIMja", "navisworks-bridge.json");
-    if (existsSync(f)) { const j = JSON.parse(readFileSync(f, "utf8")); info = { url: j.url, token: j.token, from: f, navisworks: j.navisworks, started: j.started }; } }
+    if (existsSync(f)) { let j; try { j = JSON.parse(readFileSync(f, "utf8")); } catch { bridgeFail(`the bridge file ${f} is unreadable; restart Navisworks to write it again`, "stale_bridge"); }
+      if (j.pid != null && !alive(Number(j.pid))) bridgeFail(`Navisworks closed without removing the bridge file (process ${j.pid} has ended). Start Navisworks again; the add-in writes a new file. ${f}`, "stale_bridge");
+      info = { url: j.url, token: j.token, from: f, pid: j.pid ?? null, navisworks: j.navisworks, started: j.started }; } }
   if (!info) return null;
   const u = new URL(info.url); if (!["127.0.0.1", "localhost", "[::1]"].includes(u.hostname) || u.protocol !== "http:") fail(`the Navisworks bridge must be on this PC (http://127.0.0.1); got ${u.origin}`);
   return info;
 }
 const HOW_TO = "Open Navisworks Manage or Simulate with the BIMja bridge add-in installed (docs/NAVISWORKS-BRIDGE.md). It writes %LOCALAPPDATA%\\BIMja\\navisworks-bridge.json when it starts. From WSL or another folder, set BIMJA_NAVISWORKS_URL and BIMJA_NAVISWORKS_TOKEN.";
-export async function bridgeCall(path, { method = "GET", body, timeoutMs = 15 * 60 * 1000, env } = {}) {
-  const info = bridgeInfo(env); if (!info) fail(`Navisworks bridge not found. ${HOW_TO}`, "not_connected");
-  let res; try { res = await fetch(new URL(path, info.url), { method, headers: { Authorization: `Bearer ${info.token}`, ...(body ? { "Content-Type": "application/json" } : {}) }, body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(timeoutMs) }); }
-  catch (e) { fail(`Navisworks bridge at ${info.url} did not answer (${e.cause?.code || e.name}). Is Navisworks open? ${HOW_TO}`, "not_connected"); }
-  const text = await res.text(); let j; try { j = JSON.parse(text); } catch { j = { error: text.slice(0, 300) }; }
-  if (!res.ok) fail(`Navisworks bridge: ${j.error || res.status}`, res.status === 400 ? "bad_arg" : "bridge_error"); return j;
+const REFUSED = new Set(["ECONNREFUSED", "EHOSTUNREACH", "ENOTFOUND", "EADDRNOTAVAIL"]);
+/** One call to the add-in's local API. Errors carry code, retryable and (for HTTP refusals) status; see the list above. */
+export async function bridgeCall(path, { method = "GET", body, timeoutMs = 15 * 60 * 1000, env, alive } = {}) {
+  const info = bridgeInfo(env, alive ? { alive } : undefined); if (!info) bridgeFail(`Navisworks bridge not found. ${HOW_TO}`, "not_connected");
+  let res, text;
+  try {
+    res = await fetch(new URL(path, info.url), { method, headers: { Authorization: `Bearer ${info.token}`, ...(body ? { "Content-Type": "application/json" } : {}) }, body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(timeoutMs) });
+    text = await res.text();
+  } catch (e) {
+    const cause = e.cause?.code || e.code || e.cause?.name || e.name;
+    if (e.name === "TimeoutError" || e.cause?.name === "TimeoutError") bridgeFail(`Navisworks bridge at ${info.url} did not answer ${method} ${path} within ${Math.round(timeoutMs / 1000)} s. It may still be working (a large export takes minutes); check before trying again.`, "timeout");
+    if (REFUSED.has(cause)) bridgeFail(`Navisworks bridge at ${info.url} is not listening (${cause}). Is Navisworks open? ${HOW_TO}`, "not_connected");
+    bridgeFail(`the connection to the Navisworks bridge dropped during ${method} ${path} (${cause})${method === "GET" ? "" : "; the request may have arrived, so check before trying again"}.`, "connection_lost");
+  }
+  let j; try { j = JSON.parse(text); } catch { j = { error: text.slice(0, 300) }; }
+  if (!res.ok) { const s = res.status, code = s === 400 ? "bad_arg" : s === 401 ? "unauthorized" : s === 409 ? "conflict" : "bridge_error";
+    bridgeFail(`Navisworks bridge: ${j.error || s}${s === 401 ? " (the bridge file may be from another Navisworks session; restart Navisworks)" : ""}`, code, { status: s, retryable: s === 503 || RETRYABLE[code] }); }
+  return j;
 }
-export async function navisworksStatus(opts) {
-  try { return { connected: true, ...(await bridgeCall("/api/health", { timeoutMs: 5000, ...opts })) }; }
-  catch (e) { return { connected: false, reason: e.message }; }
+/**
+ * Heartbeat: is the add-in there, and is Navisworks free? Answers in a few seconds whatever Navisworks is doing:
+ * when /api/health does not answer in time, /api/ping (no main thread) tells "busy" from "gone".
+ */
+export async function navisworksStatus(opts = {}) {
+  const t0 = Date.now();
+  try { const h = await bridgeCall("/api/health", { timeoutMs: opts.timeoutMs || 5000, ...opts }); return { connected: true, answered_ms: Date.now() - t0, busy: !!h.busy, ...h }; }
+  catch (e) {
+    if (e.code === "timeout") { try { await bridgeCall("/api/ping", { ...opts, timeoutMs: 3000 }); return { connected: true, busy: true, answered_ms: null, reason: "The add-in answers but Navisworks' main thread is busy (an export, a render or a dialog box). Try again in a moment.", code: "busy" }; } catch { /* gone */ } }
+    return { connected: false, code: e.code || "not_connected", retryable: e.retryable ?? true, reason: e.message };
+  }
 }
 /** Ask the add-in to export the current selection, then convert it. out_dir must be an absolute folder on the Navisworks PC. */
 /** The add-in's simplify settings (navisworks/src/Core/Simplifier.cs) for an export request, only those given. */
@@ -322,9 +366,58 @@ export function simplifyBody({ simplify, min_size_m, detail_m, instances } = {})
   for (const [k, v] of Object.entries({ min_size_m, detail_m })) if (v != null && !(Number(v) >= 0 && Number(v) <= 10)) fail(`${k} must be metres between 0 and 10`);
   const b = {}; if (simplify != null) b.simplify = simplify; if (min_size_m != null) b.min_size_m = Number(min_size_m); if (detail_m != null) b.detail_m = Number(detail_m); if (instances != null) b.instances = !!instances; return b;
 }
-export async function exportSelection({ name, out_dir, include_hidden = false, properties = "basic", convert = true, materials, fragments = false, ...simp } = {}, opts) {
+const sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
+/** GET /api/export/status: running | done | failed | cancelled for a request id (or the running / last export). */
+export const exportStatus = ({ request_id } = {}, opts = {}) => bridgeCall(`/api/export/status${request_id ? `?request_id=${encodeURIComponent(request_id)}` : ""}`, { timeoutMs: 15000, ...opts });
+/** POST /api/export/cancel: the running export stops at its next item; the previous send in the folder stays. */
+export const cancelExport = ({ request_id } = {}, opts = {}) => { if (!request_id) fail("request_id is required (navisworks_export_status gives the running one)"); return bridgeCall("/api/export/cancel", { method: "POST", body: { request_id }, timeoutMs: 15000, ...opts }); };
+/** A job record from the bridge -> the export result, or the right error. */
+function settled(j, request_id) {
+  if (j.state === "done") return { ...(j.result || {}), request_id, state: "done" };
+  if (j.state === "cancelled") bridgeFail(`the Navisworks export ${request_id} was cancelled${j.error ? `: ${j.error}` : ""}`, "cancelled", { request_id });
+  bridgeFail(`the Navisworks export ${request_id} failed: ${j.error || "no reason given"}`, "bridge_error", { request_id });
+}
+/**
+ * After a timeout or a dropped connection: ask what happened to this request id until it ends. Never sends the export again.
+ * Navisworks busy (status times out) is waited out; Navisworks gone, or no record of the request, is an error to report.
+ */
+async function reconcileExport(request_id, { pollMs = 2000, reconcileMs = 2 * 60 * 60 * 1000, ...opts } = {}) {
+  const until = Date.now() + reconcileMs; let polls = 0;
+  for (;;) {
+    let j; polls++;
+    try { j = await exportStatus({ request_id }, opts); }
+    catch (e) {
+      if (e.status === 404) bridgeFail(`the Navisworks bridge has no record of export ${request_id} (Navisworks restarted, or the add-in is older than this client). Check Navisworks before exporting again.`, "export_unknown", { request_id });
+      if (e.code === "not_connected" || e.code === "stale_bridge") bridgeFail(`Navisworks went away while export ${request_id} was running (${e.message}). Start Navisworks and export again.`, e.code, { request_id });
+      if (e.code !== "timeout" && e.code !== "connection_lost" && !(e.status === 503)) throw e;
+    }
+    if (j && j.state && j.state !== "running") return { ...settled(j, request_id), reconciled: true, status_checks: polls };
+    if (Date.now() + pollMs > until) bridgeFail(`export ${request_id} is still running after ${Math.round(reconcileMs / 60000)} min; check Navisworks, or cancel it with navisworks_cancel_export`, "timeout", { request_id });
+    await sleep(pollMs);
+  }
+}
+/**
+ * POST /api/export, safely: a request id (made here unless given), the open document's id from a fresh /api/health as
+ * expect_document (a 409 if another file is open by then), and on a timeout or dropped connection a status check, never a
+ * second POST. Options: timeoutMs (the POST), pollMs and reconcileMs (the status checks), env.
+ */
+export async function bridgeExport(body = {}, { timeoutMs = 15 * 60 * 1000, pollMs, reconcileMs, ...opts } = {}) {
+  const request_id = body.request_id || randomUUID(); let expect = body.expect_document;
+  if (expect === undefined) {
+    let h; try { h = await bridgeCall("/api/health", { ...opts, timeoutMs: 15000 }); }
+    catch (e) { if (["not_connected", "stale_bridge", "unauthorized"].includes(e.code)) throw e; }
+    if (h?.export_running) bridgeFail(`an export is already running in Navisworks (request_id ${h.export_running}); wait for it (navisworks_export_status) or cancel it (navisworks_cancel_export)`, "conflict", { running: h.export_running });
+    expect = h?.document_id ?? undefined; // older add-ins do not send one
+  }
+  let r;
+  try { r = await bridgeCall("/api/export", { method: "POST", body: { ...body, request_id, ...(expect ? { expect_document: expect } : {}) }, timeoutMs, ...opts }); }
+  catch (e) { if (e.code !== "timeout" && e.code !== "connection_lost") throw Object.assign(e, { request_id }); return reconcileExport(request_id, { pollMs, reconcileMs, ...opts }); }
+  if (r.repeated) return r.state === "running" ? reconcileExport(request_id, { pollMs, reconcileMs, ...opts }) : settled(r, request_id);
+  return { ...r, request_id };
+}
+export async function exportSelection({ name, out_dir, include_hidden = false, properties = "basic", convert = true, materials, fragments = false, request_id, ...simp } = {}, opts) {
   if (out_dir && !isAbsolute(out_dir)) fail("out_dir must be an absolute folder on the PC running Navisworks");
-  const r = await bridgeCall("/api/export", { method: "POST", body: { name, out_dir, include_hidden, properties, ...simplifyBody(simp) }, ...opts });
+  const r = await bridgeExport({ name, out_dir, include_hidden, properties, ...simplifyBody(simp), ...(request_id ? { request_id } : {}) }, opts);
   if (!convert || !r.dir || !existsSync(r.dir)) return { export: r, note: convert ? "The export folder is not visible from here; run navisworks_import on the PC that has it." : undefined };
   return { export: r, import: await importExport(r.dir, { materials, fragments }) };
 }

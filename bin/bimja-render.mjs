@@ -12,7 +12,8 @@ const help = `bimja-render — BIMja Render & Viz platform
   estimate <job.json>        frames and CPU time
   render <job.json> [--out renders]   render with Blender on this PC and wait
   cloud <job.json> [--repo owner/repo]   render with Blender on a GitHub-hosted runner
-  navisworks status | selection | viewpoints        talk to the BIMja add-in running inside Navisworks
+  navisworks status | selection | viewpoints        talk to the BIMja add-in running inside Navisworks (status: heartbeat, busy, running export)
+  navisworks export-status [request-id] | cancel <request-id>   what happened to an export (after a timeout), or stop a running one
   navisworks export [--name n] [--fragments] [--materials model|presentation] [--simplify none|light|strong|auto] [--min-size m] [--detail m] [--no-instances]   export the selection and convert it
   navisworks import <export-folder> [--out dir] [--fragments] [--materials ...]  convert an export folder to scene + jobs
   navisworks send [--project dir] [--materials ...] [--simplify ...]   send or update the selection into a viz project (keeps viz edits; simplify auto by default)
@@ -47,6 +48,8 @@ else if (cmd === "navisworks") { const nw = await import("../src/navisworks.js")
   const o = { materials: opt("--materials", "model"), fragments: flag("--fragments") };
   const simp = { simplify: opt("--simplify"), min_size_m: opt("--min-size"), detail_m: opt("--detail"), ...(flag("--no-instances") ? { instances: false } : {}) };
   if (sub === "status") out(await nw.navisworksStatus()); else if (sub === "selection") out(await nw.bridgeCall("/api/selection")); else if (sub === "viewpoints") { const r = await nw.bridgeCall("/api/viewpoints"); out({ ...r, shots: nw.viewpointsToShots(r.viewpoints) }); }
+  else if (sub === "export-status") out(await nw.exportStatus({ request_id: rest[0] && !rest[0].startsWith("--") ? rest[0] : undefined }));
+  else if (sub === "cancel" && rest[0]) out(await nw.cancelExport({ request_id: rest[0] }));
   else if (sub === "export") out(await nw.exportSelection({ ...o, ...simp, name: opt("--name"), out_dir: opt("--out-dir") }));
   else if (sub === "import" && rest[0] && !rest[0].startsWith("--")) out(await nw.importExport(rest[0], { ...o, out: opt("--out") }));
   else if (sub === "send") { const { TOOLS } = await import("../src/mcp.js"); out(await TOOLS.find((t) => t.name === "navisworks_send_scene").run({ project: opt("--project"), materials: o.materials, ...Object.fromEntries(Object.entries(simp).filter(([, v]) => v != null)) })); }

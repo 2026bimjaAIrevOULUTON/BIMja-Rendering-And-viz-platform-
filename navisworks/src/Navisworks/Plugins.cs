@@ -69,6 +69,23 @@ namespace BIMja.NavisworksBridge.Navisworks
             return string.IsNullOrEmpty(doc.FileName) ? "untitled:" + doc.Title : Path.GetFullPath(doc.FileName);
         }
 
+        /// <summary>GET /api/health. While an export holds the main thread, the last answer marked busy (no waiting); else a fresh one.</summary>
+        static object Health()
+        {
+            if (ExportJobs.Shared.Running != null) return ExportJobs.Shared.BusyHealth(DateTime.UtcNow);
+            var h = (Dictionary<string, object>)OnMain(() =>
+            {
+                var d = Exporter.Health();
+                d["document_id"] = NwApp.ActiveDocument == null ? null : ExportJobs.DocumentId(DocumentKey()); // pass back as expect_document
+                return d;
+            });
+            ExportJobs.Shared.RememberHealth(h);
+            return ExportJobs.Shared.BusyHealth(DateTime.UtcNow); // adds busy: false, export_running: null
+        }
+
+        static string QueryValue(BridgeRequest r, string name) =>
+            (r.Query ?? "").Split('&').Select(kv => kv.Split(new[] { '=' }, 2)).Where(kv => kv.Length == 2 && kv[0] == name).Select(kv => Uri.UnescapeDataString(kv[1].Replace('+', ' '))).FirstOrDefault();
+
         /// <summary>The BIMja project folder linked to the open file, or the default one (not yet linked).</summary>
         internal static (string folder, bool linked) Project()
         {
@@ -80,7 +97,22 @@ namespace BIMja.NavisworksBridge.Navisworks
         {
             switch (r.Method + " " + r.Path)
             {
-                case "GET /api/health": return OnMain(Exporter.Health);
+                case "GET /api/health": return Health();
+                // Transport (issue #12): request ids, one export at a time, status and cancel. These never wait for the main thread.
+                case "GET /api/export/status":
+                    {
+                        var id = QueryValue(r, "request_id");
+                        var job = id != null ? ExportJobs.Shared.Get(id) : ExportJobs.Shared.Running ?? ExportJobs.Shared.Last;
+                        if (job == null) throw new BridgeException(404, id != null ? $"no export with request_id {id} (Navisworks may have restarted since; only the last 20 are kept)" : "no export since Navisworks started");
+                        return job.ToJson();
+                    }
+                case "POST /api/export/cancel":
+                    {
+                        var id = QueryValue(r, "request_id") ?? Json.GetString(r.JsonBody(), "request_id") ?? throw new BridgeException(400, "request_id is required");
+                        var job = ExportJobs.Shared.Get(id) ?? throw new BridgeException(404, $"no export with request_id {id}");
+                        var asked = ExportJobs.Shared.Cancel(id);
+                        var o = job.ToJson(); o["cancel_requested"] = asked; if (!asked) o["note"] = $"the export is already {job.State}"; return o;
+                    }
                 case "GET /api/selection": return OnMain(Exporter.Selection);
                 case "GET /api/viewpoints": return OnMain(Exporter.Viewpoints);
                 case "GET /api/project":
@@ -117,11 +149,22 @@ namespace BIMja.NavisworksBridge.Navisworks
                             MinSizeM = b.ContainsKey("min_size_m") ? Json.GetNumber(b, "min_size_m", 0) : (double?)null, DetailM = b.ContainsKey("detail_m") ? Json.GetNumber(b, "detail_m", 0) : (double?)null,
                             Instances = !b.ContainsKey("instances") || Json.GetBool(b, "instances"),
                             Format = Json.GetString(b, "format", "glb"), Batches = Json.GetString(b, "batches", "whole"), BatchMaxItems = (int)Json.GetNumber(b, "batch_max_items", 200000) };
-                        return OnMain(() => Exporter.Export(o));
+                        var expect = Json.GetString(b, "expect_document");
+                        var (job, isNew) = ExportJobs.Shared.Begin(Json.GetString(b, "request_id"), DateTime.UtcNow); // 409 while another export runs
+                        if (!isNew) { var seen = job.ToJson(); seen["repeated"] = true; return seen; } // same request again: never a second export
+                        o.Job = job;
+                        var result = ExportJobs.Shared.Run(job, () => OnMain(() =>
+                        {
+                            if (!string.IsNullOrEmpty(expect) && ExportJobs.DocumentId(DocumentKey()) != expect)
+                                throw new BridgeException(409, "the document open in Navisworks is not the one this export was meant for (expect_document differs); check Navisworks and ask again");
+                            return Exporter.Export(o);
+                        }));
+                        if (result is Dictionary<string, object> d) { d["request_id"] = job.Id; d["state"] = "done"; }
+                        return result;
                     }
                 default:
                     if (r.Path.StartsWith("/api/render")) return Renderer.Handle(r, OnMain); // Navisworks' own renderer: Navisworks/Renderer.cs
-                    throw new BridgeException(404, $"no such endpoint: {r.Method} {r.Path} (GET /api/health, /api/selection, /api/viewpoints, /api/project, /api/site, /api/redlines, /api/ui/commands; POST /api/export, /api/viewpoints/save, /api/render, /api/selection/footprint, /api/selection/set, /api/components, /api/sets/save, /api/appearance/colours, /api/ui/command, /api/ui/tree, /api/ui/invoke; see docs/NAVISWORKS-STUDIO.md)");
+                    throw new BridgeException(404, $"no such endpoint: {r.Method} {r.Path} (GET /api/health, /api/selection, /api/viewpoints, /api/project, /api/site, /api/redlines, /api/ui/commands; GET /api/export/status; POST /api/export, /api/export/cancel, /api/viewpoints/save, /api/render, /api/selection/footprint, /api/selection/set, /api/components, /api/sets/save, /api/appearance/colours, /api/ui/command, /api/ui/tree, /api/ui/invoke; see docs/NAVISWORKS-STUDIO.md)");
             }
         }
     }
@@ -183,7 +226,8 @@ namespace BIMja.NavisworksBridge.Navisworks
                     if (pick.ShowDialog() != DialogResult.OK) return 0;
                     outDir = pick.SelectedPath;
                 }
-                var r = Exporter.Export(new ExportOptions { Format = "bimja", Batches = ask == DialogResult.Yes ? "models" : "whole", OutDir = outDir, Simplify = "auto" });
+                var (job, _) = ExportJobs.Shared.Begin("ribbon-bimja-" + DateTime.UtcNow.ToString("yyyyMMddHHmmss"), DateTime.UtcNow);
+                var r = (Dictionary<string, object>)ExportJobs.Shared.Run(job, () => Exporter.Export(new ExportOptions { Format = "bimja", Batches = ask == DialogResult.Yes ? "models" : "whole", OutDir = outDir, Simplify = "auto", Job = job }));
                 var files = (List<object>)r["files"]; var warnings = (List<object>)r["warnings"];
                 var list = string.Join("\n", files.Cast<Dictionary<string, object>>().Select(f => $"  {Path.GetFileName((string)f["file"])}: {f["items"]:N0} items, {f["triangles"]:N0} triangles"));
                 MessageBox.Show($"Wrote {files.Count} .bimja file(s) to\n{r["dir"]}\n\n{list}\n\nOpen them in the BIMja rendering studio (render.html): Open .bimja, and pick all files of the folder to see the batches together." +
@@ -207,7 +251,8 @@ namespace BIMja.NavisworksBridge.Navisworks
                 var (folder, linked) = Bridge.Project();
                 if (!linked) ProjectLinks.Set(ProjectLinks.DefaultPath, Bridge.DocumentKey(), folder);
                 var source = Path.Combine(folder, "source");
-                var r = Exporter.Export(new ExportOptions { ExactDir = source, Simplify = "auto" }); // auto: instances always; light (leave out under 5 cm, 5 mm detail) above 50,000 items
+                var (job, _) = ExportJobs.Shared.Begin("ribbon-send-" + DateTime.UtcNow.ToString("yyyyMMddHHmmss"), DateTime.UtcNow); // API callers see it and get a 409, not a hang
+                var r = (Dictionary<string, object>)ExportJobs.Shared.Run(job, () => Exporter.Export(new ExportOptions { ExactDir = source, Simplify = "auto", Job = job })); // auto: instances always; light (leave out under 5 cm, 5 mm detail) above 50,000 items
                 var warnings = (List<object>)r["warnings"];
                 var simplified = (long)r["instanced"] > 0 || (long)r["left_out_small"] > 0 ? $"\n{r["instanced"]:N0} repeated items sent as instances ({r["triangles_stored"]:N0} triangles stored); {r["left_out_small"]:N0} small items left out (simplify {r["simplify"]})." : "";
                 var sent = $"Sent {r["items"]} items ({r["triangles"]:N0} triangles) and {r["viewpoints"]} saved viewpoints to\n{source}" + simplified + (warnings.Count > 0 ? "\n\nCheck: " + string.Join("\n", warnings) : "");
