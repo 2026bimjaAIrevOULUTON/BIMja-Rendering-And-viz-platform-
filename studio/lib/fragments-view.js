@@ -56,10 +56,17 @@ function setSun(hour) { // a mid-latitude sun: east in the morning, south (-z in
 }
 
 // ---------------------------------------------------------------- post (AO + SMAA), three quality levels
-const composer = new EffectComposer(renderer); composer.addPass(new RenderPass(scene, camera));
+const composer = new EffectComposer(renderer);
+// The HUD counts what the model pass draws: renderer.info is reset by every later post pass (the last one draws one quad).
+class CountingPass extends RenderPass { render(...a) { super.render(...a); const r = renderer.info.render; this.drawn = { calls: r.calls, triangles: r.triangles }; } }
+const scenePass = new CountingPass(scene, camera); scenePass.drawn = { calls: 0, triangles: 0 }; composer.addPass(scenePass);
 const gtao = new GTAOPass(scene, camera, 1, 1); gtao.updateGtaoMaterial({ radius: 0.6, distanceExponent: 1.5, thickness: 1.5, scale: 1.2 }); composer.addPass(gtao);
 const smaa = new SMAAPass(); composer.addPass(smaa); composer.addPass(new OutputPass());
-function setQuality(q) { gtao.enabled = q === "high"; smaa.enabled = q !== "fast"; renderer.shadowMap.enabled = q !== "fast"; sun.castShadow = q !== "fast"; renderer.setPixelRatio(q === "fast" ? 1 : Math.min(devicePixelRatio, 1.5)); resize(); scene.traverse((o) => { if (o.material) o.material.needsUpdate = true; }); }
+// Fragments draws far and small elements as simple boxes or leaves them out (its tile LOD). Its own default is the
+// lowest detail (graphicsQuality 0), which drops many elements when the whole model is on screen; the look levels set it.
+const DETAIL = { high: 1, medium: 0.7, fast: 0.3 }; let detail = DETAIL.high;
+function setDetail(q) { detail = DETAIL[q] ?? DETAIL.high; if (!fragments) return; fragments.settings.graphicsQuality = detail; for (const m of models) m.graphicsQuality = detail; refreshTiles(true); }
+function setQuality(q) { setDetail(q); gtao.enabled = q === "high"; smaa.enabled = q !== "fast"; renderer.shadowMap.enabled = q !== "fast"; sun.castShadow = q !== "fast"; renderer.setPixelRatio(q === "fast" ? 1 : Math.min(devicePixelRatio, 1.5)); resize(); scene.traverse((o) => { if (o.material) o.material.needsUpdate = true; }); }
 
 function resize() { const w = innerWidth, h = innerHeight; renderer.setSize(w, h, false); composer.setSize(w, h); camera.aspect = w / h; camera.updateProjectionMatrix(); dirty(); }
 addEventListener("resize", resize);
@@ -72,10 +79,15 @@ async function frags() {
   await import("@thatopen/fragments/inline.mjs"); // registers the worker bundled in the library (no worker file to host)
   const FRAGS = await import("@thatopen/fragments/index.mjs");
   fragments = new FRAGS.FragmentsModels(await FRAGS.FragmentsModels.getWorker());
-  fragments.models.list.onItemSet.add(({ value }) => { value.useCamera(camera); scene.add(value.object); fragments.update(true); });
+  fragments.settings.graphicsQuality = detail;
+  // Fragments streams tiles in the background and keeps refining them after the camera stops. This viewer only draws on
+  // change, so every finished tile update has to ask for a frame; without it the screen kept the half-loaded state
+  // (parts of the model missing, most of all with the whole model on screen) until the next mouse move.
+  fragments.models.list.onItemSet.add(({ value }) => { value.useCamera(camera); value.graphicsQuality = detail; value.onViewUpdated?.add(() => dirty()); scene.add(value.object); refreshTiles(true); });
   return fragments;
 }
-let shadowSweep = 0; function shadowsOn(root) { root.traverse((o) => { if (o.isMesh && !o.userData.bimjaShadow) { o.castShadow = o.receiveShadow = true; o.userData.bimjaShadow = true; } }); }
+function refreshTiles(force = false) { return fragments ? fragments.update(force).then(() => dirty(), (e) => console.warn("tiles:", e)) : Promise.resolve(); }
+let shadowSweep = 0; function shadowsOn(root) { let n = 0; root.traverse((o) => { if (o.isMesh && !o.userData.bimjaShadow) { o.castShadow = o.receiveShadow = true; o.userData.bimjaShadow = true; n++; } }); return n; }
 
 // A heavy Navisworks model arrives as several Fragments parts (fragments/index.json); every part opens into the same
 // scene, and each edit below (hide, doors, materials, picking) runs on all of them.
@@ -83,7 +95,8 @@ async function clearModels(F) { for (const m of models) { await F.disposeModel?.
 async function addFrag(F, buf, id) { const m = await F.load(buf, { modelId: id.replace(/\W+/g, "-") + "-" + Date.now().toString(36), camera }); models.push(m); model = models[0]; return m; }
 async function finishOpen(label, bytes, parts = 1) {
   await fragments.update(true); loadSeconds = (performance.now() - loadStarted) / 1000;
-  const box = new THREE.Box3(); for (const m of models) box.expandByObject(m.object); if (!box.isEmpty()) { modelBox = box; frame(box); }
+  // the whole model, not only the tiles loaded so far
+  const box = new THREE.Box3(); for (const m of models) modelBounds(m, box); if (!box.isEmpty()) { modelBox = box; frame(box); }
   for (const m of models) shadowsOn(m.object); setSun(Number($("sun").value)); await applyHide(); dressing();
   info(`${label}: ${(bytes / 1e6).toFixed(1)} MB${parts > 1 ? ` in ${parts} parts` : ""}, opened in ${loadSeconds.toFixed(1)} s.`);
 }
@@ -97,6 +110,7 @@ async function openParts(id, index) {
     const buf = await (await api(`/projects/${encodeURIComponent(id)}/fragments/${part.file}`)).arrayBuffer(); bytes += buf.byteLength; await addFrag(F, buf, `${id}-${i + 1}`); await F.update(true); dirty(); }
   await finishOpen(id, bytes, index.parts.length);
 }
+function modelBounds(m, box) { const b = m.box; if (b && !b.isEmpty()) box.union(b); else box.expandByObject(m.object); return box; }
 async function eachModel(f) { for (const m of models) if (m.getLocalIdsByGuids) await f(m); }
 async function localIds(m, guids) { return (await m.getLocalIdsByGuids(guids)).filter((n) => n !== null); }
 async function applyHide() { // design-option duplicates etc. that the project hides (viz.hide.ids are IFC GlobalIds)
@@ -201,9 +215,20 @@ async function openProject(id) { projectId = id; sk.summary = null; $("skLevel")
 $("project").onchange = (e) => e.target.value && openProject(e.target.value);
 $("frag").onchange = async (e) => { const f = e.target.files[0]; if (!f) return; projectId = null; try { await openFrag(await f.arrayBuffer(), f.name); } catch (err) { info(`Could not open ${f.name}: ${err.message}`); } e.target.value = ""; };
 $("viz").onchange = async (e) => { const f = e.target.files[0]; if (!f) return; try { useViz(JSON.parse(await f.text())); info(`${Object.keys(viz.viewpoints || {}).length} viewpoints, ${Object.keys(viz.paths || {}).length} walkthroughs.`); } catch (err) { info(`Could not read ${f.name}: ${err.message}`); } e.target.value = ""; };
-$("ifc").onchange = async (e) => { const f = e.target.files[0]; if (!f) return; const id = f.name.replace(/\.ifc$/i, "").replace(/[^\w.-]+/g, "-").slice(0, 60);
-  try { info(`Importing ${f.name} on this PC (geometry, Fragments, walkthroughs)...`); const t = performance.now(); const r = await (await api(`/projects/${encodeURIComponent(id)}/ifc?name=${encodeURIComponent(f.name.replace(/\.ifc$/i, ""))}`, { method: "POST", body: f })).json();
-    info(`Imported in ${((performance.now() - t) / 1000).toFixed(1)} s: ${r.elements} elements, ${r.triangles} triangles, ${r.paths} walkthroughs.`); await openProject(id); } catch (err) { info(`Import failed: ${err.message}`); } e.target.value = ""; };
+// Import a model on this PC: IFC, or OpenUSD (.usd .usda .usdc .usdz). The agent turns it into Fragments with properties,
+// instancing, viewpoints and walkthroughs, and this viewer opens it. USD needs Python with usd-core on the PC (GET /api/usd says).
+const MODEL_EXT = /\.(ifc|usd|usda|usdc|usdz)$/i, USD_FILE = /\.(usd|usda|usdc|usdz)$/i;
+$("ifc").onchange = async (e) => { const f = e.target.files[0]; e.target.value = ""; if (!f) return; if (!MODEL_EXT.test(f.name)) return info(`${f.name}: pick an .ifc, .usd, .usda, .usdc or .usdz file.`);
+  const base = f.name.replace(MODEL_EXT, ""), id = base.replace(/[^\w.-]+/g, "-").replace(/^[^\w]+/, "").slice(0, 60) || "model", usd = USD_FILE.test(f.name);
+  let tick; try {
+    if (usd) { const st = await (await api("/usd")).json(); if (!st.ready) return info(`USD import needs Python with usd-core and numpy on this PC. Run: ${st.install}`); }
+    const t = performance.now(), mb = (f.size / 1048576).toFixed(f.size > 1048576 * 10 ? 0 : 1);
+    const say = () => info(`Importing ${f.name} (${mb} MB) on this PC: ${usd ? "reading USD, instancing, " : ""}Fragments, walkthroughs... ${Math.round((performance.now() - t) / 1000)} s`); say(); tick = setInterval(say, 1000);
+    const r = await (await api(`/projects/${encodeURIComponent(id)}/import?file=${encodeURIComponent(f.name)}&name=${encodeURIComponent(base)}`, { method: "POST", body: f })).json();
+    clearInterval(tick); const u = r.usd, n = (x) => Number(x || 0).toLocaleString();
+    info(`Imported in ${((performance.now() - t) / 1000).toFixed(1)} s: ${n(r.elements)} elements, ${n(r.triangles)} triangles${u ? `, ${n(u.instanced)} instanced${u.left_out_small ? `, ${n(u.left_out_small)} small parts left out` : ""}, ${n(u.viewpoints)} USD cameras` : ""}, ${r.paths} walkthroughs.${r.warnings?.length ? ` ${r.warnings.length} warning(s): ${r.warnings[0]}` : ""}`);
+    const sel = $("project"); if (sel && ![...sel.options].some((o) => o.value === id)) { const o = document.createElement("option"); o.value = id; o.textContent = `${base} (${r.elements} elements)`; sel.append(o); } if (sel) sel.value = id; await openProject(id);
+  } catch (err) { info(`Import failed: ${err.message}`); } finally { clearInterval(tick); } };
 $("mode").onchange = (e) => setMode(e.target.value); $("sun").oninput = (e) => setSun(Number(e.target.value)); $("quality").onchange = (e) => setQuality(e.target.value); $("cut").onchange = applySection;
 
 // ---------------------------------------------------------------- sketch mode: draw a walkthrough over the floor plan
@@ -298,17 +323,17 @@ canvas.addEventListener("pointerup", async (e) => {
 
 // ---------------------------------------------------------------- loop: render on change only, and measure
 let needs = true, forceFrames = false; function dirty() { needs = true; }
-controls.addEventListener("change", dirty); controls.addEventListener("end", () => fragments?.update(true));
+controls.addEventListener("change", dirty); controls.addEventListener("end", () => refreshTiles(true));
 let prev = performance.now(), frames = 0, fpsT = prev, fps = 0, ms = 0;
 renderer.setAnimationLoop((now) => {
   const dt = Math.min(0.1, (now - prev) / 1000); prev = now;
-  const moved = stepWalk(now) | stepMove(dt) | controls.update(); if (moved) { needs = true; fragments?.update(); }
-  if (now - shadowSweep > 1000 && models.length) { shadowSweep = now; for (const m of models) shadowsOn(m.object); }
+  const moved = stepWalk(now) | stepMove(dt) | controls.update(); if (moved) { needs = true; refreshTiles(); }
+  if (now - shadowSweep > 1000 && models.length) { shadowSweep = now; let n = 0; for (const m of models) n += shadowsOn(m.object); if (n) needs = true; }
   recordKey(now);
   if (!needs && !forceFrames && !rec && !media) return; needs = false;
   const t0 = performance.now(); composer.render(); ms = performance.now() - t0; frames++;
-  if (now - fpsT > 500) { fps = (frames * 1000) / (now - fpsT); frames = 0; fpsT = now; const i = renderer.info;
-    $("hud").textContent = [`${fps.toFixed(0)} fps   ${ms.toFixed(1)} ms cpu/frame`, `draw calls ${i.render.calls}   triangles ${(i.render.triangles / 1e6).toFixed(2)} M`, `model ${model ? "loaded" + (loadSeconds ? ` in ${loadSeconds.toFixed(1)} s` : "") : "none"}   mode ${mode}`, `position ${fromThree(camera.position).map((n) => n.toFixed(1)).join(", ")} m`].join("\n"); }
+  if (now - fpsT > 500) { fps = (frames * 1000) / (now - fpsT); frames = 0; fpsT = now; const d = scenePass.drawn;
+    $("hud").textContent = [`${fps.toFixed(0)} fps   ${ms.toFixed(1)} ms cpu/frame`, `draw calls ${d.calls}   triangles ${(d.triangles / 1e6).toFixed(2)} M`, `model ${model ? "loaded" + (loadSeconds ? ` in ${loadSeconds.toFixed(1)} s` : "") : "none"}   mode ${mode}`, `position ${fromThree(camera.position).map((n) => n.toFixed(1)).join(", ")} m`].join("\n"); }
 });
 setQuality("high"); setSun(Number($("sun").value)); dressing(); listProjects();
 if (!agent) info("Open a model.frag with its viz.json, or run `bimja-render serve` on this PC and open the link it prints to list your projects.");

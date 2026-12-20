@@ -22,6 +22,8 @@ Repository: https://github.com/2026bimjaAIrevOULUTON/BIMja-Rendering-And-viz-pla
 10. **From an IFC.** `bimja-render import model.ifc` or `viz_project_update {project, from: "model.ifc"}`: scene, `model.frag`, auto viewpoints and walkthroughs (Drone, Approach, Interior per main floor), dressing and the `showcase` look. Real-time fly-through: `fragments.html` from `serve`. Paths recorded there come back as viz paths for Blender.
 11. **Show it in the web app.** `studio_launch` starts the app on the PC and returns the link; `studio_show {project, viewpoint, path, sun_hour, reload}` moves what the person sees in every open tab. The app's own chat box does the same from the browser (docs/CHAT-AND-PLUGIN.md).
 
+11. **From OpenUSD.** `usd_status` (Python with `usd-core` and `numpy`), then `bimja-render import model.usdc` or `viz_project_update {project, from: "model.usdc"}`: same project as from IFC; USD instancing, PointInstancers, `ifc:*` / `bim:*` attributes and cameras are kept. Say what was left out. Details: docs/USD-IMPORT.md. The person views it in the local web app (Import IFC / USD in the real-time viewer does the same import); no Blender or Unreal is needed to view it.
+
 ## Practice
 - Delivery-focused captions only; no hype words on screen.
 - State that renders show the model with presentation dressing; illustrative, not survey or engineering outputs.

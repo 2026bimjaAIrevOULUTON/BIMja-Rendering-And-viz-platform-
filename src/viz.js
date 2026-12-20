@@ -14,7 +14,7 @@
 // Every function here is plain data in, plain data out, so the MCP tools, the CLI and tests share it. MIT licence.
 import { cameraAt } from "../studio/lib/shots.js"; import { traceSketch, timeKeys, doorsOnPath } from "./sketch.js"; import { planSvg } from "./plan.js";
 import { readFileSync, writeFileSync, existsSync, mkdirSync, copyFileSync, rmSync } from "node:fs"; import { join, resolve, dirname } from "node:path";
-import { readExport, importExport, viewpointCamera } from "./navisworks.js"; import { checkJob, estimate, LOOKS } from "./job.js";
+import { readExport, importExport, viewpointCamera } from "./navisworks.js"; import { isUsd, usdToExport } from "./usd.js"; import { checkJob, estimate, LOOKS } from "./job.js";
 import { ifcToScene } from "./ifc-import.js"; import { fragmentsAvailable, ifcToFragments } from "./fragments.js";
 import { autoWalkthrough } from "./walkthrough.js"; import { autoDressing, autoHide, interiorLights } from "./dressing.js";
 import { isHeavy, readLightScene, projectIds, projectFragments, clearHeavy, readScenePartsIndex, writeScenePart, SCENE_PARTS_DIR, SCENE_PARTS_FORMAT } from "./heavy.js";
@@ -103,16 +103,18 @@ export const saveViz = (dir, viz) => { writeFileSync(paths(resolve(dir)).viz, JS
 export function editViz(dir, f) { const P = loadProject(dir); const out = f(P.viz, P.scene, P); saveViz(P.paths.dir, P.viz); return out; }
 
 /**
- * Create or update a project from a Navisworks export folder (model.glb + manifest.json + viewpoints.json) or from a
- * BIMja render scene file. viz.json is kept; viewpoints and walkthroughs from Navisworks are refreshed, ones made by
- * agents are kept. Returns what changed (elements added, removed, kept) so an agent can say what the update did.
+ * Create or update a project from a Navisworks export folder (model.glb + manifest.json + viewpoints.json), an IFC file, an
+ * OpenUSD file (.usd, .usda, .usdc, .usdz: converted to an export folder in source/ first, see src/usd.js) or a BIMja render
+ * scene file. viz.json is kept; viewpoints and walkthroughs from the source are refreshed, ones made by agents are kept.
+ * Returns what changed (elements added, removed, kept) so an agent can say what the update did.
+ * USD only: { simplify, min_size_m, detail_m, instances, properties, meters_per_unit, keep_spaces } go to the converter.
  */
-export async function updateProject(dir, from, { name, materials = "model", fragments, auto } = {}) {
+export async function updateProject(dir, from, { name, materials, fragments, auto, simplify, min_size_m, detail_m, instances, properties, meters_per_unit, keep_spaces, onProgress } = {}) {
   const p = paths(resolve(dir || fail("project folder is required"))); mkdirSync(p.dir, { recursive: true });
   const before = existsSync(p.scene) ? new Set(projectIds(p.dir, p.scene)) : null;
   const viz = existsSync(p.viz) ? { ...emptyViz(), ...JSON.parse(readFileSync(p.viz, "utf8")) } : emptyViz();
-  let result, sourceKind; const isIfc = /\.ifc$/i.test(String(from || "")); auto = auto ?? (isIfc || undefined); if (!isIfc) fragments = fragments ?? false;
-  from = resolve(from || fail("from is required: a Navisworks export folder, an .ifc file or a scene.json"));
+  let result, sourceKind; const isIfc = /\.ifc$/i.test(String(from || "")), usd = isUsd(from); auto = auto ?? (isIfc || usd || undefined); if (!isIfc && !usd) fragments = fragments ?? false;
+  from = resolve(from || fail("from is required: a Navisworks export folder, an .ifc or .usd file, or a scene.json"));
   if (/\.ifc$/i.test(from)) {
     // IFC straight in: scene.json for Blender, model.frag for the real-time viewer, the IFC kept in source/
     sourceKind = "ifc"; clearHeavy(p.dir); const bytes = readFileSync(from); const t0 = Date.now(); const im = await ifcToScene(bytes, { name: name || from.split(/[\\/]/).pop().replace(/\.ifc$/i, "") });
@@ -125,23 +127,35 @@ export async function updateProject(dir, from, { name, materials = "model", frag
     sourceKind = "scene"; clearHeavy(p.dir); const s = JSON.parse(readFileSync(from, "utf8")); if (!Array.isArray(s.elements)) fail(`${from} is not a BIMja render scene`);
     writeFileSync(p.scene, JSON.stringify(s)); result = { scene: p.scene, elements: s.elements.length, warnings: [] };
   } else {
-    sourceKind = "navisworks"; const ex = readExport(from);
-    if (resolve(ex.dir) !== p.source) { mkdirSync(p.source, { recursive: true }); for (const f of ["model.glb", "manifest.json", "viewpoints.json"]) { rmSync(join(p.source, f), { force: true }); if (existsSync(join(ex.dir, f))) copyFileSync(join(ex.dir, f), join(p.source, f)); } }
-    result = await importExport(p.source, { out: p.dir, materials, fragments });
-    // Navisworks' saved viewpoints and walkthrough folders replace the ones from the last update; the agent's stay.
-    for (const [k, v] of Object.entries(viz.viewpoints)) if (v.source === "navisworks") delete viz.viewpoints[k];
-    for (const [k, v] of Object.entries(viz.paths)) if (v.source === "navisworks") delete viz.paths[k];
+    let usdSummary = null;
+    if (usd) {
+      // OpenUSD: converted into an export folder in source/ (the USD itself is not copied: it can be gigabytes), then the same path as Navisworks
+      sourceKind = "usd"; mkdirSync(p.source, { recursive: true }); for (const f of ["model.glb", "manifest.json", "viewpoints.json"]) rmSync(join(p.source, f), { force: true });
+      usdSummary = await usdToExport(from, p.source, { simplify, min_size_m, detail_m, instances, properties, meters_per_unit, keep_spaces, name, onProgress });
+      fragments = fragments ?? true; materials = materials ?? (usdSummary.colours_authored ? "model" : "presentation");
+      if (!before && viz.auto_materials === undefined && !usdSummary.colours_authored) viz.auto_materials = true; // grey USD: materials by component (racks, trays, pipes ...)
+    } else {
+      sourceKind = "navisworks"; const ex = readExport(from);
+      if (resolve(ex.dir) !== p.source) { mkdirSync(p.source, { recursive: true }); for (const f of ["model.glb", "manifest.json", "viewpoints.json"]) { rmSync(join(p.source, f), { force: true }); if (existsSync(join(ex.dir, f))) copyFileSync(join(ex.dir, f), join(p.source, f)); } }
+    }
+    result = await importExport(p.source, { out: p.dir, materials: materials ?? "model", fragments });
+    if (usdSummary) { result.usd = { file: from, items: usdSummary.items, triangles: usdSummary.triangles, triangles_stored: usdSummary.triangles_stored, instanced: usdSummary.instanced, left_out_small: usdSummary.left_out_small, simplify: usdSummary.simplify, viewpoints: usdSummary.viewpoints, colours_authored: usdSummary.colours_authored, seconds: usdSummary.seconds, peak_rss_mb: usdSummary.peak_rss_mb };
+    }
+    // The source's saved viewpoints and walkthrough folders replace the ones from the last update; the agent's stay.
+    const vpSource = sourceKind;
+    for (const [k, v] of Object.entries(viz.viewpoints)) if (v.source === "navisworks" || v.source === "usd") delete viz.viewpoints[k];
+    for (const [k, v] of Object.entries(viz.paths)) if (v.source === "navisworks" || v.source === "usd") delete viz.paths[k];
     // Names stay as in Navisworks (characters outside letters, digits, spaces and . _ - ( ) become -); folders of two or more become paths.
     const vps = readExport(p.source).viewpoints; const used = new Set(Object.keys(viz.viewpoints)); const folders = new Map();
     const nice = (n) => { let b = String(n || "view").replace(/[^\w .()-]+/g, "-").trim().slice(0, 56) || "view", k = b; for (let i = 2; used.has(k); i++) k = `${b} ${i}`; used.add(k); return k; };
     for (const vp of vps) { if (vp.projection === "orthographic") continue; const c = viewpointCamera(vp); const n = nice(vp.name);
-      viz.viewpoints[n] = { pos: v3(c.pos), target: v3(c.target), fov: r3(c.fov), source: "navisworks" }; const f = (vp.path || []).join(" / "); if (f) { if (!folders.has(f)) folders.set(f, []); folders.get(f).push(n); } }
-    for (const [f, names] of folders) if (names.length >= 2) { const pn = nice(f); setPath(viz, { name: pn, keys: names }); viz.paths[pn].source = "navisworks"; }
+      viz.viewpoints[n] = { pos: v3(c.pos), target: v3(c.target), fov: r3(c.fov), source: vpSource }; const f = (vp.path || []).join(" / "); if (f) { if (!folders.has(f)) folders.set(f, []); folders.get(f).push(n); } }
+    for (const [f, names] of folders) if (names.length >= 2) { const pn = nice(f); setPath(viz, { name: pn, keys: names }); viz.paths[pn].source = vpSource; }
   }
   const scene = readScene(p); const now = scene.elements.map((e) => e.id); const nowSet = new Set(now);
   // a heavy model also gets the automatic cameras, walkthroughs and dressing (Navisworks viewpoints stay), so it can be rendered straight away
   if (auto === undefined && scene.light) auto = true;
-  if (!before && (sourceKind === "ifc" || scene.light) && viz.look === "daylight") viz.look = "showcase";
+  if (!before && (sourceKind === "ifc" || sourceKind === "usd" || scene.light) && viz.look === "daylight") viz.look = "showcase";
   if (auto) { // walkthroughs, viewpoints and dressing worked out from the model; refreshed on every update, edits by people and agents kept
     for (const [k, v] of Object.entries(viz.viewpoints)) if (v.source === "auto") delete viz.viewpoints[k];
     for (const [k, v] of Object.entries(viz.paths)) if (v.source === "auto") delete viz.paths[k];
@@ -163,7 +177,7 @@ export async function updateProject(dir, from, { name, materials = "model", frag
   const missing = viz.materials.concat(viz.visibility).filter((r) => r.select?.ids && !r.select.ids.some((id) => nowSet.has(String(id)))).length;
   const warnings = [...(result.warnings || [])]; if (missing) warnings.push(`${missing} viz rule(s) name element ids that are no longer in the model`);
   if (scene.light) warnings.push(`heavy model (${result.triangles} triangles): Fragments written in ${result.fragment_parts ?? 0} part(s) for the web viewer and the render scene in ${result.scene_parts ?? 0} part(s) for Blender; camera tools use element boxes`);
-  return { project: p.dir, update: before ? "updated" : "created", ...change, elements: now.length, triangles: result.triangles, heavy: !!result.heavy, fragments: result.fragments || null, fragment_parts: result.fragment_parts ?? null, fragment_bytes: result.fragment_bytes ?? null, seconds: result.seconds ?? null, ifc: result.ifc || null,
+  return { project: p.dir, update: before ? "updated" : "created", ...change, elements: now.length, triangles: result.triangles, heavy: !!result.heavy, fragments: result.fragments || null, fragment_parts: result.fragment_parts ?? null, fragment_bytes: result.fragment_bytes ?? null, seconds: result.seconds ?? null, ifc: result.ifc || null, usd: result.usd || null,
     viewpoints: Object.keys(viz.viewpoints).length, paths: Object.keys(viz.paths).length, auto: result.auto || null, sketches_retraced: result.sketches_retraced || null, warnings, kept_edits: "materials, visibility, section box, view states and agent viewpoints in viz.json" };
 }
 

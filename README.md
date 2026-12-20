@@ -141,6 +141,7 @@ Then use **Open scene** in the studio. glTF/GLB files also open, but Blender ren
 ```bash
 npm run setup                                # once: npm packages, Blender bpy, FFmpeg check
 bimja-render import model.ifc                # scene + model.frag + auto walkthroughs, in projects/<name>/
+bimja-render import model.usdc               # OpenUSD too (pip install usd-core numpy): instancing, BIM attributes, cameras kept; or Import IFC / USD in the web viewer
 bimja-render serve                           # then open /fragments.html from the printed link (keep #token=...)
 bimja-render viz render projects/<name> --quality draft    # Cycles jobs: stills, Drone, Approach, Interior walkthroughs
 bimja-render render projects/<name>/renders/current/jobs/walk-Drone.json --out renders
@@ -266,6 +267,7 @@ Browser renders work in the hosted studio. For Blender renders, the hosted studi
 | `navisworks/` | Navisworks add-in (C#, .NET Framework 4.8) and its tests |
 | `studio/fragments.html`, `studio/lib/fragments-view.js` | Real-time viewer for Fragments: sky and sun shadows, AO, dressing, orbit / fly / walk, viewpoints and paths, section box, path and video recording, sketch mode, save viewpoint, click to apply materials |
 | `src/ifc-import.js` | IFC2x3 / IFC4 to render scene (web-ifc): geometry, materials, storeys, GlobalIds |
+| `src/usd.js`, `scripts/usd_to_export.py` | OpenUSD (.usd/.usda/.usdc/.usdz) to the export folder format, then the same pipeline: instancing, PointInstancers, `ifc:*` / `bim:*` attributes, cameras ([docs/USD-IMPORT.md](docs/USD-IMPORT.md)) |
 | `src/walkthrough.js`, `src/dressing.js` | Auto viewpoints and walkthroughs (free-space grid, eye-height routes), trees, paving, context massing, interior lights, hide list |
 | `src/sketch.js`, `src/plan.js` | Sketched walkthroughs (trace a drawn route round walls and through doors, stops, pacing) and the floor plan drawing |
 | `scripts/setup.mjs` | Installs and checks the stack before building (`npm run setup`) |
@@ -280,6 +282,7 @@ This is version 0.1.
 - **Path tracing** happens in Blender. On a 2-core CPU, a 1280 × 720 draft frame takes about 15–20 s; on a 4-core cloud CPU a 960 × 540 draft frame of a mid-size building takes about 15 s. A GPU is typically 5–20 times faster, and the worker uses one (OptiX, CUDA, HIP, oneAPI or Metal) when Blender finds it.
 - **Look compared with Lumion, Twinmotion and Enscape**: the Cycles output is physically lit and comparable in light quality, but the scene dressing is procedural (simple trees, white massing, no people, cars or furniture libraries) and materials come from the model's own colours plus presets. Asset libraries are the main gap.
 - **Real-time viewer** has not yet been measured on a desktop GPU; its frame rate depends on the PC.
+- **OpenUSD import** is tested on public and synthetic samples up to 300 million triangles; it opens in the local web viewer (Import IFC / USD) with no Blender or Unreal; a Blender render of a USD project and USD from Omniverse or SP3D have not been tried yet ([docs/USD-IMPORT.md](docs/USD-IMPORT.md)).
 - **Navisworks add-in** is built and tested without Navisworks. It has not yet been run inside Navisworks; see [what has been tested](docs/NAVISWORKS-BRIDGE.md#what-has-and-has-not-been-tested).
 - **Renders** show the model with presentation dressing (sky, sun, ground). They are not survey or engineering outputs.
 

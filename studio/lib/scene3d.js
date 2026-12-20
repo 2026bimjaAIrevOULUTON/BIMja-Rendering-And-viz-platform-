@@ -41,6 +41,19 @@ export function buildBimjaScene(scene, { material = (col) => new THREE.MeshStand
   return root;
 }
 
+/**
+ * One flat group of the glTF's drawable objects, each placed by its world transform (applied once). Copies keep their
+ * kind: an InstancedMesh (EXT_mesh_gpu_instancing: rows of racks, trees, repeated parts) keeps every instance, where a
+ * plain Mesh copy drew only the first one; lines and points stay too.
+ */
+export function flattenGltf(root) {
+  const flat = new THREE.Group(); const keep = [];
+  root.traverse((o) => { if (o.isMesh || o.isLine || o.isPoints) keep.push(o); });
+  for (const o of keep) { const m = o.clone(false); o.matrixWorld.decompose(m.position, m.quaternion, m.scale); m.updateMatrix();
+    if (m.isInstancedMesh) { m.computeBoundingBox(); m.computeBoundingSphere(); } // bounds over all instances, for culling and framing
+    if (m.isMesh) m.castShadow = m.receiveShadow = true; m.userData = { name: o.name }; flat.add(m); }
+  return flat;
+}
 /** Bounding box of design elements (site/context layers L and C ignored when others exist): [x0,y0,z0,x1,y1,z1]. */
 export function designBBox(root) {
   const box = new THREE.Box3(); const des = root.children.filter((m) => !["L", "C"].includes(m.userData.discipline)); for (const m of des.length ? des : root.children) box.expandByObject(m);

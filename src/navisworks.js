@@ -31,9 +31,15 @@ export const CATEGORY_RULES = [
 /** Map what Navisworks says about an item to { ifc_class, discipline, part }. */
 export function classify(info = {}) {
   const texts = [info.category, info.class_name, info.type, ...(info.parents || [])].filter((s) => typeof s === "string" && s);
-  for (const t of texts) for (const [re, ifc_class, discipline, part] of CATEGORY_RULES) if (re.test(t)) return { ifc_class, discipline, part };
-  return { ifc_class: "IfcBuildingElementProxy", discipline: "A", part: null };
+  let hit = { ifc_class: "IfcBuildingElementProxy", discipline: "A", part: null };
+  outer: for (const t of texts) for (const [re, ifc_class, discipline, part] of CATEGORY_RULES) if (re.test(t)) { hit = { ifc_class, discipline, part }; break outer; }
+  // An item that already says its IFC class (USD from an IFC or Revit source: ifc:class) keeps it; the rules still pick discipline and part.
+  const own = typeof info.class_name === "string" && /^Ifc[A-Z][A-Za-z]+$/.test(info.class_name) && info.class_name !== "IfcBuildingElementProxy" ? info.class_name.replace(/StandardCase$/, "") : null;
+  return own ? { ...hit, ifc_class: own } : hit;
 }
+const SOURCE_NAMES = { navisworks: "Navisworks", usd: "OpenUSD" };
+/** Display name of the program an export folder came from (manifest source.from). */
+export const sourceName = (m) => SOURCE_NAMES[m?.source?.from] || "Navisworks";
 
 // ------------------------------------------------------------------ export folder -> BIMja render scene
 /** Read an export folder: { dir, manifest, glb (path), viewpoints }. */
@@ -48,8 +54,9 @@ export function readExport(dir) {
 
 /** The scene header (everything but the elements) for an export. */
 function sceneHeader(m, project) {
-  return { format: "bimja-render-scene", version: 1, project: project || m.document?.title || m.source?.file || "Navisworks selection", units: "m", up: "z", levels: [], materials: {},
-    source: { from: "navisworks", file: m.source?.file || null, exported: m.exported || null, origin_offset_m: m.origin_offset_m || [0, 0, 0], note: "Presentation geometry exported from Navisworks. Not a survey or engineering output." } };
+  const from = SOURCE_NAMES[m.source?.from] ? m.source.from : "navisworks", label = SOURCE_NAMES[from];
+  return { format: "bimja-render-scene", version: 1, project: project || m.document?.title || m.source?.file || `${label} selection`, units: "m", up: "z", levels: [], materials: {},
+    source: { from, file: m.source?.file || null, exported: m.exported || null, origin_offset_m: m.origin_offset_m || [0, 0, 0], note: `Presentation geometry exported from ${label}. Not a survey or engineering output.` } };
 }
 /**
  * Mesh -> element: one element per Navisworks item (node extras.id), one part per mesh. Returns add(mesh, i, byId, elements),
@@ -63,7 +70,9 @@ function elementMaker(scene, materials) {
       if (materials === "model" && !scene.materials[mid]) scene.materials[mid] = { name: me.material && !/^colour /.test(me.material) ? me.material : `Navisworks colour ${me.color}`, color: me.color, opacity: r4(me.opacity), roughness: 0.7 };
       el = { id, name: String(x.name || me.name || id).slice(0, 200), ifc_class: c.ifc_class, discipline: c.discipline, material: x.material || null,
         render_material: materials === "model" ? mid : null, ...(materials === "model" ? { color: me.color } : {}),
-        category: x.category || null, source_layer: x.layer || null, source_file: x.source_file || null, parts: [], _part: c.part };
+        category: x.category || null, source_layer: x.layer || null, source_file: x.source_file || null,
+        ...(x.global_id ? { global_id: String(x.global_id) } : {}), ...(x.storey ? { storey: String(x.storey) } : {}), ...(x.usd_path ? { source_path: String(x.usd_path) } : {}),
+        ...(x.properties && typeof x.properties === "object" && Object.keys(x.properties).length ? { properties: x.properties } : {}), parts: [], _part: c.part };
       byId.set(id, el); elements.push(el); isNew = true; }
     const material = materials === "presentation" ? el._part || x.material || null : x.material || el._part || null;
     if (me.proto != null && protos) {
