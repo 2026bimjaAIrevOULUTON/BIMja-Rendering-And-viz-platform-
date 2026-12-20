@@ -6,11 +6,12 @@ import { join, resolve, dirname, extname, normalize, sep } from "node:path"; imp
 import { detectEngines } from "./engines.js"; import { detectHardware } from "./hardware.js"; import { startJob, jobs, publicJob, cancelJob } from "./blender.js"; import { estimate, checkJob } from "./job.js";
 import { isUsd, usdStatus } from "./usd.js"; import { isGltf } from "./gltf-import.js";
 import { updateProject, projectSummary, editViz, setPath, renderJobs, sketchProject, planProject, setViewpoint, setMaterial, clearMaterials, select } from "./viz.js";
-import { writeState, clearState, setLocalStudio } from "./studio.js";
+import { writeState, clearState, setLocalStudio } from "./studio.js"; import { bimjaRoots, listBimja, bimjaFile } from "./bimja-library.js";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), ".."); const STUDIO = join(ROOT, "studio");
 const PKG = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8"));
-const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".json": "application/json", ".png": "image/png", ".jpg": "image/jpeg", ".mp4": "video/mp4", ".webm": "video/webm", ".svg": "image/svg+xml", ".glb": "model/gltf-binary", ".frag": "application/octet-stream", ".hdr": "application/octet-stream" };
+const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".json": "application/json", ".png": "image/png", ".jpg": "image/jpeg", ".mp4": "video/mp4", ".webm": "video/webm", ".svg": "image/svg+xml", ".glb": "model/gltf-binary", ".frag": "application/octet-stream", ".hdr": "application/octet-stream", ".bimja": "application/octet-stream", ".mjs": "text/javascript" };
+const THREE_DIR = join(ROOT, "node_modules", "three"); const THREE_CDN = "https://cdn.jsdelivr.net/npm/three@0.187.0/";
 const ALLOWED_ORIGINS = [/^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/, /^https:\/\/2026bimjaairevouluton\.github\.io$/i, ...(process.env.BIMJA_RENDER_ORIGINS || "").split(",").filter(Boolean).map((o) => new RegExp(`^${o.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`))];
 
 const PROJECT = /^[\w][\w.-]{0,63}$/;
@@ -51,10 +52,14 @@ export function createAgent({ port = 7788, host = "127.0.0.1", token = process.e
 
   const server = http.createServer(async (req, res) => {
     const url = new URL(req.url, `http://${req.headers.host || host}`); const origin = req.headers.origin;
-    if (origin && ALLOWED_ORIGINS.some((r) => r.test(origin))) { res.setHeader("Access-Control-Allow-Origin", origin); res.setHeader("Vary", "Origin"); res.setHeader("Access-Control-Allow-Headers", "Authorization, Content-Type"); res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS"); res.setHeader("Access-Control-Allow-Private-Network", "true"); }
+    if (origin && ALLOWED_ORIGINS.some((r) => r.test(origin))) { res.setHeader("Access-Control-Allow-Origin", origin); res.setHeader("Vary", "Origin"); res.setHeader("Access-Control-Allow-Headers", "Authorization, Content-Type, Range"); res.setHeader("Access-Control-Expose-Headers", "Content-Range, Content-Length"); res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS"); res.setHeader("Access-Control-Allow-Private-Network", "true"); }
     if (req.method === "OPTIONS") return send(res, 204, "", "text/plain");
     try {
       const p = url.pathname;
+      if (p.startsWith("/vendor/three/")) { // three.js for the rendering studio: from node_modules when installed (works offline), else the same version from the CDN
+        const f = fileUnder(THREE_DIR, decodeURIComponent(p.slice("/vendor/three/".length)));
+        if (f && existsSync(f) && !statSync(f).isDirectory()) { res.writeHead(200, { "Content-Type": TYPES[extname(f)] || "text/javascript", "Cache-Control": "max-age=3600" }); return createReadStream(f).pipe(res); }
+        res.writeHead(302, { Location: THREE_CDN + p.slice("/vendor/three/".length) }); return res.end(); }
       if (!p.startsWith("/api/") && p !== "/mcp") { // the studio itself
         const f = fileUnder(STUDIO, p === "/" ? "index.html" : decodeURIComponent(p.slice(1))); if (!f || !existsSync(f) || statSync(f).isDirectory()) return send(res, 404, "not found", "text/plain");
         res.writeHead(200, { "Content-Type": TYPES[extname(f)] || "application/octet-stream" }); return createReadStream(f).pipe(res);
@@ -75,6 +80,13 @@ export function createAgent({ port = 7788, host = "127.0.0.1", token = process.e
       // viz projects under projectsRoot: the real-time viewer loads model.frag + viz.json from here and saves recorded walkthroughs back
       if (p === "/api/projects") { mkdirSync(projectsRoot, { recursive: true }); const list = readdirSync(projectsRoot).filter((n) => PROJECT.test(n) && existsSync(join(projectsRoot, n, "scene.json")));
         return send(res, 200, { root: projectsRoot, projects: list.map((n) => { try { const s = projectSummary(join(projectsRoot, n)); return { id: n, name: s.name, elements: s.elements, fragments: !!s.fragments, viewpoints: s.viz.viewpoints.length, paths: Object.keys(s.viz.paths).length }; } catch (e) { return { id: n, error: e.message }; } }) }); }
+      // .bimja files on this PC (project folders, the add-in's export folder, BIMJA_FILES): listed, then read by range by the rendering studio
+      if (p === "/api/bimja") return send(res, 200, listBimja(bimjaRoots({ projectsRoot })));
+      m = p.match(/^\/api\/bimja\/file\/([\w-]+)$/); if (m) { const f = bimjaFile(bimjaRoots({ projectsRoot }), m[1]); if (!f) return send(res, 404, { error: "no such .bimja file" });
+        const size = statSync(f).size; const range = /^bytes=(\d+)-(\d*)$/.exec(req.headers.range || "");
+        if (range) { const a = Number(range[1]), b = Math.min(size - 1, range[2] ? Number(range[2]) : size - 1); if (a > b || a >= size) { res.writeHead(416, { "Content-Range": `bytes */${size}` }); return res.end(); }
+          res.writeHead(206, { "Content-Type": "application/octet-stream", "Content-Length": b - a + 1, "Content-Range": `bytes ${a}-${b}/${size}`, "Accept-Ranges": "bytes", "Cache-Control": "no-store" }); return createReadStream(f, { start: a, end: b }).pipe(res); }
+        res.writeHead(200, { "Content-Type": "application/octet-stream", "Content-Length": size, "Accept-Ranges": "bytes", "Cache-Control": "no-store" }); return createReadStream(f).pipe(res); }
       if (p === "/api/usd") return send(res, 200, usdStatus()); // can this PC import USD (Python + usd-core)? The web app asks before an upload
       m = p.match(/^\/api\/projects\/([\w.-]+)\/import$/); if (m && req.method === "POST") { // upload a model file from the web app: .ifc, OpenUSD (.usd .usda .usdc .usdz) or GLB
         if (!PROJECT.test(m[1])) return send(res, 400, { error: "project id: letters, digits, . _ -" }); const name = String(url.searchParams.get("file") || ""); const ext = (name.match(/\.(ifc|usd|usda|usdc|usdz|glb|gltf)$/i) || [])[1];

@@ -20,6 +20,8 @@
   </ItemGroup>
   <ItemGroup>
     <Reference Include="System.Windows.Forms" />
+    <!-- GZipStream for .bimja chunks (Core/BimjaWriter.cs) -->
+    <Reference Include="System.IO.Compression" />
     <!-- Windows UI Automation (part of .NET Framework) for navisworks_ui_tree / navisworks_ui_invoke -->
     <Reference Include="UIAutomationClient" />
     <Reference Include="UIAutomationTypes" />

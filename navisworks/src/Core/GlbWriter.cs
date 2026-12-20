@@ -23,7 +23,7 @@ namespace BIMja.NavisworksBridge.Core
         public int Triangles => Indices == null ? 0 : Indices.Length / 3;
     }
 
-    public sealed class GlbWriter : IDisposable
+    public sealed class GlbWriter : ISceneSink, IDisposable
     {
         const uint Magic = 0x46546c67, JsonChunk = 0x4e4f534a, BinChunk = 0x004e4942;
         readonly string _binPath;

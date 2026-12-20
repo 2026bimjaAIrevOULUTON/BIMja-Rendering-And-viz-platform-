@@ -61,14 +61,14 @@ namespace BIMja.NavisworksBridge.Core
     {
         const double Quantum = 0.001; // 1 mm: two meshes match when every corner agrees to the millimetre
         readonly SimplifyOptions _o;
-        readonly GlbWriter _glb;
+        readonly ISceneSink _glb; // the GLB writer or the .bimja writer
         readonly Dictionary<string, int> _protos = new Dictionary<string, int>();
         readonly Dictionary<int, long> _protoTris = new Dictionary<int, long>();
 
         public long ItemsIn, ItemsOut, ItemsSmall, ItemsInstanced, MeshesWritten;
         public long TrianglesIn, TrianglesSmall, TrianglesPlaced, TrianglesWritten, TrianglesBeforeDetail;
 
-        public Simplifier(GlbWriter glb, SimplifyOptions o) { _glb = glb; _o = o ?? new SimplifyOptions(); }
+        public Simplifier(ISceneSink glb, SimplifyOptions o) { _glb = glb; _o = o ?? new SimplifyOptions(); }
         public SimplifyOptions Options => _o;
 
         /// <summary>Is an item of this box (model frame, metres: minX, minY, minZ, maxX, maxY, maxZ) too small to keep? Cheap test before reading geometry.</summary>

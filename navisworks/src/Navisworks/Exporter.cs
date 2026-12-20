@@ -23,6 +23,9 @@ namespace BIMja.NavisworksBridge.Navisworks
         public double? MinSizeM;              // leave out items smaller than this (metres); overrides the preset
         public double? DetailM;               // merge corners closer than this (metres); overrides the preset
         public bool Instances = true;         // repeated parts become instances (lossless)
+        public string Format = "glb";         // glb (model.glb, for Send scene) | bimja (.bimja files for the local rendering studio, see docs/BIMJA-FORMAT.md)
+        public string Batches = "whole";      // .bimja only: whole (one file) | models (one file per loaded model / NWC) | items (one file per batch_max_items items)
+        public int BatchMaxItems = 200000;
     }
 
     public static class Exporter
@@ -100,17 +103,49 @@ namespace BIMja.NavisworksBridge.Navisworks
             return x;
         }
 
+        /// <summary>
+        /// Read one item's geometry and hand it to the simplifier (which writes it to the GLB or the .bimja file).
+        /// Returns null when the item was left out before its geometry was read (too small) or had no triangles or failed.
+        /// </summary>
+        static SimplifyResult AddItem(ModelItem it, int n, double s, double[] offset, Simplifier simp, ExportOptions o, ref MatrixConvention? convention, ref int mismatched, ref int failed, List<object> warnings)
+        {
+            try
+            {
+                var expected = Geometry.Box(it.BoundingBox());
+                // Small items are left out by Navisworks' own box, before their geometry is read (the slow part).
+                if (expected != null && simp.TooSmall(expected.Select(v => v * s).ToArray())) { simp.CountSmall(); return null; }
+                var mb = new MeshBuilder(); Geometry.Collect(it, mb);
+                if (mb.Triangles == 0) return null;
+                if (convention == null && expected != null) { convention = mb.BestConvention(expected, out var err); if (err > 0.02) warnings.Add($"first item's geometry is {err:P0} off its Navisworks bounding box; check the result"); }
+                var c = convention ?? MatrixConvention.RowVector;
+                if (expected != null && MeshBuilder.BoxError(mb.WorldBox(c), expected) > 0.05) mismatched++;
+                mb.Build(c, s, offset, out var pos, out var idx);
+                var id = it.InstanceGuid != Guid.Empty ? it.InstanceGuid.ToString() : "nw" + n;
+                var col = it.Geometry.ActiveColor;
+                return simp.Add(new ItemMesh { Name = it.DisplayName, Positions = pos, Indices = idx, Color = new[] { col.R, col.G, col.B }, Opacity = 1 - it.Geometry.ActiveTransparency, Extras = Extras(it, id, o.Properties) });
+            }
+            catch (BridgeException) { throw; }
+            catch (Exception e) { failed++; if (failed <= 5) warnings.Add($"{it.DisplayName}: {e.Message}"); return null; }
+        }
+
+        /// <summary>Keep coordinates small: when the selection is more than 1 km from the origin, move it there (every batch by the same offset, so batches line up).</summary>
+        static double[] OriginOffset(Document doc, double s)
+        {
+            var selBox = Geometry.Box(doc.CurrentSelection.SelectedItems.BoundingBox()) ?? new double[6];
+            double cx = (selBox[0] + selBox[3]) / 2 * s, cy = (selBox[1] + selBox[4]) / 2 * s;
+            return Math.Abs(cx) > 1000 || Math.Abs(cy) > 1000 ? new[] { Math.Round(cx), Math.Round(cy), 0.0 } : new[] { 0.0, 0, 0 };
+        }
+
         public static Dictionary<string, object> Export(ExportOptions o)
         {
+            if (string.Equals(o.Format, "bimja", StringComparison.OrdinalIgnoreCase)) return ExportBimja(o);
+            if (!string.Equals(o.Format ?? "glb", "glb", StringComparison.OrdinalIgnoreCase)) throw new BridgeException(400, "format must be glb or bimja");
             var doc = Doc; var s = Scale(doc); var items = GeometryItems(doc, o.IncludeHidden);
             if (items.Count == 0) throw new BridgeException(409, "Nothing with geometry is selected in Navisworks. Select items first.");
             var dir = o.ExactDir != null ? BridgeFile.SourceFolder(o.ExactDir) : BridgeFile.NewExportFolder(o.OutDir, o.Name ?? doc.Title ?? "navisworks", DateTime.Now);
             var warnings = new List<object>();
 
-            // Keep coordinates small: when the selection is more than 1 km from the origin, move it there and record the offset.
-            var selBox = Geometry.Box(doc.CurrentSelection.SelectedItems.BoundingBox()) ?? new double[6];
-            double cx = (selBox[0] + selBox[3]) / 2 * s, cy = (selBox[1] + selBox[4]) / 2 * s;
-            var offset = Math.Abs(cx) > 1000 || Math.Abs(cy) > 1000 ? new[] { Math.Round(cx), Math.Round(cy), 0.0 } : new[] { 0.0, 0, 0 };
+            var offset = OriginOffset(doc, s);
 
             MatrixConvention? convention = null; int mismatched = 0, failed = 0; long triangles = 0; int exported = 0;
             SimplifyOptions so;
@@ -126,27 +161,10 @@ namespace BIMja.NavisworksBridge.Navisworks
                     for (int n = 0; n < items.Count; n++)
                     {
                         if (!progress.Update((double)n / items.Count)) throw new BridgeException(409, "export cancelled in Navisworks");
-                        var it = items[n];
-                        try
-                        {
-                            var expected = Geometry.Box(it.BoundingBox());
-                            // Small items are left out by Navisworks' own box, before their geometry is read (the slow part).
-                            if (expected != null && simp.TooSmall(expected.Select(v => v * s).ToArray())) { simp.CountSmall(); continue; }
-                            var mb = new MeshBuilder(); Geometry.Collect(it, mb);
-                            if (mb.Triangles == 0) continue;
-                            if (convention == null && expected != null) { convention = mb.BestConvention(expected, out var err); if (err > 0.02) warnings.Add($"first item's geometry is {err:P0} off its Navisworks bounding box; check the result"); }
-                            var c = convention ?? MatrixConvention.RowVector;
-                            if (expected != null && MeshBuilder.BoxError(mb.WorldBox(c), expected) > 0.05) mismatched++;
-                            mb.Build(c, s, offset, out var pos, out var idx);
-                            var id = it.InstanceGuid != Guid.Empty ? it.InstanceGuid.ToString() : "nw" + n;
-                            var col = it.Geometry.ActiveColor;
-                            var r = simp.Add(new ItemMesh { Name = it.DisplayName, Positions = pos, Indices = idx, Color = new[] { col.R, col.G, col.B }, Opacity = 1 - it.Geometry.ActiveTransparency, Extras = Extras(it, id, o.Properties) });
-                            if (r.Drop) continue;
-                            triangles += r.Triangles; exported++;
-                            if (simp.TrianglesWritten > o.MaxTriangles) throw new BridgeException(409, $"the export would store more than {o.MaxTriangles:N0} triangles after simplifying ({triangles:N0} placed so far); select less, use simplify light or strong, or raise max_triangles");
-                        }
-                        catch (BridgeException) { throw; }
-                        catch (Exception e) { failed++; if (failed <= 5) warnings.Add($"{it.DisplayName}: {e.Message}"); }
+                        var r = AddItem(items[n], n, s, offset, simp, o, ref convention, ref mismatched, ref failed, warnings);
+                        if (r == null || r.Drop) continue;
+                        triangles += r.Triangles; exported++;
+                        if (simp.TrianglesWritten > o.MaxTriangles) throw new BridgeException(409, $"the export would store more than {o.MaxTriangles:N0} triangles after simplifying ({triangles:N0} placed so far); select less, use simplify light or strong, or raise max_triangles");
                     }
                     if (failed > 5) warnings.Add($"{failed} items could not be read in total");
                     if (mismatched > 0) warnings.Add($"{mismatched} items do not line up with their Navisworks bounding box; check them in the viewer");
@@ -171,6 +189,76 @@ namespace BIMja.NavisworksBridge.Navisworks
             File.WriteAllText(Path.Combine(dir, "manifest.json"), Json.Write(manifest, indent: true), new UTF8Encoding(false));
             File.WriteAllText(Path.Combine(dir, "viewpoints.json"), Json.Write(vps, indent: true), new UTF8Encoding(false));
             return new Dictionary<string, object> { ["dir"] = dir, ["items"] = exported, ["triangles"] = triangles, ["triangles_stored"] = simp.TrianglesWritten, ["instanced"] = simp.ItemsInstanced, ["left_out_small"] = simp.ItemsSmall, ["simplify"] = so.Preset, ["viewpoints"] = ((List<object>)vps["viewpoints"]).Count, ["warnings"] = warnings };
+        }
+
+        /// <summary>The top of an item's tree: the loaded model (NWC, NWD, DWG ...) it belongs to.</summary>
+        static ModelItem ModelRoot(ModelItem it) => it.AncestorsAndSelf.LastOrDefault() ?? it;
+
+        static string SafeName(string s) { var t = new string((s ?? "model").Select(ch => char.IsLetterOrDigit(ch) || ch == '-' || ch == '_' ? ch : '-').ToArray()).Trim('-'); return t.Length == 0 ? "model" : (t.Length > 60 ? t.Substring(0, 60) : t); }
+
+        /// <summary>
+        /// Export the selection as .bimja for the local rendering studio: one file for the whole selection, or batches (one file per
+        /// loaded model, or per batch_max_items items). Every batch shares one origin offset and one batch set id, so the studio
+        /// federates them in place. Files go to a new dated folder under out_dir (default Documents\BIMja\navisworks-exports).
+        /// </summary>
+        public static Dictionary<string, object> ExportBimja(ExportOptions o)
+        {
+            var doc = Doc; var s = Scale(doc); var items = GeometryItems(doc, o.IncludeHidden);
+            if (items.Count == 0) throw new BridgeException(409, "Nothing with geometry is selected in Navisworks. Select items first.");
+            var mode = (o.Batches ?? "whole").Trim().ToLowerInvariant(); if (mode != "whole" && mode != "models" && mode != "items") throw new BridgeException(400, "batches must be whole, models or items");
+            var title = o.Name ?? doc.Title ?? "navisworks";
+            var dir = o.ExactDir != null ? Directory.CreateDirectory(o.ExactDir).FullName : BridgeFile.NewExportFolder(o.OutDir, title, DateTime.Now);
+            var offset = OriginOffset(doc, s);
+            // batches: (name, items)
+            var batches = new List<(string name, List<ModelItem> list)>();
+            if (mode == "models") foreach (var g in items.GroupBy(ModelRoot)) batches.Add((g.Key.DisplayName, g.ToList()));
+            else if (mode == "items") { int per = Math.Max(1000, o.BatchMaxItems); for (int k = 0; k < items.Count; k += per) batches.Add(($"{title} part {k / per + 1}", items.Skip(k).Take(per).ToList())); }
+            else batches.Add((title, items));
+            SimplifyOptions so;
+            try { so = SimplifyOptions.From(o.Simplify, o.MinSizeM, o.DetailM, o.Instances, items.Count); }
+            catch (ArgumentException e) { throw new BridgeException(400, e.Message); }
+            var vps = Viewpoints(doc, s, offset);
+            var set = Guid.NewGuid().ToString(); var files = new List<object>(); var warnings = new List<object>(); long allTriangles = 0; int allItems = 0;
+            MatrixConvention? convention = null; int mismatched = 0, failed = 0; int done = 0;
+            var progress = NwApp.BeginProgress("BIMja: exporting .bimja");
+            try
+            {
+                for (int bi = 0; bi < batches.Count; bi++)
+                {
+                    var (name, list) = batches[bi]; var batchWarnings = new List<object>(); long triangles = 0; int exported = 0;
+                    var file = Path.Combine(dir, batches.Count == 1 ? SafeName(name) + ".bimja" : $"{bi + 1:00}-{SafeName(name)}.bimja");
+                    Simplifier simp; Dictionary<string, object> stats;
+                    using (var w = new BimjaWriter(dir))
+                    {
+                        simp = new Simplifier(w, so);
+                        for (int n = 0; n < list.Count; n++)
+                        {
+                            if (!progress.Update((double)(done + n) / items.Count)) throw new BridgeException(409, "export cancelled in Navisworks");
+                            var r = AddItem(list[n], done + n, s, offset, simp, o, ref convention, ref mismatched, ref failed, batchWarnings);
+                            if (r == null || r.Drop) continue;
+                            triangles += r.Triangles; exported++;
+                            if (simp.TrianglesWritten > o.MaxTriangles) throw new BridgeException(409, $"batch {name} would store more than {o.MaxTriangles:N0} triangles after simplifying; use batches, simplify light or strong, or raise max_triangles");
+                        }
+                        done += list.Count;
+                        if (simp.ItemsSmall > 0) batchWarnings.Add($"{simp.ItemsSmall:N0} items smaller than {so.MinSizeM * 100:0.#} cm were left out (simplify {so.Preset})");
+                        if (exported == 0) { warnings.Add($"{name}: nothing with triangles, no file written"); continue; }
+                        stats = w.Save(file, new Dictionary<string, object>
+                        {
+                            ["source"] = new Dictionary<string, object> { ["from"] = "navisworks", ["file"] = string.IsNullOrEmpty(doc.FileName) ? null : Path.GetFileName(doc.FileName), ["navisworks"] = NavisworksVersion, ["add_in"] = typeof(Exporter).Assembly.GetName().Version.ToString(), ["units"] = doc.Units.ToString(), ["to_metres"] = s },
+                            ["document"] = new Dictionary<string, object> { ["title"] = doc.Title },
+                            ["origin_offset_m"] = offset.Cast<object>().ToList(),
+                            ["batch"] = new Dictionary<string, object> { ["set"] = set, ["index"] = bi + 1, ["count"] = batches.Count, ["name"] = name, ["key"] = mode },
+                            ["viewpoints"] = vps["viewpoints"], ["simplify"] = simp.Report(), ["warnings"] = batchWarnings, ["properties"] = o.Properties,
+                        });
+                    }
+                    allTriangles += triangles; allItems += exported; warnings.AddRange(batchWarnings.Select(x => (object)$"{name}: {x}"));
+                    files.Add(new Dictionary<string, object> { ["file"] = file, ["name"] = name, ["items"] = exported, ["triangles"] = triangles, ["stats"] = stats });
+                }
+            }
+            finally { NwApp.EndProgress(); }
+            if (failed > 5) warnings.Add($"{failed} items could not be read in total");
+            if (mismatched > 0) warnings.Add($"{mismatched} items do not line up with their Navisworks bounding box; check them in the studio");
+            return new Dictionary<string, object> { ["dir"] = dir, ["format"] = "bimja", ["batches"] = mode, ["set"] = set, ["files"] = files, ["items"] = allItems, ["triangles"] = allTriangles, ["simplify"] = so.Preset, ["viewpoints"] = ((List<object>)vps["viewpoints"]).Count, ["warnings"] = warnings };
         }
 
         public static Dictionary<string, object> Viewpoints() { var doc = Doc; return Viewpoints(doc, Scale(doc), new[] { 0.0, 0, 0 }); }

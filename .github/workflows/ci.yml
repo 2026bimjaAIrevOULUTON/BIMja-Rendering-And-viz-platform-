@@ -37,6 +37,16 @@ jobs:
       - run: BIMJA_REQUIRE_FRAGMENTS=1 BIMJA_CSHARP_SIMPLIFY="$RUNNER_TEMP/nw" node tests/simplify.mjs
       - run: node tests/viz.mjs
       - run: BIMJA_REQUIRE_FRAGMENTS=1 node tests/gltf-import.mjs
+      - name: .bimja written by the add-in's C# writer, read back by Node
+        run: BIMJA_CSHARP_BIMJA="$RUNNER_TEMP/nw/test.bimja" node tests/bimja.mjs
+      - name: Rendering studio in headless Chrome (three.js from node_modules, WebGL through SwiftShader)
+        run: BIMJA_CHROME="$(command -v google-chrome || command -v chromium)" BIMJA_SHOTS="$RUNNER_TEMP/shots" node tests/studio-browser.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: studio-screenshots
+          path: ${{ runner.temp }}/shots
+          if-no-files-found: ignore
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
