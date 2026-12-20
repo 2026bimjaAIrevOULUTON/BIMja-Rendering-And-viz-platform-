@@ -116,10 +116,10 @@ jobs:
       - name: START-RENDERING-STUDIO.cmd serves the studio and three.js offline
         run: |
           $root = "$env:RUNNER_TEMP\x\bimja-render"
-          $p = Start-Process cmd.exe -ArgumentList "/c `"$root\START-RENDERING-STUDIO.cmd`" 7791 > `"$env:RUNNER_TEMP\studio.log`" 2>&1" -PassThru -WindowStyle Hidden
+          $p = Start-Process -FilePath "$root\START-RENDERING-STUDIO.cmd" -ArgumentList "7791" -WorkingDirectory $root -RedirectStandardOutput "$env:RUNNER_TEMP\studio.log" -RedirectStandardError "$env:RUNNER_TEMP\studio.err" -PassThru -NoNewWindow
           $ok = $false
-          for ($i = 0; $i -lt 60 -and -not $ok; $i++) { Start-Sleep 1; try { $ok = (Invoke-WebRequest http://127.0.0.1:7791/render.html -UseBasicParsing).StatusCode -eq 200 } catch { } }
-          Get-Content "$env:RUNNER_TEMP\studio.log"
+          for ($i = 0; $i -lt 60 -and -not $ok; $i++) { Start-Sleep 1; try { $ok = (Invoke-WebRequest http://127.0.0.1:7791/render.html -UseBasicParsing -TimeoutSec 3).StatusCode -eq 200 } catch { } }
+          Get-Content "$env:RUNNER_TEMP\studio.log", "$env:RUNNER_TEMP\studio.err" -ErrorAction SilentlyContinue
           if (-not $ok) { throw "the studio did not start" }
           foreach ($u in "vendor/three/build/three.module.js", "vendor/three/build/three.core.js", "vendor/three/examples/jsm/postprocessing/GTAOPass.js", "samples/pavilion.bimja") {
             $r = Invoke-WebRequest "http://127.0.0.1:7791/$u" -UseBasicParsing -MaximumRedirection 0
