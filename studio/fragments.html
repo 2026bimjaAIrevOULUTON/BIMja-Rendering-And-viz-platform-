@@ -31,7 +31,7 @@
   <select id="project" title="Projects on this PC (served by bimja-render serve)"><option value="">Project on this PC...</option></select>
   <label class="btn file">Open .frag<input type="file" id="frag" accept=".frag" hidden></label>
   <label class="btn file quiet">Add viz.json<input type="file" id="viz" accept=".json" hidden></label>
-  <label class="btn file quiet" title="Import an IFC on this PC: scene, Fragments and automatic walkthroughs">Import IFC<input type="file" id="ifc" accept=".ifc" hidden></label>
+  <label class="btn file quiet" title="Import an IFC or OpenUSD file (.usd .usda .usdc .usdz) on this PC: Fragments, properties and automatic walkthroughs, viewed here with no Blender or Unreal">Import IFC / USD<input type="file" id="ifc" accept=".ifc,.usd,.usda,.usdc,.usdz" hidden></label>
   <select id="mode" title="Navigation"><option value="orbit">Orbit</option><option value="fly">Fly</option><option value="walk">Walk (eye height)</option></select>
   <label class="hint" title="Time of day">Sun <input type="range" id="sun" min="6" max="19" step="0.25" value="10.5"></label>
   <select id="quality" title="Look"><option value="high">High (shadows + AO)</option><option value="medium">Medium (shadows)</option><option value="fast">Fast (heavy models)</option></select>

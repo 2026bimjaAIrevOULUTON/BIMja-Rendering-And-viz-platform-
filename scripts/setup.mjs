@@ -6,6 +6,7 @@
 //   2. npm packages: @thatopen/fragments, web-ifc, three (IFC import, Fragments conversion, the real-time viewer)
 //   3. Blender for Cycles renders: a Blender 4.2+ install, or Python's `bpy` module (pip install bpy; needs Python 3.11 to 3.13)
 //   4. FFmpeg (frames to MP4)
+//   5. Optional, reported only: Python usd-core + numpy for OpenUSD import (docs/USD-IMPORT.md)
 // Only these well-known packages are installed, from npm and PyPI. Nothing is installed system-wide by this script:
 // Blender and FFmpeg installs are printed as instructions when missing, because they need the owner's package manager.
 import { spawnSync } from "node:child_process"; import { existsSync } from "node:fs"; import { dirname, join } from "node:path"; import { fileURLToPath } from "node:url";
@@ -34,6 +35,10 @@ export async function setup({ check = false, blender = true } = {}) {
   }
   if (bpy) line("ok", "Blender (bpy module)", bpy); else if (blenderBin) line("ok", "Blender", ok(blenderBin, ["--version"]));
   else if (blender) { missing++; line("miss", "Blender", "install Blender 4.2+ (blender.org, set BLENDER=path) or `pip install bpy` with Python 3.11-3.13; needed for Cycles renders only"); }
+
+  // OpenUSD import (optional): Pixar's usd-core and numpy in a Python 3.9+. Reported only; not counted as missing.
+  const usd = ok(py, ["-c", "import numpy; from pxr import Usd; print('.'.join(map(str, Usd.GetVersion())))"]);
+  if (usd) line("ok", "OpenUSD import (usd-core)", usd); else line("warn", "OpenUSD import (optional)", `${py} -m pip install usd-core numpy`);
 
   const ff = ok("ffmpeg", ["-version"]); if (ff) line("ok", "FFmpeg", ff.replace(/^ffmpeg version /, "").split(" ")[0]);
   else { missing++; line("miss", "FFmpeg", win ? "winget install Gyan.FFmpeg" : process.platform === "darwin" ? "brew install ffmpeg" : "sudo apt install ffmpeg"); }
