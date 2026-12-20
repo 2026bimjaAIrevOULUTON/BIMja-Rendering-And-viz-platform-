@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// bimja-render: setup | import <model.ifc> | serve | mcp | engines | render <job.json> | estimate <job.json> | shots <scene.json> | cloud <job.json> | navisworks ... | viz ... | tool <name> <json>
+// bimja-render: setup | import <model.ifc|model.usd|model.glb> | gltf inspect | serve | mcp | engines | render <job.json> | estimate <job.json> | shots <scene.json> | cloud <job.json> | navisworks ... | viz ... | tool <name> <json>
 import { readFileSync, writeFileSync } from "node:fs"; import { join } from "node:path";
 const [cmd, arg, ...rest] = process.argv.slice(2); const opt = (k, d) => { const i = rest.indexOf(k); return i >= 0 ? rest[i + 1] : d; };
 const json = (p) => JSON.parse(readFileSync(p, "utf8")); const out = (o) => console.log(JSON.stringify(o, null, 1));
@@ -18,8 +18,10 @@ const help = `bimja-render — BIMja Render & Viz platform
   navisworks send [--project dir] [--materials ...] [--simplify ...]   send or update the selection into a viz project (keeps viz edits; simplify auto by default)
   setup [--check] [--no-blender]   install and check the stack (npm packages, Blender bpy, FFmpeg); agents run this before building
   import <model.ifc|model.usd*> [--project dir] [--name n] [--no-fragments] [--no-auto] [--simplify none|light|strong|auto] [--no-instances]   IFC or OpenUSD -> viz project: scene, Fragments, auto walkthroughs, dressing
+  import <a.glb> [b.glb ...] [--project dir] [--name n] [--add] [--materials model|presentation]   GLB / glTF (Unreal after Datasmith, Twinmotion, Blender) -> viz project; several files federate; --add adds to the project's GLBs
+  gltf inspect <model.glb|model.gltf>   what a GLB holds and whether it can be used: elements, triangles, instancing, merged meshes, textures, cameras, fixes
   usd status | usd convert <model.usd*> <out-dir> [--simplify ...]   OpenUSD support (Python + usd-core) and USD -> export folder
-  viz update <project> --from <model.ifc|model.usd*|export-folder|scene.json> [--fragments|--no-fragments] [--materials ...]   create or update a viz project
+  viz update <project> --from <model.ifc|model.usd*|model.glb|export-folder|scene.json> [--fragments|--no-fragments] [--materials ...]   create or update a viz project
   viz show <project>         what is in a viz project and its edits (materials, viewpoints, paths, section box, states)
   viz render <project> [--state name] [--quality draft|final] [--panorama]   write render jobs with the edits applied
   viz plan <project> [--level name] [--out plan.svg]   plan drawing of a floor with a metre grid, viewpoints and paths
@@ -53,6 +55,11 @@ else if (cmd === "viz") { const viz = await import("../src/viz.js"); const flag 
   else if (arg === "render" && rest[0]) out(viz.renderJobs(rest[0], { state: opt("--state"), quality: opt("--quality", "draft"), look: opt("--look"), panorama: flag("--panorama") || undefined }));
   else { console.error(help); process.exit(2); } }
 else if (cmd === "setup") { const { setup } = await import("../scripts/setup.mjs"); process.exit(await setup({ check: process.argv.includes("--check"), blender: !process.argv.includes("--no-blender") })); }
+else if (cmd === "import" && arg && /\.(glb|gltf)$/i.test(arg)) { const viz = await import("../src/viz.js"); const { basename } = await import("node:path");
+  const files = [arg]; for (const r of rest) { if (r.startsWith("--")) break; files.push(r); } // the files come first, then the options
+  const dir = opt("--project", join(process.env.BIMJA_PROJECTS || "projects", basename(arg).replace(/\.(glb|gltf)$/i, "").replace(/[^\w.-]+/g, "-")));
+  out(await viz.updateProject(dir, files, { name: opt("--name"), add: rest.includes("--add"), materials: opt("--materials"), fragments: rest.includes("--no-fragments") ? false : undefined, auto: rest.includes("--no-auto") ? false : undefined })); }
+else if (cmd === "gltf" && arg === "inspect" && rest[0]) { const { inspectGltf } = await import("../src/gltf-import.js"); out(inspectGltf(rest[0])); }
 else if (cmd === "import" && arg) { const viz = await import("../src/viz.js"); const { basename } = await import("node:path"); const flag = (k) => rest.includes(k);
   const dir = opt("--project", join(process.env.BIMJA_PROJECTS || "projects", basename(arg).replace(/\.(ifc|usd|usda|usdc|usdz)$/i, "").replace(/[^\w.-]+/g, "-")));
   const usd = /\.(usd|usda|usdc|usdz)$/i.test(arg); const num = (k) => (opt(k) != null ? Number(opt(k)) : undefined);

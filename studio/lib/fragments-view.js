@@ -215,20 +215,28 @@ async function openProject(id) { projectId = id; sk.summary = null; $("skLevel")
 $("project").onchange = (e) => e.target.value && openProject(e.target.value);
 $("frag").onchange = async (e) => { const f = e.target.files[0]; if (!f) return; projectId = null; try { await openFrag(await f.arrayBuffer(), f.name); } catch (err) { info(`Could not open ${f.name}: ${err.message}`); } e.target.value = ""; };
 $("viz").onchange = async (e) => { const f = e.target.files[0]; if (!f) return; try { useViz(JSON.parse(await f.text())); info(`${Object.keys(viz.viewpoints || {}).length} viewpoints, ${Object.keys(viz.paths || {}).length} walkthroughs.`); } catch (err) { info(`Could not read ${f.name}: ${err.message}`); } e.target.value = ""; };
-// Import a model on this PC: IFC, or OpenUSD (.usd .usda .usdc .usdz). The agent turns it into Fragments with properties,
-// instancing, viewpoints and walkthroughs, and this viewer opens it. USD needs Python with usd-core on the PC (GET /api/usd says).
-const MODEL_EXT = /\.(ifc|usd|usda|usdc|usdz)$/i, USD_FILE = /\.(usd|usda|usdc|usdz)$/i;
-$("ifc").onchange = async (e) => { const f = e.target.files[0]; e.target.value = ""; if (!f) return; if (!MODEL_EXT.test(f.name)) return info(`${f.name}: pick an .ifc, .usd, .usda, .usdc or .usdz file.`);
-  const base = f.name.replace(MODEL_EXT, ""), id = base.replace(/[^\w.-]+/g, "-").replace(/^[^\w]+/, "").slice(0, 60) || "model", usd = USD_FILE.test(f.name);
+// Import a model on this PC: IFC, OpenUSD (.usd .usda .usdc .usdz) or GLB (from Unreal after a Datasmith import, Twinmotion,
+// Blender ...). The agent turns it into Fragments (in parts for heavy models) with properties, instancing, viewpoints and
+// walkthroughs, and this viewer opens it. USD needs Python with usd-core on the PC (GET /api/usd says). "Add GLB" adds a GLB
+// to the open project, so architecture, structure and services exported separately are viewed and rendered together.
+const MODEL_EXT = /\.(ifc|usd|usda|usdc|usdz|glb|gltf)$/i, USD_FILE = /\.(usd|usda|usdc|usdz)$/i, GLB_FILE = /\.(glb|gltf)$/i;
+async function importModel(f, { add = false } = {}) {
+  if (!MODEL_EXT.test(f.name)) return info(`${f.name}: pick an .ifc, .usd, .usda, .usdc, .usdz or .glb file.`);
+  if (add && (!projectId || !GLB_FILE.test(f.name))) return info(add && !projectId ? "Open a project made from GLB files first, then add another GLB to it." : `${f.name}: only a .glb can be added to a project.`);
+  const base = f.name.replace(MODEL_EXT, ""), id = add ? projectId : base.replace(/[^\w.-]+/g, "-").replace(/^[^\w]+/, "").slice(0, 60) || "model", usd = USD_FILE.test(f.name), glb = GLB_FILE.test(f.name);
   let tick; try {
     if (usd) { const st = await (await api("/usd")).json(); if (!st.ready) return info(`USD import needs Python with usd-core and numpy on this PC. Run: ${st.install}`); }
     const t = performance.now(), mb = (f.size / 1048576).toFixed(f.size > 1048576 * 10 ? 0 : 1);
-    const say = () => info(`Importing ${f.name} (${mb} MB) on this PC: ${usd ? "reading USD, instancing, " : ""}Fragments, walkthroughs... ${Math.round((performance.now() - t) / 1000)} s`); say(); tick = setInterval(say, 1000);
-    const r = await (await api(`/projects/${encodeURIComponent(id)}/import?file=${encodeURIComponent(f.name)}&name=${encodeURIComponent(base)}`, { method: "POST", body: f })).json();
-    clearInterval(tick); const u = r.usd, n = (x) => Number(x || 0).toLocaleString();
-    info(`Imported in ${((performance.now() - t) / 1000).toFixed(1)} s: ${n(r.elements)} elements, ${n(r.triangles)} triangles${u ? `, ${n(u.instanced)} instanced${u.left_out_small ? `, ${n(u.left_out_small)} small parts left out` : ""}, ${n(u.viewpoints)} USD cameras` : ""}, ${r.paths} walkthroughs.${r.warnings?.length ? ` ${r.warnings.length} warning(s): ${r.warnings[0]}` : ""}`);
+    const say = () => info(`${add ? "Adding" : "Importing"} ${f.name} (${mb} MB) on this PC: ${usd ? "reading USD, instancing, " : glb ? "reading GLB, instancing, " : ""}Fragments, walkthroughs... ${Math.round((performance.now() - t) / 1000)} s`); say(); tick = setInterval(say, 1000);
+    const res = await api(`/projects/${encodeURIComponent(id)}/import?file=${encodeURIComponent(f.name)}&name=${encodeURIComponent(base)}${add ? "&add=1" : ""}`, { method: "POST", body: f }); const r = await res.json();
+    if (!res.ok || r.error) throw new Error(r.error || `HTTP ${res.status}`);
+    clearInterval(tick); const u = r.usd, gl = r.gltf, n = (x) => Number(x || 0).toLocaleString();
+    info(`${add ? "Added" : "Imported"} in ${((performance.now() - t) / 1000).toFixed(1)} s: ${n(r.elements)} elements, ${n(r.triangles)} triangles${u ? `, ${n(u.instanced)} instanced${u.left_out_small ? `, ${n(u.left_out_small)} small parts left out` : ""}, ${n(u.viewpoints)} USD cameras` : ""}${gl ? `, ${gl.models.length} GLB model(s), ${n(gl.viewpoints)} cameras` : ""}, ${r.paths} walkthroughs.${r.warnings?.length ? ` ${r.warnings.length} warning(s): ${r.warnings[0]}` : ""}`);
     const sel = $("project"); if (sel && ![...sel.options].some((o) => o.value === id)) { const o = document.createElement("option"); o.value = id; o.textContent = `${base} (${r.elements} elements)`; sel.append(o); } if (sel) sel.value = id; await openProject(id);
-  } catch (err) { info(`Import failed: ${err.message}`); } finally { clearInterval(tick); } };
+  } catch (err) { info(`Import failed: ${err.message}`); } finally { clearInterval(tick); }
+}
+$("ifc").onchange = (e) => { const f = e.target.files[0]; e.target.value = ""; if (f) importModel(f); };
+$("addglb").onchange = (e) => { const f = e.target.files[0]; e.target.value = ""; if (f) importModel(f, { add: true }); };
 $("mode").onchange = (e) => setMode(e.target.value); $("sun").oninput = (e) => setSun(Number(e.target.value)); $("quality").onchange = (e) => setQuality(e.target.value); $("cut").onchange = applySection;
 
 // ---------------------------------------------------------------- sketch mode: draw a walkthrough over the floor plan

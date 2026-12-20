@@ -3,10 +3,12 @@
 //   model.glb        glTF 2.0 binary, metres, +Y up (the glTF frame), one node per Navisworks item with extras
 //   manifest.json    format "bimja-navisworks-export", units, origin offset, counts, warnings
 //   viewpoints.json  saved viewpoints (folders become walkthroughs), in the model frame: metres, z up, offset removed
+// The same folder layout carries GLB files from other programs (src/gltf-import.js): manifest.models lists one or more
+// models/<name>.glb, federated into one project, with elements named from the glTF node tree.
 // This module talks to that add-in over 127.0.0.1, and turns an export folder into a BIMja render scene, shots and
 // render jobs, and optionally an IFC4 file and a Fragments (.frag) model for the web viewer. See docs/NAVISWORKS-BRIDGE.md.
 import { readFileSync, writeFileSync, existsSync, mkdirSync, statSync, renameSync } from "node:fs"; import { join, resolve, isAbsolute } from "node:path"; import { homedir } from "node:os";
-import { openGlb, glbMeshes, glbTriangles } from "./glb.js"; import { fileWriter, indexLine, clearHeavy, clearSingle, heavyTriangles, partTriangles, writeScenePart, SCENE_INDEX, PARTS_DIR, PARTS_INDEX, PARTS_FORMAT, SCENE_PARTS_DIR, SCENE_PARTS_FORMAT } from "./heavy.js"; import { sceneToIfc } from "./ifc.js"; import { ifcToFragments, fragmentsAvailable } from "./fragments.js";
+import { openModel, glbMeshes, glbTriangles } from "./glb.js"; import { fileWriter, indexLine, clearHeavy, clearSingle, heavyTriangles, partTriangles, writeScenePart, SCENE_INDEX, PARTS_DIR, PARTS_INDEX, PARTS_FORMAT, SCENE_PARTS_DIR, SCENE_PARTS_FORMAT } from "./heavy.js"; import { sceneToIfc } from "./ifc.js"; import { ifcToFragments, fragmentsAvailable } from "./fragments.js";
 import { autoShots } from "../studio/lib/shots.js"; import { gltfToScene, partBox } from "./instances.js";
 
 export const EXPORT_FORMAT = "bimja-navisworks-export";
@@ -37,20 +39,54 @@ export function classify(info = {}) {
   const own = typeof info.class_name === "string" && /^Ifc[A-Z][A-Za-z]+$/.test(info.class_name) && info.class_name !== "IfcBuildingElementProxy" ? info.class_name.replace(/StandardCase$/, "") : null;
   return own ? { ...hit, ifc_class: own } : hit;
 }
-const SOURCE_NAMES = { navisworks: "Navisworks", usd: "OpenUSD" };
+const SOURCE_NAMES = { navisworks: "Navisworks", usd: "OpenUSD", gltf: "glTF" };
 /** Display name of the program an export folder came from (manifest source.from). */
 export const sourceName = (m) => SOURCE_NAMES[m?.source?.from] || "Navisworks";
 
 // ------------------------------------------------------------------ export folder -> BIMja render scene
-/** Read an export folder: { dir, manifest, glb (path), viewpoints }. */
+/**
+ * Read an export folder: { dir, manifest, glb (path of the first model), models: [{ file, key, name, source_file }], viewpoints }.
+ * A Navisworks or USD export has one model.glb; a glTF import (src/gltf-import.js) lists its federated models in manifest.models.
+ */
 export function readExport(dir) {
   dir = resolve(dir); if (!existsSync(dir) || !statSync(dir).isDirectory()) fail(`export folder not found: ${dir}`);
-  const glb = join(dir, "model.glb"); if (!existsSync(glb)) fail(`no model.glb in ${dir} (export a selection from Navisworks first)`);
   const read = (f) => (existsSync(join(dir, f)) ? JSON.parse(readFileSync(join(dir, f), "utf8")) : null);
   const manifest = read("manifest.json") || { format: EXPORT_FORMAT, version: 1, note: "no manifest.json: assumed metres and no origin offset" };
   if (manifest.format && manifest.format !== EXPORT_FORMAT) fail(`manifest.json format is ${manifest.format}, expected ${EXPORT_FORMAT}`);
-  return { dir, manifest, glb, viewpoints: read("viewpoints.json")?.viewpoints || [] };
+  let models;
+  if (Array.isArray(manifest.models) && manifest.models.length) models = manifest.models.map((m, i) => {
+    const rel = String(m.file || ""); if (!/^models\/[\w.-]+\.(glb|gltf)$/i.test(rel)) fail(`manifest.json models[${i}].file must be models/<name>.glb`);
+    const file = join(dir, rel); if (!existsSync(file)) fail(`${rel} listed in manifest.json is missing from ${dir}`);
+    return { file, key: String(m.key || m.name || `m${i + 1}`), name: m.name || null, source_file: m.source_file || null }; });
+  else { const glb = join(dir, "model.glb"); if (!existsSync(glb)) fail(`no model.glb in ${dir} (export a selection from Navisworks first)`); models = [{ file: glb, key: null, name: null, source_file: null }]; }
+  return { dir, manifest, glb: models[0].file, models, viewpoints: read("viewpoints.json")?.viewpoints || [] };
 }
+
+// Names exporters give to nodes that only hold a mesh (Unreal's components, Blender's and three's defaults). An element is
+// named after the nearest node above it with a real name, so "StaticMeshComponent0" under "Basic Wall: Exterior" is the wall.
+const GENERIC_NODE = /^(?:static ?mesh ?component|instanced ?static ?mesh ?component|hierarchical ?instanced ?static ?mesh ?component|scene ?component|default ?scene ?root|root ?component|component|node|mesh|object|primitive|geometry|group|root|scene)?[\s_.:-]*\d*$/i;
+export const genericNodeName = (s) => GENERIC_NODE.test(String(s || "").trim());
+/**
+ * A mesh from a glTF made by another program -> the extras the scene builder reads: id (model key + owning node, + GPU instance),
+ * name and type (the owning node's name, which classify() reads), parents (the node tree above it), layer (the model's name).
+ * Navisworks and USD exports already carry these in node extras, so their meshes pass through unchanged.
+ */
+export function gltfElementExtras(me, model) {
+  const chain = [...(me.ancestors || []), { node: me.node, name: me.name }]; let owner = chain[chain.length - 1];
+  for (let k = chain.length - 1; k >= 0; k--) if (!genericNodeName(chain[k].name)) { owner = chain[k]; break; }
+  const parents = chain.slice(0, chain.indexOf(owner)).map((c) => c.name).filter((n) => n && !genericNodeName(n));
+  const x = me.extras || {}; const name = !genericNodeName(owner.name) ? owner.name : model.name || "element";
+  return { ...x, id: x.id ?? `${model.key}:${owner.node}${me.instance != null ? `.${me.instance}` : ""}`, name: x.name || name, type: x.type || name, parents: x.parents || parents,
+    layer: x.layer || model.name || null, source_file: x.source_file || model.source_file || null };
+}
+/** Every mesh of every model in an export folder, in order, each model opened and closed in turn (glbMeshes options pass through). */
+export function* exportMeshes(ex, opts = {}) {
+  const gltf = ex.manifest?.source?.from === "gltf";
+  for (const model of ex.models) { const g = openModel(model.file);
+    try { for (const me of glbMeshes(g, opts)) { if (gltf) me.extras = gltfElementExtras(me, model); yield me; } } finally { g.close(); } }
+}
+/** Triangles of every model in an export folder (accessor counts only). */
+export function exportTriangles(ex) { let t = 0; for (const m of ex.models) { const g = openModel(m.file); try { t += glbTriangles(g); } finally { g.close(); } } return t; }
 
 /** The scene header (everything but the elements) for an export. */
 function sceneHeader(m, project) {
@@ -107,10 +143,10 @@ function exportWarnings(m, count, bbox) {
  */
 export function exportToScene(dir, { materials = "model", project } = {}) {
   if (!["model", "presentation"].includes(materials)) fail("materials must be model or presentation");
-  const ex = readExport(dir); const m = ex.manifest; const g = openGlb(ex.glb);
+  const ex = readExport(dir); const m = ex.manifest;
   const scene = { ...sceneHeader(m, project), elements: [] }; const add = elementMaker(scene, materials);
   const byId = new Map(); let triangles = 0, i = 0; const bbox = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
-  try { for (const me of glbMeshes(g)) { const r = add(me, i++, byId, scene.elements); triangles += r.triangles; grow(bbox, r.bbox); } } finally { g.close(); }
+  for (const me of exportMeshes(ex)) { const r = add(me, i++, byId, scene.elements); triangles += r.triangles; grow(bbox, r.bbox); }
   for (const el of scene.elements) delete el._part;
   return { scene, triangles, bbox: scene.elements.length ? bbox.map((n) => Math.round(n * 100) / 100) : null, warnings: exportWarnings(m, scene.elements.length, bbox), viewpoints: ex.viewpoints, manifest: m };
 }
@@ -123,7 +159,7 @@ export function exportToScene(dir, { materials = "model", project } = {}) {
  */
 export async function streamExport(dir, outDir, { materials = "model", project, fragments = true, onProgress } = {}) {
   if (!["model", "presentation"].includes(materials)) fail("materials must be model or presentation");
-  const ex = readExport(dir); const m = ex.manifest; const g = openGlb(ex.glb); const total = glbTriangles(g);
+  const ex = readExport(dir); const m = ex.manifest; const total = exportTriangles(ex);
   const head = sceneHeader(m, project); const add = elementMaker(head, materials); const withFrag = fragments && await fragmentsAvailable();
   const partsDir = join(outDir, PARTS_DIR), scenePartsDir = join(outDir, SCENE_PARTS_DIR); clearHeavy(outDir); clearSingle(outDir);
   mkdirSync(scenePartsDir, { recursive: true }); if (withFrag) mkdirSync(partsDir, { recursive: true });
@@ -143,8 +179,8 @@ export async function streamExport(dir, outDir, { materials = "model", project, 
     onProgress?.({ triangles, total, parts: parts.length, seconds: Math.round((Date.now() - t0) / 1000) });
     chunk = newChunk();
   };
-  try {
-    for (const me of glbMeshes(g, { release: true, instances: true })) {
+  {
+    for (const me of exportMeshes(ex, { release: true, instances: true })) {
       const id = String(me.extras?.id ?? `nw${me.node ?? i}`).slice(0, 80);
       // parts break between elements, never inside one; a part's size is what it stores (an instance costs little)
       if ((chunk.cost >= partTriangles() || chunk.elements.length >= PART_ELEMENTS) && !chunk.byId.has(id)) await flush();
@@ -154,7 +190,7 @@ export async function streamExport(dir, outDir, { materials = "model", project, 
       else { grow(chunk.boxes.get(r.el), r.bbox); chunk.tris.set(r.el, chunk.tris.get(r.el) + r.triangles); }
     }
     await flush();
-  } finally { g.close(); }
+  }
   indexOut.write(JSON.stringify({ _scene: head }) + "\n"); indexOut.close();
   // scene.json: the index of the scene parts, with the scene header (materials of every part), read by Blender and by renderJobs
   const { format, version, elements: _e, ...rest } = head;
@@ -233,7 +269,7 @@ export function jobsFor(sceneFile, { stills, paths }, bbox, { look = "daylight",
  */
 export async function importExport(dir, { out, materials = "model", fragments = false, look, quality, heavy } = {}) {
   const outDir = resolve(out || dir); mkdirSync(join(outDir, "jobs"), { recursive: true }); const sceneFile = join(outDir, "scene.json");
-  const ex = readExport(dir); const g = openGlb(ex.glb); let tris; try { tris = glbTriangles(g); } finally { g.close(); }
+  const ex = readExport(dir); const tris = exportTriangles(ex);
   heavy = heavy ?? tris > heavyTriangles();
   let r, result;
   if (heavy) { // large federated models: streamed, Fragments in parts (src/heavy.js)

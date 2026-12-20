@@ -1,13 +1,27 @@
 // Minimal glTF 2.0 binary (GLB) reader and writer, with no dependencies.
 // Used by the Navisworks bridge: the add-in writes model.glb, and Node turns it into a BIMja render scene.
 // Reads triangle meshes (indexed or not), node transforms (matrix or TRS), base colour and opacity, and node extras.
-// Not supported: Draco or meshopt compression, sparse accessors, quantised positions (the add-in writes none of these).
+// Also reads what other exporters write (Unreal's glTF Exporter after a Datasmith import, Blender, Twinmotion, gltf-transform):
+// quantised positions (KHR_mesh_quantization), GPU instancing (EXT_mesh_gpu_instancing), .gltf files with external or
+// data: URI buffers. Materials, textures and lights are read only for their base colour; geometry is all that matters here.
+// Not supported: Draco or meshopt compression and sparse accessors (re-export without compression).
 
 const GLB_MAGIC = 0x46546c67, JSON_CHUNK = 0x4e4f534a, BIN_CHUNK = 0x004e4942;
 const COMPONENTS = { SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4, MAT4: 16 };
 const ARRAYS = { 5120: Int8Array, 5121: Uint8Array, 5122: Int16Array, 5123: Uint16Array, 5125: Uint32Array, 5126: Float32Array };
-import { openSync, readSync, fstatSync, closeSync } from "node:fs";
+import { openSync, readSync, fstatSync, closeSync, readFileSync, existsSync, statSync } from "node:fs"; import { dirname, resolve, sep, isAbsolute } from "node:path";
 const fail = (m) => { throw Object.assign(new Error(`GLB: ${m}`), { code: "bad_arg" }); };
+
+// Extensions a file may list as required. Geometry ones are decoded here; the others only change how a surface looks or
+// add lights and variants, which this reader can leave out safely (base colours are still read).
+const GEOMETRY_EXTENSIONS = new Set(["KHR_mesh_quantization", "EXT_mesh_gpu_instancing"]);
+const LOOK_ONLY = /^(KHR_materials_|KHR_texture_|EXT_texture_|KHR_lights_punctual$|EPIC_|KHR_xmp|MSFT_texture_dds$|EXT_lights_)/;
+export const COMPRESSION = { KHR_draco_mesh_compression: "Draco", EXT_meshopt_compression: "meshopt", KHR_meshopt_compression: "meshopt" };
+/** The required extensions this reader cannot handle, with the reason. */
+export function unsupportedExtensions(json) {
+  return (json.extensionsRequired || []).filter((e) => !GEOMETRY_EXTENSIONS.has(e) && !LOOK_ONLY.test(e)).map((e) => ({ extension: e,
+    reason: COMPRESSION[e] ? `${COMPRESSION[e]} mesh compression: export again without compression (in Unreal's glTF exporter, Blender or gltf-transform turn it off)` : "not supported by this reader" }));
+}
 
 /** Parse a GLB buffer into { json, bin }. */
 export function parseGlb(buf) {
@@ -19,9 +33,28 @@ export function parseGlb(buf) {
     if (type === JSON_CHUNK) json = parseBigJson(body); else if (type === BIN_CHUNK && !bin) bin = body; at += 8 + len; }
   if (!json) fail("no JSON chunk");
   checkExtensions(json);
-  return { json, bin, bytes: bin ? (start, len) => bin.subarray(start, start + len) : null };
+  return { json, bin, bytes: bin ? (start, len, k = 0) => { if (k !== 0) fail("only the GLB's own binary chunk is supported here (open the file with openGlb for external buffers)"); return bin.subarray(start, start + len); } : null };
 }
-const checkExtensions = (json) => { for (const e of json.extensionsRequired || []) fail(`needs the ${e} extension, which this reader does not support (export without compression)`); };
+const checkExtensions = (json) => { const bad = unsupportedExtensions(json); if (bad.length) fail(`needs the ${bad[0].extension} extension: ${bad[0].reason}`); };
+
+// Buffers other than the GLB's own binary chunk: a relative file next to the model (never outside its folder) or a data: URI.
+function externalBuffers(json, baseDir) {
+  const fds = new Map(), data = new Map();
+  const get = (k) => {
+    const b = json.buffers?.[k] || fail(`buffer ${k} missing`); const uri = b.uri || fail(`buffer ${k} has no uri`);
+    const m = /^data:[^;,]*(;base64)?,(.*)$/s.exec(uri);
+    if (m) { if (!data.has(k)) data.set(k, m[1] ? Buffer.from(m[2], "base64") : Buffer.from(decodeURIComponent(m[2]), "latin1")); return { mem: data.get(k) }; }
+    if (!fds.has(k)) {
+      let rel; try { rel = decodeURIComponent(uri); } catch { rel = uri; }
+      if (/^[a-z][a-z0-9+.-]*:/i.test(rel) || isAbsolute(rel) || rel.split(/[\\/]/).includes("..")) fail(`buffer ${k}: ${uri} must be a file next to the model (no folders above it, no web links)`);
+      const f = resolve(baseDir, rel); if (!f.startsWith(resolve(baseDir) + sep) || !existsSync(f)) fail(`buffer file not found next to the model: ${rel}`);
+      fds.set(k, openSync(f, "r")); }
+    return { fd: fds.get(k) };
+  };
+  const bytes = (k, start, len) => { const src = get(k); if (src.mem) { if (start + len > src.mem.length) fail("accessor runs past its buffer"); return src.mem.subarray(start, start + len); }
+    const out = Buffer.allocUnsafe(len); let got = 0; while (got < len) { const n = readSync(src.fd, out, got, len - got, start + got); if (!n) fail("accessor runs past its buffer"); got += n; } return out; };
+  return { bytes, close: () => { for (const fd of fds.values()) closeSync(fd); fds.clear(); } };
+}
 
 /**
  * Open a GLB file without reading it into memory: only the JSON chunk is read now, and mesh data is read range by range
@@ -39,11 +72,22 @@ export function openGlb(file) {
       if (type === JSON_CHUNK) { const body = Buffer.alloc(len); read(body, at + 8); json = parseBigJson(body); }
       else if (type === BIN_CHUNK && binAt < 0) { binAt = at + 8; binLen = len; }
       at += 8 + len; }
-    if (!json) fail("no JSON chunk"); checkExtensions(json);
-    const bytes = binAt < 0 ? null : (start, len) => { if (start + len > binLen) fail("accessor runs past the binary chunk"); const b = Buffer.allocUnsafe(len); read(b, binAt + start); return b; };
-    return { json, bytes, size, close: () => closeSync(fd) };
+    if (!json) fail("no JSON chunk"); checkExtensions(json); const ext = externalBuffers(json, dirname(resolve(file)));
+    const own = (start, len) => { if (binAt < 0) fail("the GLB has no binary chunk"); if (start + len > binLen) fail("accessor runs past the binary chunk"); const b = Buffer.allocUnsafe(len); read(b, binAt + start); return b; };
+    const bytes = (start, len, k = 0) => (k === 0 && binAt >= 0 && !json.buffers?.[0]?.uri ? own(start, len) : ext.bytes(k, start, len));
+    return { json, bytes, size, close: () => { ext.close(); closeSync(fd); } };
   } catch (e) { closeSync(fd); throw e; }
 }
+
+/** Open a .gltf (JSON) file the same way: buffers are read from the files next to it, or from data: URIs, range by range. */
+export function openGltf(file) {
+  const raw = readFileSync(file); let json; try { json = parseBigJson(raw); } catch (e) { fail(`not a glTF JSON file (${e.message})`); }
+  if (String(json.asset?.version || "").split(".")[0] !== "2") fail(`glTF version ${json.asset?.version} (only 2 is supported)`);
+  checkExtensions(json); const ext = externalBuffers(json, dirname(resolve(file)));
+  return { json, bytes: (start, len, k = 0) => ext.bytes(k, start, len), size: statSync(file).size, close: ext.close };
+}
+/** openGlb or openGltf by file name. */
+export const openModel = (file) => (/\.gltf$/i.test(String(file)) ? openGltf(file) : openGlb(file));
 
 // The JSON chunk of a heavy export can pass 512 MB (about 700 bytes per Navisworks item), more than one JavaScript string
 // can hold. These two read and write it with each item of the top-level arrays (nodes, meshes, accessors ...) on its own.
@@ -83,20 +127,37 @@ function readAccessor({ json, bytes }, index) {
   const a = json.accessors?.[index] || fail(`accessor ${index} missing`); if (a.sparse) fail("sparse accessors are not supported");
   const n = COMPONENTS[a.type] || fail(`accessor type ${a.type}`); const T = ARRAYS[a.componentType] || fail(`component type ${a.componentType}`);
   const out = new T(a.count * n); if (a.bufferView == null || !a.count) return out; // all zeros, as the spec says
-  const v = json.bufferViews[a.bufferView]; if ((v.buffer ?? 0) !== 0 || !bytes) fail("only the GLB's own binary chunk is supported");
+  const v = json.bufferViews?.[a.bufferView] || fail(`buffer view ${a.bufferView} missing`); if (!bytes) fail("the file has no binary data");
   const start = (v.byteOffset || 0) + (a.byteOffset || 0), size = T.BYTES_PER_ELEMENT, stride = v.byteStride || n * size;
-  const span = (a.count - 1) * stride + n * size; const raw = bytes(start, span);
+  const span = (a.count - 1) * stride + n * size; const raw = bytes(start, span, v.buffer ?? 0);
   const dv = new DataView(raw.buffer, raw.byteOffset, raw.byteLength);
   const get = { 5120: "getInt8", 5121: "getUint8", 5122: "getInt16", 5123: "getUint16", 5125: "getUint32", 5126: "getFloat32" }[a.componentType];
-  for (let i = 0; i < a.count; i++) for (let c = 0; c < n; c++) out[i * n + c] = dv[get](i * stride + c * size, true);
+  // normalized integers (KHR_mesh_quantization, quantised instance rotations) become floats the way the glTF spec says
+  const norm = a.normalized && a.componentType !== 5126 ? { 5120: 127, 5121: 255, 5122: 32767, 5123: 65535, 5125: 4294967295 }[a.componentType] : 0;
+  const dst = norm ? new Float32Array(a.count * n) : out;
+  for (let i = 0; i < a.count; i++) for (let c = 0; c < n; c++) { const x = dv[get](i * stride + c * size, true); dst[i * n + c] = norm ? Math.max(x / norm, -1) : x; }
+  return dst;
+}
+
+/**
+ * World matrices of a node's GPU instances (EXT_mesh_gpu_instancing: TRANSLATION, ROTATION, SCALE per instance), or null
+ * when the node draws its mesh once. world: the node's own world matrix.
+ */
+export function instanceMatrices(g, n, world) {
+  const ext = n.extensions?.EXT_mesh_gpu_instancing?.attributes; if (!ext) return null;
+  const T = ext.TRANSLATION != null ? readAccessor(g, ext.TRANSLATION) : null, R = ext.ROTATION != null ? readAccessor(g, ext.ROTATION) : null, S = ext.SCALE != null ? readAccessor(g, ext.SCALE) : null;
+  const count = Math.max(T ? T.length / 3 : 0, R ? R.length / 4 : 0, S ? S.length / 3 : 0); const out = new Array(count);
+  for (let i = 0; i < count; i++) out[i] = mat4mul(world, nodeMatrix({ translation: T ? [T[i * 3], T[i * 3 + 1], T[i * 3 + 2]] : undefined, rotation: R ? [R[i * 4], R[i * 4 + 1], R[i * 4 + 2], R[i * 4 + 3]] : undefined, scale: S ? [S[i * 3], S[i * 3 + 1], S[i * 3 + 2]] : undefined }));
   return out;
 }
+/** How many times a node draws its mesh (its GPU instance count, else 1), read from the accessors' counts alone. */
+export function instanceCount(json, n) { const a = n.extensions?.EXT_mesh_gpu_instancing?.attributes; if (!a) return 1; const k = a.TRANSLATION ?? a.ROTATION ?? a.SCALE; return k != null ? json.accessors?.[k]?.count || 0 : 1; }
 
 /** Triangle count of a GLB from its accessors alone (no mesh data read): used to pick the streaming path for heavy models. */
 export function glbTriangles({ json }) {
   const per = (json.meshes || []).map((m) => (m.primitives || []).reduce((t, p) => { if ((p.mode ?? 4) !== 4 || p.attributes?.POSITION == null) return t;
     const a = json.accessors?.[p.indices ?? p.attributes.POSITION]; return t + Math.floor((a?.count || 0) / 3); }, 0));
-  return (json.nodes || []).reduce((t, n) => t + (n.mesh != null ? per[n.mesh] || 0 : 0), 0);
+  return (json.nodes || []).reduce((t, n) => t + (n && n.mesh != null ? (per[n.mesh] || 0) * instanceCount(json, n) : 0), 0);
 }
 
 const IDENTITY = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
@@ -127,43 +188,50 @@ export function eachGlbMesh(g, f) { for (const m of glbMeshes(g)) f(m); }
  * The same meshes as a generator, so a caller can await work (such as writing a Fragments part) between meshes.
  * release: drop each node, mesh and accessor from json once nothing still to come uses it, so a heavy export's JSON
  * (over a gigabyte in memory for a million items) shrinks as it is read. json is not usable afterwards.
- * instances: a mesh placed by more than one node (the add-in's repeated parts) is yielded with proto (its id), matrix
- * (the node's world matrix, glTF column-major) and its own untransformed positions and indices, read on first use.
+ * instances: a mesh placed by more than one node (the add-in's repeated parts) or by GPU instancing is yielded with proto
+ * (its id), matrix (the place's world matrix, glTF column-major) and its own untransformed positions and indices, read on
+ * first use. Without it, every GPU instance is yielded in world coordinates. GPU instances carry instance (their number).
+ * Every mesh carries ancestors ([{ node, name }], root first) and textured (its colour comes from a texture).
  */
 export function* glbMeshes(g, { release = false, instances = false } = {}) {
-  const { json } = g; const uses = new Map(); if (instances) for (const n of json.nodes || []) if (n.mesh != null) uses.set(n.mesh, (uses.get(n.mesh) || 0) + 1); const left = release ? new Map() : null; const bump = (m, k, d) => m.set(k, (m.get(k) || 0) + d);
+  const { json } = g; const uses = new Map(); if (instances) for (const n of json.nodes || []) if (n.mesh != null) uses.set(n.mesh, (uses.get(n.mesh) || 0) + instanceCount(json, n)); const left = release ? new Map() : null; const bump = (m, k, d) => m.set(k, (m.get(k) || 0) + d);
   if (release) { for (const n of json.nodes || []) if (n.mesh != null) bump(left, `m${n.mesh}`, 1);
     for (const [mi, me] of (json.meshes || []).entries()) if (left.has(`m${mi}`)) for (const p of me.primitives) for (const a of [p.attributes?.POSITION, p.indices]) if (a != null) bump(left, `a${a}`, 1); }
   const done = (i, n) => { if (!release) return; json.nodes[i] = null; if (n.mesh == null) return; bump(left, `m${n.mesh}`, -1); if (left.get(`m${n.mesh}`) > 0) return;
     for (const p of json.meshes[n.mesh].primitives) for (const a of [p.attributes?.POSITION, p.indices]) if (a != null) { bump(left, `a${a}`, -1); if (left.get(`a${a}`) <= 0) json.accessors[a] = null; }
     json.meshes[n.mesh] = { primitives: [] }; };
   const roots = json.scenes?.[json.scene ?? 0]?.nodes ?? (json.nodes || []).map((_, i) => i).filter((i) => !(json.nodes || []).some((n) => n.children?.includes(i)));
-  const visit = function* (i, parent, depth) {
-    if (depth > 256) fail("node tree too deep"); const n = json.nodes[i]; const m = mat4mul(parent, nodeMatrix(n));
+  // ancestors: [{ node, name }] from the root down, so a caller can name an element after the actor that owns a component node
+  const visit = function* (i, parent, depth, ancestors) {
+    if (depth > 256) fail("node tree too deep"); const n = json.nodes[i] || fail(`node ${i} missing`); const m = mat4mul(parent, nodeMatrix(n));
+    const gpu = n.mesh != null ? instanceMatrices(g, n, m) : null; // EXT_mesh_gpu_instancing: one mesh drawn at many places by one node
     if (n.mesh != null) for (const p of json.meshes[n.mesh].primitives) {
-      if ((p.mode ?? 4) !== 4) continue; // triangles only; lines and points are skipped
+      if ((p.mode ?? 4) !== 4) continue; // triangles only; lines, points, strips and fans are skipped
       if (p.attributes?.POSITION == null) continue;
       const mat = p.material != null ? json.materials?.[p.material] : null; const pbr = mat?.pbrMetallicRoughness || {}; const c = pbr.baseColorFactor || [0.8, 0.8, 0.8, 1];
       const head = { name: n.name || json.meshes[n.mesh].name || `node${i}`, node: i, extras: { ...(json.meshes[n.mesh].extras || {}), ...(n.extras || {}) }, color: toHex(c),
-        opacity: mat?.alphaMode === "BLEND" ? c[3] : 1, material: mat?.name || null, roughness: pbr.roughnessFactor ?? null, metalness: pbr.metallicFactor ?? null };
-      if (instances && uses.get(n.mesh) > 1) {
-        // A mesh placed by more than one node: yield it untransformed, with the node's world matrix, and read it only when asked.
-        const pa = p.attributes.POSITION, ia = p.indices; const count = json.accessors[ia ?? pa].count; let lp = null, li = null;
-        yield ({ ...head, proto: `${n.mesh}.${json.meshes[n.mesh].primitives.indexOf(p)}`, matrix: m, triangles: Math.floor(count / 3),
-          get positions() { return lp || (lp = Float32Array.from(readAccessor(g, pa))); },
-          get indices() { return li || (li = ia != null ? Uint32Array.from(readAccessor(g, ia)) : Uint32Array.from({ length: json.accessors[pa].count }, (_, k) => k)); } });
+        opacity: mat?.alphaMode === "BLEND" ? c[3] : 1, material: mat?.name || null, roughness: pbr.roughnessFactor ?? null, metalness: pbr.metallicFactor ?? null,
+        textured: !!(pbr.baseColorTexture || mat?.extras?.bimja_textured), ancestors };
+      const pa = p.attributes.POSITION, ia = p.indices; const count = json.accessors[ia ?? pa].count; const pi = json.meshes[n.mesh].primitives.indexOf(p);
+      const places = gpu || [m];
+      if (instances && (uses.get(n.mesh) > 1 || places.length > 1)) {
+        // A mesh placed more than once (by several nodes or by GPU instancing): yielded untransformed, with each place's world matrix, read only when asked.
+        let lp = null, li = null; const geom = { get positions() { return lp || (lp = Float32Array.from(readAccessor(g, pa))); },
+          get indices() { return li || (li = ia != null ? Uint32Array.from(readAccessor(g, ia)) : Uint32Array.from({ length: json.accessors[pa].count }, (_, k) => k)); } };
+        for (let k = 0; k < places.length; k++) yield ({ ...head, ...(gpu ? { instance: k } : {}), proto: `${n.mesh}.${pi}`, matrix: places[k], triangles: Math.floor(count / 3),
+          get positions() { return geom.positions; }, get indices() { return geom.indices; } });
         continue;
       }
-      const local = readAccessor(g, p.attributes.POSITION); const pos = new Float32Array(local.length);
-      for (let k = 0; k < local.length; k += 3) { const x = local[k], y = local[k + 1], z = local[k + 2];
-        pos[k] = m[0] * x + m[4] * y + m[8] * z + m[12]; pos[k + 1] = m[1] * x + m[5] * y + m[9] * z + m[13]; pos[k + 2] = m[2] * x + m[6] * y + m[10] * z + m[14]; }
-      const idx = p.indices != null ? Uint32Array.from(readAccessor(g, p.indices)) : Uint32Array.from({ length: pos.length / 3 }, (_, k) => k);
-      yield ({ ...head, positions: pos, indices: idx });
+      const local = readAccessor(g, pa); const idx = ia != null ? Uint32Array.from(readAccessor(g, ia)) : Uint32Array.from({ length: local.length / 3 }, (_, k) => k);
+      for (let k = 0; k < places.length; k++) { const w = places[k]; const pos = new Float32Array(local.length);
+        for (let q = 0; q < local.length; q += 3) { const x = local[q], y = local[q + 1], z = local[q + 2];
+          pos[q] = w[0] * x + w[4] * y + w[8] * z + w[12]; pos[q + 1] = w[1] * x + w[5] * y + w[9] * z + w[13]; pos[q + 2] = w[2] * x + w[6] * y + w[10] * z + w[14]; }
+        yield ({ ...head, ...(gpu ? { instance: k } : {}), positions: pos, indices: idx }); }
     }
-    const kids = n.children || []; done(i, n);
-    for (const c of kids) yield* visit(c, m, depth + 1);
+    const kids = n.children || []; done(i, n); const below = kids.length ? [...ancestors, { node: i, name: n.name || "" }] : ancestors;
+    for (const c of kids) yield* visit(c, m, depth + 1, below);
   };
-  for (const r of roots) yield* visit(r, IDENTITY, 0);
+  for (const r of roots) yield* visit(r, IDENTITY, 0, []);
 }
 
 /**

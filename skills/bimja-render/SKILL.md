@@ -24,6 +24,8 @@ Repository: https://github.com/2026bimjaAIrevOULUTON/BIMja-Rendering-And-viz-pla
 
 11. **From OpenUSD.** `usd_status` (Python with `usd-core` and `numpy`), then `bimja-render import model.usdc` or `viz_project_update {project, from: "model.usdc"}`: same project as from IFC; USD instancing, PointInstancers, `ifc:*` / `bim:*` attributes and cameras are kept. Say what was left out. Details: docs/USD-IMPORT.md. The person views it in the local web app (Import IFC / USD in the real-time viewer does the same import); no Blender or Unreal is needed to view it.
 
+12. **From GLB (Navisworks → Datasmith → Unreal → GLB, or Twinmotion, Blender).** `gltf_inspect {file}` first and pass on its verdict lines (merged meshes, textures, distance from origin, compression to turn off). Then `bimja-render import arc.glb str.glb mep.glb --project campus` or `viz_project_update {project, from: ["arc.glb", "str.glb"]}` (several GLBs federate; `add: true` adds one to the project). Elements are named after their Unreal actors, cameras become viewpoints, heavy files stream as Fragments parts. Navisworks properties do not travel through glTF: when they matter, use the add-in's Send scene instead. Details: docs/GLB-ROUTE.md. In the web app: Import IFC / USD / GLB, and Add GLB.
+
 ## Practice
 - Delivery-focused captions only; no hype words on screen.
 - State that renders show the model with presentation dressing; illustrative, not survey or engineering outputs.
