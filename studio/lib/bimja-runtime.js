@@ -23,6 +23,8 @@ export class BimjaRuntime {
   /**
    * opts: scene, camera, materialFor(model, materialId) -> THREE.Material, onChange() (ask for a frame), budget (placed triangles in detail),
    * repeat (instances of one mesh in a cell before it is drawn by instancing), concurrency.
+   * style: set to a function (material, overview) -> material to draw every part with another material than its own (the
+   * display styles: white model, hidden line, x-ray); call restyle() after changing it. null draws the materials as they are.
    */
   constructor({ scene, camera, materialFor, onChange = () => {}, budget = 15_000_000, repeat = 8, concurrency = 2 } = {}) {
     Object.assign(this, { scene, camera, materialFor, onChange, budget, repeat, concurrency });
@@ -34,6 +36,15 @@ export class BimjaRuntime {
     this.worker.onmessage = ({ data }) => { const p = this.pending.get(data.id); if (!p) return; this.pending.delete(data.id); data.type === "error" ? p.no(new Error(data.error)) : p.ok(data.batches); };
     this.overviewMaterial = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, metalness: 0, side: THREE.DoubleSide });
     this.frustum = new THREE.Frustum(); this.lastPlan = 0; this.stats = { cells: 0, detail: 0, loading: 0, triangles: 0, overview: 0, errors: 0 };
+    this.style = null;
+  }
+  /** The material a part is drawn with: its own, or what the display style makes of it. */
+  drawn(material, overview = false) { return this.style ? this.style(material, overview) || material : material; }
+  /** Give every mesh on screen the material the current style draws it with. Geometry stays as it is, so this is instant. */
+  restyle() {
+    for (const m of this.models) m.group.traverse((o) => { if (!o.isMesh) return; const u = o.userData;
+      if (u.overview) o.material = this.drawn(this.overviewMaterial, true); else if (u.model && u.material != null) o.material = this.drawn(this.materialFor(u.model, u.material)); });
+    this.onChange();
   }
 
   /** Open a .bimja (a source from fileSource or urlSource). Returns the model. */
@@ -48,7 +59,7 @@ export class BimjaRuntime {
       const o = byCell.get(info.id);
       if (o && o.indices.length) { const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.BufferAttribute(o.positions, 3)); g.setAttribute("color", new THREE.BufferAttribute(linearColors(o.colors), 3)); // the file's sRGB bytes as linear RGB, so the overview has the same colours as the detail
         g.setIndex(new THREE.BufferAttribute(o.indices, 1)); g.computeVertexNormals();
-        const mesh = new THREE.Mesh(g, this.overviewMaterial); mesh.castShadow = mesh.receiveShadow = true; mesh.userData = { overview: true, cell }; cell.overview = mesh; model.group.add(mesh); this.stats.overview += o.indices.length / 3; }
+        const mesh = new THREE.Mesh(g, this.drawn(this.overviewMaterial, true)); mesh.castShadow = mesh.receiveShadow = true; mesh.userData = { overview: true, cell }; cell.overview = mesh; model.group.add(mesh); this.stats.overview += o.indices.length / 3; }
       model.cells.push(cell);
     }
     for (const x of this.models) for (const c of x.cells) c.box3 = null; // batches may have moved to line up
@@ -113,9 +124,9 @@ export class BimjaRuntime {
   buildDetail(model, b) {
     const g = new THREE.Group();
     for (const x of b.merged) { const geo = new THREE.BufferGeometry(); geo.setAttribute("position", new THREE.BufferAttribute(x.positions, 3)); geo.setAttribute("normal", new THREE.BufferAttribute(x.normals, 3)); geo.setAttribute("uv", new THREE.BufferAttribute(x.uvs, 2)); geo.setIndex(new THREE.BufferAttribute(x.indices, 1)); geo.computeBoundingSphere();
-      const mesh = new THREE.Mesh(geo, this.materialFor(model, x.material)); mesh.castShadow = mesh.receiveShadow = true; mesh.userData = { model, triElement: x.triElement, material: x.material }; g.add(mesh); }
+      const mesh = new THREE.Mesh(geo, this.drawn(this.materialFor(model, x.material))); mesh.castShadow = mesh.receiveShadow = true; mesh.userData = { model, triElement: x.triElement, material: x.material }; g.add(mesh); }
     for (const x of b.instanced) { const geo = new THREE.BufferGeometry(); geo.setAttribute("position", new THREE.BufferAttribute(x.positions, 3)); geo.setAttribute("normal", new THREE.BufferAttribute(x.normals, 3)); geo.setAttribute("uv", new THREE.BufferAttribute(x.uvs, 2)); geo.setIndex(new THREE.BufferAttribute(x.indices, 1));
-      const n = x.elements.length; const mesh = new THREE.InstancedMesh(geo, this.materialFor(model, x.material), n); mesh.instanceMatrix.array.set(x.matrices); mesh.instanceMatrix.needsUpdate = true; mesh.computeBoundingSphere();
+      const n = x.elements.length; const mesh = new THREE.InstancedMesh(geo, this.drawn(this.materialFor(model, x.material)), n); mesh.instanceMatrix.array.set(x.matrices); mesh.instanceMatrix.needsUpdate = true; mesh.computeBoundingSphere();
       mesh.castShadow = mesh.receiveShadow = true; mesh.userData = { model, elements: x.elements, material: x.material }; g.add(mesh); }
     return g;
   }
@@ -140,7 +151,8 @@ export class BimjaRuntime {
     if (!hit) { const all = []; for (const x of cand) all.push(x.c.detail); hit = raycaster.intersectObjects(all, true)[0] || null; } // geometry reaching outside its cell's box
     if (!hit) return null; const u = hit.object.userData;
     const element = u.triElement ? u.triElement[hit.faceIndex] : u.elements ? u.elements[hit.instanceId] : null;
-    return element == null ? null : { model: u.model, element, point: hit.point, material: hit.object.material?.name || null };
+    const own = u.model && u.material != null ? this.materialFor(u.model, u.material) : hit.object.material; // the part's own material, whatever style it is drawn in
+    return element == null ? null : { model: u.model, element, point: hit.point, material: own?.name || null };
   }
 
   // ---------------------------------------------------------------- the selection, drawn highlighted

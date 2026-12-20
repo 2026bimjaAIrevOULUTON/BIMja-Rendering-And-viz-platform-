@@ -73,12 +73,20 @@
       <div class="row"><button class="btn small" id="saveView">Save this view</button></div>
     </details>
     <details id="secDisplay"><summary>Display</summary>
-      <label>Look</label><select id="quality"><option value="high">High: shadows and ambient occlusion</option><option value="medium">Medium: shadows</option><option value="fast">Fast: very heavy models</option></select>
+      <label>Quality</label><select id="quality"><option value="high">High: shadows, ambient occlusion, sharpens fully</option><option value="medium">Medium: shadows, sharpens a little</option><option value="fast">Fast: very heavy models</option></select>
+      <label class="check" data-tip="Dark lines where one part stops in front of another and where a surface turns a corner. Hidden line always has them."><input type="checkbox" id="outlines"> Outlines</label>
+      <label>Line weight <output id="lineWidthOut"></output></label><input type="range" id="lineWidth" min="1" max="4" step="1" value="1">
+      <label>Shadow softness <output id="shadowSoftOut"></output></label><input type="range" id="shadowSoft" min="0" max="3" step="0.1" value="0.8">
+      <label>Colours</label><select id="tone" aria-label="Colours"></select>
       <label>Triangles in full detail <output id="budgetOut"></output></label><input type="range" id="budget" min="2" max="80" step="1" value="15">
-      <p class="hint">The whole model is always drawn; full detail fills in near the camera within this budget. While you move, the studio drops the slow effects and brings them back when you stop.</p>
+      <p class="hint">Pick the style on the bar over the model (keys 1 to 5). When you stop moving, the picture sharpens: edges come out clean and the shadows get the soft edge of a real sun. Photos and videos are rendered the same way. The whole model is always drawn; full detail fills in near the camera within the triangle budget.</p>
     </details>
   </aside>
   <div class="rs-view"><canvas id="view"></canvas><pre id="hud">no model</pre><p id="info" class="rs-info"></p>
+    <div class="viewbar" role="toolbar" aria-label="Display style and light">
+      <div class="styles" id="styleBar" role="group" aria-label="Display style"></div>
+      <select id="lightQuick" aria-label="Light" data-tip="Light: time of day, sun and sky in one choice. Fine-tune it in Photo or Video."></select>
+    </div>
     <div id="timeline" class="timeline" data-modes="video" hidden>
       <div class="tl-buttons">
         <button class="btn" id="tlPlay" data-tip="Play the video in the view">▶ Play</button>

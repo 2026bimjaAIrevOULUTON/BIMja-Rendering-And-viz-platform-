@@ -42,11 +42,11 @@ let page, failed = null;
 try {
   const target = await (await fetch(`http://127.0.0.1:${port}/json/new?about:blank`, { method: "PUT" })).json();
   page = await connect(target.webSocketDebuggerUrl); await page.send("Runtime.enable"); await page.send("Page.enable"); await page.send("Log.enable");
-  await page.send("Page.navigate", { url: `${base}/render.html?open=hall.bimja#token=${agent.token}` }); // navigated after enabling, so errors while loading are caught
+  await page.send("Page.navigate", { url: `${base}/render.html?open=hall.bimja&sharpen_ms=60000#token=${agent.token}` }); // sharpen_ms: this browser draws in software, where one picture takes long // navigated after enabling, so errors while loading are caught
   const evaluate = async (expr) => { const r = await page.send("Runtime.evaluate", { expression: expr, awaitPromise: true, returnByValue: true }); if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description || r.exceptionDetails.text); return r.result.value; };
   const waitFor = async (expr, ms = 60000) => { const t0 = Date.now(); while (Date.now() - t0 < ms) { try { const v = await evaluate(expr); if (v) return v; } catch {} await new Promise((r) => setTimeout(r, 250)); } throw new Error(`timed out waiting for ${expr}; errors: ${errors.join(" | ")}`); };
   const shot = async (name) => { if (!process.env.BIMJA_SHOTS) return; mkdirSync(process.env.BIMJA_SHOTS, { recursive: true }); const r = await page.send("Page.captureScreenshot", { format: "png" }); writeFileSync(join(process.env.BIMJA_SHOTS, `${name}.png`), Buffer.from(r.data, "base64")); };
-  await waitFor("window.bimjaStudio && window.bimjaStudio.runtime.models.length === 1", 60000);
+  await waitFor("window.bimjaStudio && window.bimjaStudio.runtime.models.length === 1 && window.bimjaStudio.runtime.stats.cells > 0", 60000);
   const st0 = await evaluate("JSON.stringify(bimjaStudio.runtime.stats)"); const s0 = JSON.parse(st0);
   assert.equal(s0.cells, stats.cells, "every cell known"); assert.ok(s0.overview > 0, "overview drawn");
   await evaluate("bimjaStudio.runtime.settle(60000)"); await new Promise((r) => setTimeout(r, 500));
@@ -76,6 +76,43 @@ try {
       await new Promise(r => setTimeout(r, 500)); await s.runtime.settle(60000); let hex = null; s.runtime.root.traverse(o => { if (o.isMesh && !o.userData.overview && o.material?.name === "Concrete") hex = o.material.color.getHexString(); });
       const out = { hex, nav: Array.isArray(bimjaRender.state.materials.nav), only: Array.isArray(bimjaRender.state.materials.only) }; bimjaRender.useScene({ format: "bimja-studio-scene", version: 2, camera: cam, materials: { auto: true, rules: [], hide: [], edits: {} } }); await new Promise(r => setTimeout(r, 500)); await s.runtime.settle(60000); return JSON.stringify(out); })()`));
     assert.ok(old.hex === "aa3311" && old.nav, `a project saved before this version opens as it was (${JSON.stringify(old)})`);
+    // display styles: the bar over the model swaps what the parts are drawn with (nothing is rebuilt), outlines come and go, a click still
+    // names the part's own material, the picture sharpens once the camera rests, and the style is kept with the project
+    const styles = JSON.parse(await evaluate(`(async () => { const s = bimjaStudio; const out = { bar: [...document.querySelectorAll("#styleBar button")].map(b => b.textContent), light: document.querySelectorAll("#lightQuick option").length };
+      const frames = (n = 2) => new Promise(r => { const f = () => (--n > 0 ? requestAnimationFrame(f) : r()); requestAnimationFrame(f); });
+      const drawn = () => { const n = new Set(); s.runtime.root.traverse(o => { if (o.isMesh && (o.userData.overview || o.userData.model)) n.add(o.userData.overview ? "(overview) " + (o.material.name || o.material.type) : o.material.name || o.material.type); }); return [...n].sort(); };
+      const detail = s.runtime.stats.detail, meshes = (() => { let n = 0; s.runtime.root.traverse(o => { if (o.isMesh) n++; }); return n; })();
+      for (const b of document.querySelectorAll("#styleBar button")) { b.click(); await frames(); let n = 0; s.runtime.root.traverse(o => { if (o.isMesh) n++; });
+        out[b.dataset.style] = { drawn: drawn(), edge: s.edge.enabled, sky: s.sky.visible, ground: s.ground.visible, pressed: b.getAttribute("aria-pressed"), saved: bimjaRender.sceneState().display.style, tone: s.renderer.toneMapping, same: s.runtime.stats.detail === detail && n === meshes, lines: document.getElementById("outlines").checked, locked: document.getElementById("outlines").disabled }; }
+      s.setDisplay({ style: "hidden" }); await frames(); const r = new s.THREE.Raycaster(); r.setFromCamera(new s.THREE.Vector2(0, -0.2), s.camera); const h = s.runtime.pick(r); out.pick = h ? h.material : null;
+      return JSON.stringify(out); })()`));
+    assert.deepEqual(styles.bar, ["Realistic", "White model", "Hidden line", "Illustration", "X-ray"], "the style bar"); assert.ok(styles.light >= 6, "light choices on the bar");
+    const real = (d) => d.includes("Concrete") && d.includes("equipment") && !d.some((n) => /white model|paper|x-ray/.test(n));
+    assert.ok(real(styles.realistic.drawn) && !styles.realistic.edge && styles.realistic.sky && !styles.realistic.lines, `Realistic: the model's materials, no outlines (${JSON.stringify(styles.realistic)})`);
+    assert.ok(styles.white.drawn.every((n) => /white model/.test(n)) && styles.white.drawn.includes("white model glass") && styles.white.sky && !styles.white.edge, `White model: matte white, glass stays glass (${JSON.stringify(styles.white)})`);
+    assert.ok(styles.hidden.drawn.every((n) => /paper/.test(n)) && styles.hidden.edge && !styles.hidden.sky && styles.hidden.tone === 0 && styles.hidden.lines && styles.hidden.locked, `Hidden line: paper and lines, no sky, lines cannot be switched off (${JSON.stringify(styles.hidden)})`);
+    assert.ok(real(styles.illustration.drawn) && styles.illustration.edge && styles.illustration.sky && !styles.illustration.locked, `Illustration: the materials with outlines (${JSON.stringify(styles.illustration)})`);
+    assert.ok(styles.xray.drawn.every((n) => /x-ray/.test(n)) && styles.xray.edge && !styles.xray.sky && !styles.xray.ground, `X-ray: one see-through material, no sky, no ground (${JSON.stringify(styles.xray)})`);
+    for (const k of ["realistic", "white", "hidden", "illustration", "xray"]) assert.ok(styles[k].pressed === "true" && styles[k].saved === k && styles[k].same, `${k}: shown on the bar, saved with the project, and no geometry rebuilt (${JSON.stringify(styles[k])})`);
+    assert.ok(styles.pick && !/paper/.test(styles.pick), `a click in Hidden line still names the part's own material (${styles.pick})`);
+    await waitFor("bimjaStudio.sharpened() >= 16", 180000); await shot("studio-hidden-line");
+    const drawing = JSON.parse(await evaluate(`(async () => { const s = bimjaStudio; const c = document.getElementById('view'); const t = document.createElement('canvas'); t.width = 320; t.height = 200; const g = t.getContext('2d'); g.imageSmoothingEnabled = false; g.drawImage(c, 0, 0, 320, 200); const d = g.getImageData(0, 0, 320, 200).data;
+      let white = 0, dark = 0, tint = 0; for (let i = 0; i < d.length; i += 4) { const lo = Math.min(d[i], d[i+1], d[i+2]), hi = Math.max(d[i], d[i+1], d[i+2]); if (lo > 235) white++; if (hi < 90) dark++; if (hi - lo > 40) tint++; } const n = d.length / 4;
+      const hud = document.getElementById("hud").textContent; s.dirty(); await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))); const again = s.sharpened();
+      document.getElementById("outlines").click(); const locked = s.edge.enabled; s.setDisplay({ style: "white" }); document.getElementById("outlines").click(); await new Promise(r => requestAnimationFrame(r));
+      const out = { white: white / n, dark: dark / n, tint: tint / n, hud, again, locked, whiteLines: s.edge.enabled, kept: bimjaRender.sceneState().display.outlines };
+      const still = await bimjaRender.renderStill({ width: 480, height: 270, samples: 4, name: "ci-style", format: "png", save: false }); out.still = still.bytes; out.after = s.sharpened(); return JSON.stringify(out); })()`));
+    assert.ok(drawing.white > 0.25 && drawing.dark > 0.003 && drawing.tint < 0.25, `Hidden line is a drawing: white paper, dark lines, hardly any colour (${JSON.stringify(drawing)})`);
+    assert.ok(/picture sharp/.test(drawing.hud) && drawing.again < 16, `the picture sharpens at rest and starts over after a change (${drawing.hud.replace(/\n/g, " | ")}, ${drawing.again})`);
+    assert.ok(drawing.locked && drawing.whiteLines && drawing.kept.white === true && !("hidden" in drawing.kept), `outlines can be switched on in the White model and are remembered; Hidden line keeps them (${JSON.stringify(drawing)})`);
+    assert.ok(drawing.still > 1000, `an image renders in the style on screen (${drawing.still} bytes)`);
+    const kept = JSON.parse(await evaluate(`(async () => { const s = bimjaStudio; const cam = s.currentView(); const M = { auto: true, rules: [], hide: [], edits: {} }; const names = () => { const n = new Set(); s.runtime.root.traverse(o => { if (o.isMesh && o.userData.model) n.add(o.material.name || o.material.type); }); return [...n]; };
+      bimjaRender.useScene({ format: "bimja-studio-scene", version: 2, camera: cam, materials: M, display: { style: "xray", line: 3, soft: 2, tone: "aces", outlines: { xray: false } } }); await new Promise(r => setTimeout(r, 500)); await s.runtime.settle(60000);
+      const a = { display: { ...bimjaRender.state.display }, drawn: names(), edge: s.edge.enabled, line: document.getElementById("lineWidth").value, soft: document.getElementById("shadowSoft").value };
+      bimjaRender.useScene({ format: "bimja-studio-scene", version: 2, camera: cam, materials: M }); await new Promise(r => setTimeout(r, 500)); await s.runtime.settle(60000);
+      return JSON.stringify({ a, b: { display: { ...bimjaRender.state.display }, drawn: names(), edge: s.edge.enabled, sky: s.sky.visible, tone: s.renderer.toneMapping === s.THREE.AgXToneMapping, light: document.getElementById("lightQuick").value } }); })()`));
+    assert.ok(kept.a.display.style === "xray" && kept.a.display.line === 3 && kept.a.display.soft === 2 && kept.a.display.tone === "aces" && kept.a.drawn.join() === "x-ray" && !kept.a.edge && kept.a.line === "3" && kept.a.soft === "2", `a project opens in the style it was saved in, on cells built after it too (${JSON.stringify(kept.a)})`);
+    assert.ok(kept.b.display.style === "realistic" && kept.b.display.line === 1 && real(kept.b.drawn) && !kept.b.edge && kept.b.sky && kept.b.tone && kept.b.light === "", `a project saved before the display styles opens as Realistic, as it always looked (${JSON.stringify(kept.b)})`);
     const still = await evaluate("bimjaRender.renderStill({ width: 640, height: 360, samples: 4, name: 'ci-still', format: 'png' }).then(r => JSON.stringify(r))"); const st = JSON.parse(still);
     assert.equal(st.width, 640, "a still renders"); assert.ok(st.saved?.file?.endsWith(".png") && st.saved.bytes > 1000, `still saved on this PC (${still})`);
     const jpg = JSON.parse(await evaluate("bimjaRender.renderStill({ width: 640, height: 360, samples: 2, name: 'ci-still', format: 'jpg' }).then(r => JSON.stringify(r))")); assert.ok(jpg.saved?.file?.endsWith(".jpg") && jpg.saved.bytes > 1000, `JPG image saved on this PC (${JSON.stringify(jpg)})`);

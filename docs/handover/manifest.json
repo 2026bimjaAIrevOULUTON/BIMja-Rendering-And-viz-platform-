@@ -48,6 +48,14 @@
           "role": "the material library, drawn and picture textures, live edits"
         },
         {
+          "path": "studio/lib/display-styles.js",
+          "role": "the display styles (Realistic, White model, Hidden line, Illustration, X-ray) as data, and the numbers of the sharpening"
+        },
+        {
+          "path": "studio/lib/render-modes.js",
+          "role": "how the styles are drawn: outlines, the white, line and x-ray materials, the picture that sharpens at rest"
+        },
+        {
           "path": "studio/lib/material-resolve.js",
           "role": "rules and automatic materials per element"
         },

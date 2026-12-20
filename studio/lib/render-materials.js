@@ -79,6 +79,8 @@ export function setEdits(edits, changed = () => {}) { currentEdits = edits || {}
 /** Apply one material's edit to everything drawn with it (and to the model materials that look like it). */
 export function refreshMaterial(name) { for (const [n, list] of live) for (const x of list) if (n === name || x.base.look === name) applyAppearance(x.mat, x.base, editFor(currentEdits, n, x.base)); onChange(); }
 /** Forget the materials of models that were closed (the library's stay). */
+/** Every material the studio has made for the open models and the library, one call each (the outline drawing leaves the glass ones out). */
+export function eachMaterial(fn) { for (const list of live.values()) for (const x of list) fn(x.mat); }
 export function forgetFileMaterials() { for (const [name, list] of live) { const keep = list.filter((x) => !x.mat.userData.file); if (keep.length) live.set(name, keep); else live.delete(name); } }
 function track(name, mat, base, own) { let l = live.get(name); if (!l) live.set(name, (l = [])); l.push({ mat, base, own }); applyAppearance(mat, base, editFor(currentEdits, name, base)); return mat; }
 
