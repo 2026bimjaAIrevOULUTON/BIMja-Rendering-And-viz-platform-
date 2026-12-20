@@ -12,7 +12,7 @@ export const SCENE_FORMAT = "bimja-studio-scene";
 
 /**
  * Returns handle(req, res, path, body) -> Promise<boolean>. body() reads the request body (a Buffer). json(res, code, obj) answers.
- * Routes (under /api/render-studio): GET status; POST still?name= (PNG body); POST video {name, fps} -> session;
+ * Routes (under /api/render-studio): GET status; POST still?name= (PNG body); POST file?name=&ext=jpg|png|mp4 (a finished render); POST video {name, fps} -> session;
  * POST video/<session>/frame/<n> (PNG body); POST video/<session>/encode; GET files/<rel> (a render); GET scenes; GET|POST scenes/<name>.
  */
 export function renderStudioRoutes({ outRoot, projectsRoot }) {
@@ -24,6 +24,11 @@ export function renderStudioRoutes({ outRoot, projectsRoot }) {
     if (sub === "/status") return json(res, 200, { ffmpeg: hasFfmpeg(), renders: out, scenes });
     if (sub === "/still" && req.method === "POST") { const png = await body(64 * 1024 * 1024); if (png.subarray(1, 4).toString() !== "PNG") return json(res, 400, { error: "send a PNG" });
       const dir = join(out, stamp().slice(0, 10)); mkdirSync(dir, { recursive: true }); const f = join(dir, `${clean(url.searchParams.get("name"), "still")}-${stamp().slice(11)}.png`); writeFileSync(f, png); return json(res, 200, fileInfo(f)); }
+    // a finished render made by the browser (an image, or an MP4 it encoded itself): POST file?name=&ext=jpg|png|mp4 with the bytes
+    if (sub === "/file" && req.method === "POST") { const ext = String(url.searchParams.get("ext") || "").toLowerCase(); const b = await body(ext === "mp4" ? 3 * 1024 * 1024 * 1024 : 128 * 1024 * 1024);
+      const ok = ext === "png" ? b.subarray(1, 4).toString() === "PNG" : ext === "jpg" ? b[0] === 0xff && b[1] === 0xd8 : ext === "mp4" ? b.subarray(4, 8).toString() === "ftyp" : false;
+      if (!ok) return json(res, 400, { error: "send a PNG, JPG or MP4 file with ext=png, jpg or mp4" });
+      const dir = join(out, stamp().slice(0, 10)); mkdirSync(dir, { recursive: true }); const f = join(dir, `${clean(url.searchParams.get("name"), ext === "mp4" ? "video" : "image")}-${stamp().slice(11)}.${ext}`); writeFileSync(f, b); return json(res, 200, fileInfo(f)); }
     if (sub === "/video" && req.method === "POST") { const b = JSON.parse((await body(64 * 1024)).toString("utf8") || "{}"); const id = `${Date.now().toString(36)}-${randomBytes(3).toString("hex")}`;
       const dir = join(out, stamp().slice(0, 10), `${clean(b.name, "walkthrough")}-${stamp().slice(11)}`); mkdirSync(join(dir, "frames"), { recursive: true });
       sessions.set(id, { dir, name: clean(b.name, "walkthrough"), fps: Math.max(1, Math.min(120, Number(b.fps) || 30)), frames: 0 }); return json(res, 200, { session: id, dir, ffmpeg: hasFfmpeg() }); }
@@ -40,7 +45,7 @@ export function renderStudioRoutes({ outRoot, projectsRoot }) {
       return json(res, 200, { encoded: true, ...fileInfo(mp4), frames: s.frames, fps: s.fps }); }
     m = sub.match(/^\/files\/(.+)$/);
     if (m && req.method === "GET") { const rel = decodeURIComponent(m[1]); if (rel.split("/").some((x) => x === ".." || x === "")) return json(res, 400, { error: "bad path" }); const f = join(out, ...rel.split("/"));
-      if (!existsSync(f) || !statSync(f).isFile()) return json(res, 404, { error: "no such render" }); res.writeHead(200, { "Content-Type": { ".png": "image/png", ".mp4": "video/mp4" }[extname(f)] || "application/octet-stream", "Content-Length": statSync(f).size }); createReadStream(f).pipe(res); return true; }
+      if (!existsSync(f) || !statSync(f).isFile()) return json(res, 404, { error: "no such render" }); res.writeHead(200, { "Content-Type": { ".png": "image/png", ".jpg": "image/jpeg", ".mp4": "video/mp4" }[extname(f)] || "application/octet-stream", "Content-Length": statSync(f).size }); createReadStream(f).pipe(res); return true; }
     if (sub === "/scenes" && req.method === "GET") { mkdirSync(scenes, { recursive: true }); return json(res, 200, { scenes: readdirSync(scenes).filter((n) => n.endsWith(".json")).map((n) => ({ name: basename(n, ".json"), modified: statSync(join(scenes, n)).mtime.toISOString() })).sort((a, b) => b.modified.localeCompare(a.modified)) }); }
     m = sub.match(/^\/scenes\/([^/]+)$/);
     if (m) { const name = decodeURIComponent(m[1]); if (!NAME.test(name)) return json(res, 400, { error: "scene name: letters, digits, spaces, . ( ) - _" }); const f = join(scenes, `${name}.json`);

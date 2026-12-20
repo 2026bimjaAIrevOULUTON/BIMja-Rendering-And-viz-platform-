@@ -3,7 +3,7 @@
 // It serves an invented .bimja from a temporary projects folder, opens it from the Library, and checks: the overview draws,
 // detail cells stream in with no errors, a click on the model picks an element, the picture is not blank, and (when the
 // render interface is present) a still renders. Screenshots go to BIMJA_SHOTS when set.
-import assert from "node:assert/strict"; import { spawn } from "node:child_process"; import { mkdtempSync, rmSync, writeFileSync, mkdirSync } from "node:fs"; import { join } from "node:path"; import { tmpdir } from "node:os";
+import assert from "node:assert/strict"; const ok = (v, m) => assert.ok(v, m); import { spawn } from "node:child_process"; import { mkdtempSync, rmSync, writeFileSync, mkdirSync } from "node:fs"; import { join } from "node:path"; import { tmpdir } from "node:os";
 import { BimjaWriter } from "../src/bimja.js"; import { createAgent } from "../src/agent.js";
 
 const CHROME = process.env.BIMJA_CHROME; if (!CHROME) { console.log("studio-browser: skipped (set BIMJA_CHROME to a Chrome or Chromium to run it)"); process.exit(0); }
@@ -20,6 +20,10 @@ const r = box(0, 0, 0, 0.6, 1.2, 2.2); const pr = w.prototype(r.P, r.I);
 for (let i = 0; i < 3000; i++) w.instance(w.element({ id: `rack-${i}`, name: `Rack ${i}`, class: "IfcBuildingElementProxy", category: "Mechanical Equipment", properties: { Item: { Row: String(Math.floor(i / 120)) } } }), pr, rackM, [1, 0, 0, 3 + (i % 120) * 1.25, 0, 1, 0, 3 + Math.floor(i / 120) * 3.4, 0, 0, 1, 0]);
 w.viewpoint({ name: "Aisle", position: [2, 5, 1.7], target: [60, 5, 1.5], fov_v_deg: 60 }); w.viewpoint({ name: "Aerial", position: [-40, -40, 60], target: [80, 45, 0], fov_v_deg: 45 });
 const stats = w.save(join(projects, "hall", "hall.bimja"), { cell_triangles: 6000, overview_triangles: 20000 });
+// a second invented model, to add to the scene next to the first: an annex beside the hall
+const w2 = new BimjaWriter({ document: { title: "Invented annex" }, batch: { name: "Annex" } }); const brick = w2.material({ name: "Brick - Red", color: "#8a4b36" });
+[box(170, 0, 0, 200, 40, 6), box(170, 50, 0, 200, 90, 12)].forEach((b, k) => w2.addMesh(w2.element({ id: `annex-${k}`, name: `Annex ${k}`, class: "IfcWall", category: "Walls", material: "Brick - Red", path: ["Walls", "Level 1", "Annex.nwc"] }), b.P, b.I, brick));
+w2.save(join(projects, "hall", "annex.bimja"), { cell_triangles: 6000, overview_triangles: 2000 });
 
 const agent = createAgent({ port: 0, projectsRoot: projects, outRoot: join(tmp, "renders") }); const link = await agent.listen(); const base = link.split("/#")[0];
 const chrome = spawn(CHROME, ["--headless=new", "--no-sandbox", "--remote-debugging-port=0", `--user-data-dir=${join(tmp, "chrome")}`, "--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist", "--window-size=1280,800", "about:blank"], { stdio: ["ignore", "ignore", "pipe"] });
@@ -48,6 +52,8 @@ try {
   await evaluate("bimjaStudio.runtime.settle(60000)"); await new Promise((r) => setTimeout(r, 500));
   const s1 = JSON.parse(await evaluate("JSON.stringify(bimjaStudio.runtime.stats)")); assert.ok(s1.detail > 0, `detail streamed in (${JSON.stringify(s1)})`); assert.equal(s1.errors, 0, "no cell failed");
   await shot("studio-whole");
+  // the whole-model overview must be drawn from its triangle list with normals (without them far-away parts showed as black shards: issue 32)
+  ok(await evaluate("bimjaStudio.runtime.models[0].cells.every(c => !c.overview || (c.overview.geometry.index && c.overview.geometry.attributes.normal && c.overview.geometry.index.count % 3 === 0))"), "overview meshes have their triangles and normals");
   // a small detail budget: cells outside it keep their overview drawn, every cell is covered by one or the other (no empty areas)
   const cover = JSON.parse(await evaluate(`(async () => { const s = bimjaStudio, rt = s.runtime; rt.budget = 9000; rt.plan(true); await rt.settle(30000); await new Promise(r => setTimeout(r, 300)); rt.plan(true); await rt.settle(30000);
     const cells = rt.models[0].cells; const r = { detail: 0, overview: 0, both: 0, none: 0 }; for (const c of cells) { const d = !!c.detail, o = !!(c.overview && c.overview.visible); if (d && o) r.both++; else if (d) r.detail++; else if (o) r.overview++; else if (c.overview) r.none++; }
@@ -63,13 +69,30 @@ try {
   if (await evaluate("typeof window.bimjaRender === 'object'")) { // the render interface: materials, a still saved on this PC, a short video
     const mats = await evaluate("(async () => { await bimjaRender.applyMaterials(); await bimjaStudio.runtime.settle(60000); const names = new Set(); bimjaStudio.runtime.root.traverse(o => { if (o.isMesh && !o.userData.overview && o.material?.name) names.add(o.material.name); }); return [...names]; })()");
     assert.ok(mats.includes("equipment") && mats.includes("concrete"), `automatic materials applied (${mats})`);
-    const still = await evaluate("bimjaRender.renderStill({ width: 640, height: 360, samples: 4, name: 'ci-still' }).then(r => JSON.stringify(r))"); const st = JSON.parse(still);
+    const still = await evaluate("bimjaRender.renderStill({ width: 640, height: 360, samples: 4, name: 'ci-still', format: 'png' }).then(r => JSON.stringify(r))"); const st = JSON.parse(still);
     assert.equal(st.width, 640, "a still renders"); assert.ok(st.saved?.file?.endsWith(".png") && st.saved.bytes > 1000, `still saved on this PC (${still})`);
+    const jpg = JSON.parse(await evaluate("bimjaRender.renderStill({ width: 640, height: 360, samples: 2, name: 'ci-still', format: 'jpg' }).then(r => JSON.stringify(r))")); assert.ok(jpg.saved?.file?.endsWith(".jpg") && jpg.saved.bytes > 1000, `JPG image saved on this PC (${JSON.stringify(jpg)})`);
     await shot("studio-still-done");
     const vid = JSON.parse(await evaluate(`(async () => { const v = bimjaStudio.runtime.models[0].manifest.viewpoints[0]; const w = { name: 'ci-walk', keys: [{ position: v.position, target: v.target, fov: 60, t: 0 }, { position: [v.position[0] + 20, v.position[1], v.position[2]], target: [v.target[0] + 20, v.target[1], v.target[2]], fov: 60, t: 1 }] };
       return JSON.stringify(await bimjaRender.renderVideo({ walk: w, fps: 4, width: 320, height: 180, samples: 1 })); })()`));
     assert.equal(vid.frames, 5, "five frames for one second at 4 fps"); assert.ok(vid.encoded ? vid.file.endsWith(".mp4") : /FFmpeg/.test(vid.note), `video encoded, or frames kept without FFmpeg (${JSON.stringify(vid)})`);
-    console.log(`  render interface: materials ${mats.join(", ")}; still ${st.saved.bytes} bytes; video ${vid.encoded ? `${vid.bytes} bytes MP4` : "frames kept (no FFmpeg)"}`);
+    if (vid.encoded) { // the MP4 plays: the browser reads its size and length back from the saved file
+      const meta = JSON.parse(await evaluate(`(async () => { const b = await (await bimjaStudio.api(${JSON.stringify(vid.url.replace(/^\/api/, ""))})).blob(); const v = document.createElement("video"); v.muted = true; v.src = URL.createObjectURL(b);
+        await new Promise((ok, no) => { v.onloadedmetadata = ok; v.onerror = () => no(new Error("the video did not load: " + (v.error && v.error.message))); }); return JSON.stringify({ w: v.videoWidth, h: v.videoHeight, d: v.duration }); })()`));
+      assert.ok(meta.w === 320 && meta.h === 180 && Math.abs(meta.d - 5 / 4) < 0.05, `the MP4 plays back at its size and length (${JSON.stringify(meta)}, written by ${vid.how})`); }
+    // the material editor: an edit changes the material in place and is listed
+    const edited = JSON.parse(await evaluate(`(async () => { bimjaRender.editMaterial("concrete"); const c = document.getElementById("meColor"); c.value = "#3366cc"; c.dispatchEvent(new Event("input")); await new Promise(r => setTimeout(r, 400)); await bimjaStudio.runtime.settle(60000);
+      let hex = null; bimjaStudio.runtime.root.traverse(o => { if (o.isMesh && o.material?.name === "concrete") hex = o.material.map ? "textured" : o.material.color.getHexString(); }); return JSON.stringify({ hex, edit: bimjaRender.state.materials.edits.concrete, rows: document.querySelectorAll("#matList .item").length }); })()`));
+    assert.ok(edited.edit?.color === "#3366cc" && edited.hex && edited.rows > 2, `material editor: the edit is kept and drawn (${JSON.stringify(edited)})`);
+    // add a second model to the scene: the first stays, with its materials; the tree lists both; removing it leaves the first
+    const added = JSON.parse(await evaluate(`(async () => { const s = bimjaStudio; const lib = (await (await s.api("/bimja")).json()).files.find(f => f.name === "annex.bimja"); await s.openSources([s.librarySource(lib.id, lib.name, lib.size)], { replace: false }); await new Promise(r => setTimeout(r, 600)); await s.runtime.settle(60000);
+      const r = { models: s.runtime.models.map(m => m.name), edit: bimjaRender.state.materials.edits.concrete?.color, roots: document.querySelectorAll("#tree > .tnode").length, title: document.getElementById("title").textContent };
+      await s.openSources([s.librarySource(lib.id, lib.name, lib.size)], { replace: false }); r.again = s.runtime.models.length; s.removeModel(s.runtime.models[1]); r.after = s.runtime.models.map(m => m.name); return JSON.stringify(r); })()`));
+    assert.deepEqual(added.models, ["hall.bimja", "annex.bimja"], "a model is added next to the open one"); assert.equal(added.edit, "#3366cc", "what was set before adding stays"); assert.equal(added.roots, 2, "the model tree lists both models"); assert.equal(added.again, 2, "a file that is already open is not opened twice"); assert.deepEqual(added.after, ["hall.bimja"], "a model can be removed again");
+    // the model tree selects a branch: highlighted elements, and a hide rule from it
+    const tree = JSON.parse(await evaluate(`(async () => { const s = bimjaStudio; await new Promise(r => setTimeout(r, 500)); const rows = [...document.querySelectorAll("#tree .trow")]; rows[0].click(); await new Promise(r => setTimeout(r, 400)); return JSON.stringify({ rows: rows.length, selected: s.selection.elements?.length || 0, lit: s.runtime.highlight.size }); })()`));
+    assert.ok(tree.rows >= 1 && tree.selected === stats.elements && tree.lit === 1, `the model tree selects every element of the model (${JSON.stringify(tree)})`);
+    console.log(`  render interface: materials ${mats.join(", ")}; still ${st.saved.bytes} bytes PNG, ${jpg.saved.bytes} bytes JPG; video ${vid.encoded ? `${vid.bytes} bytes MP4 (${vid.how})` : "frames kept (no encoder, no FFmpeg)"}; add, remove, tree, material editor`);
   }
   assert.deepEqual(errors.filter((e) => !/favicon|DevTools/.test(e)), [], "no errors in the page");
   console.log(`studio-browser OK: ${s1.cells} cells, ${s1.detail} in detail, ${(s1.triangles / 1e3).toFixed(0)}k triangles, picked element ${picked}, picture spread ${spread}`);

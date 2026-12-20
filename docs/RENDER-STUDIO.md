@@ -1,92 +1,154 @@
 # The local rendering studio
 
 `render.html`, served on this PC by `bimja-render studio` (or `serve`), is the rendering studio for `.bimja` files: the
-final step of the route **Navisworks → BIMja: Export .bimja → studio**. It runs in Chrome or Edge, needs no AI and no
+final step of the route **Navisworks → Export BIMja → studio**. It runs in Chrome or Edge, needs no AI and no
 internet (three.js is served from this PC's `node_modules`), and streams very large models (format: [BIMJA-FORMAT.md](BIMJA-FORMAT.md)).
 
 ```
 node bin/bimja-render.mjs studio     # prints and opens http://127.0.0.1:7788/render.html#token=...
 ```
 
-## Opening models
+## The screen
 
-- **Open .bimja**: pick one or more files on this PC. They are read in place (nothing is copied or uploaded), by byte range.
+- **Top bar**: icon buttons (hover for the full name): New scene, Open, **Add model**, Library, Save project, Projects, Whole
+  model, and Orbit / Fly / Walk. On the right the three workspaces: **Materials**, **Photo**, **Video**.
+- **Left**: Models, the Model tree, Views, Display.
+- **Right**: the controls of the workspace you are in.
+
+## Opening and adding models
+
+- **Open**: pick one or more .bimja files on this PC. They replace what is open. Files are read in place (nothing is copied
+  or uploaded), by byte range.
+- **Add model**: pick .bimja files to add to the scene. What is open stays, with its materials, views and videos. A file that
+  is already open is not opened twice. Each model has a tick (show or hide) and a ✕ (remove it) in **Models**.
 - **Library**: .bimja files in the projects folder, the add-in's export folder (`Documents\BIMja\navisworks-exports`) and
-  folders listed in `BIMJA_FILES`. Tick every file of a batched export to open them together.
-- `render.html?open=<file name or library id>,...` opens files at start (for links from another app).
+  folders listed in `BIMJA_FILES`. Tick files, then **Add to scene** or **Open**.
+- **New scene** closes every model.
+- `render.html?open=<file name or library id>,...` opens files at start; `?project=<name>` opens a saved project;
+  `?mode=photo` (or `video`, `materials`) chooses the workspace.
 
-Batches of one export share an origin offset and line up in place; files of different exports are moved by the difference of
-their offsets.
+Models exported with different origin offsets are moved by the difference of their offsets, so they line up in place.
 
 ## What happens while it loads
 
 1. The overview of every file loads first (about 2 million triangles for the whole model at most) and is always drawn.
 2. The model is divided into cells. Cells near the camera and large on screen load their full detail in a background worker,
-   within the **Triangles in full detail** budget (15 million by default: lower it on a laptop, raise it on a strong GPU).
+   within the **Triangles in full detail** budget (Display; 15 million by default: lower it on a laptop, raise it on a strong
+   graphics card).
 3. A cell's overview is replaced by its detail in one frame, and comes back before the detail is removed. So there are no
    empty areas and no flicker. Detail is kept a little past the budget, so moving back and forth reloads nothing.
 
 The counter at the bottom right shows cells in detail, triangles in detail and in the overview.
 
-## Moving, looking, picking
+### Keeping heavy models smooth
+
+- While the camera moves the studio draws a lighter frame: no ambient occlusion, and a smaller picture when frames take
+  longer than about 45 ms. A quarter of a second after it stops, the full picture is drawn once and kept.
+- The shadow map is drawn again only when the sun, the model or the area in view changes, not on every frame.
+- The depth buffer is a plain one with the near and far planes fitted to the model each frame, so the graphics card skips
+  hidden surfaces before shading them.
+- A click tests the cells along the ray nearest first, not every triangle in detail.
+- Automatic materials are worked out once per kind of element, not once per element.
+
+## Moving, looking, selecting
 
 - Orbit (drag, right-drag to pan, scroll), Fly and Walk (eye height): W A S D, Q E down and up, Shift faster, drag to look.
-- **Views**: the viewpoints saved in Navisworks, and views you save here (**Save view**). **Whole model** frames everything.
-- **Sun and sky**: time of day, date, latitude and project north (degrees from the model's +Y, clockwise); the sky, sun
-  light, shadows and reflections follow. **Look**: High (shadows and ambient occlusion), Medium, Fast.
-- Click an element that is in detail to see its name, class, category, selection tree, batch and properties.
+- **Views**: the viewpoints saved in Navisworks (grouped by folder), and views you save here (**Save this view**). Tick views
+  to render them all from Photo, or to make a video from them.
+- **Display**: Look (High: shadows and ambient occlusion; Medium; Fast) and the detail budget.
+- Click an element that is in detail: it is highlighted, its properties show under **Selected** (Materials workspace), and
+  the Model tree opens at it.
 
-## Materials (right panel)
+## Model tree
 
-- **Automatic materials by component** (on by default): what an element is decides its look, with the same rules and colours
-  the Blender renders use (`studio/lib/material-rules.js`): roads asphalt, road markings, paving, glazing and curtain walls
-  glass, mullions aluminium, railings black metal, roofs and cladding metal, ducts and trays galvanised, pipes painted, plant
-  and racks equipment, steel framing, columns and slabs concrete, walls white render, planting grass, furniture timber.
-- **Rules**: pick elements by Navisworks material, category, class, layer, name, source file or batch ("contains", `*` for
-  all) and give them a library material, optionally with your own colour. Later rules win; rules win over automatic ones.
-  **From selected** fills a rule from the clicked element's category. **Hide match** hides what a match picks.
-- Library materials carry textures drawn on this PC (concrete, plaster, brick, timber, stone, granite, paving, grass,
-  asphalt), laid at real size in metres on any element.
+Every open model with its branches, as in Navisworks' selection tree (file, level, category, ... down to each element).
 
-While materials change, cells in detail are rebuilt; their overview covers them for that moment.
+- Click a branch or an element to select it: it is highlighted in the view (in the cells that are in detail).
+- **Hide** hides the selected branch or element; **Only this** shows only that branch; **Show all** brings everything back;
+  **Zoom to** looks at the selection. Hidden branches are listed under Materials → Rules, where each can be removed.
+- **Find in the tree** searches branch and element names.
+- Branches with very many rows show 250 at a time (**Show more**).
 
-## Light and environment
+The tree comes from each element's `path` in the .bimja file. Files exported with the add-in up to version 0.2 carry only the
+four nearest levels; export again with the current add-in for the whole tree.
 
-Presets (Clear day, Soft morning, Golden hour, Overcast, Dusk), exposure, sun strength, sky haze, fill light, glow on bright
-areas (bloom), distance haze, and the ground (grass, paving, concrete, asphalt, none). The sun position comes from the left
-panel (time, date, latitude, project north).
+## Materials (workspace)
 
-## Cameras and walkthroughs
+The **material editor** lists the library materials in use and every material of the open models (the Navisworks material
+names when the export has them, else one entry per colour).
 
-- **Lens**: field of view, with the matching focal length on a full-frame camera.
-- **Walkthroughs**: **New**, then **Add view** for each key (the current camera, a set number of seconds after the last);
-  edit each key's time, go to it, or remove it. **From all views** strings every saved and Navisworks view together;
-  **Orbit** makes a turn around the point you look at. **Play** previews in real time. The camera follows a smooth curve
-  through the keys.
+- **Auto apply materials**: gives every part a fitting library material, by its Navisworks material name first and then by
+  what it is (`studio/lib/material-rules.js`, the same rules the Blender renders use): roads asphalt, glazing and curtain
+  walls glass, mullions aluminium, roofs and cladding metal, ducts galvanised, pipes painted, plant and racks equipment,
+  steel framing, columns and slabs concrete, walls white render, planting grass, furniture timber. On by default.
+- **Navisworks colours**: back to the colours the model came with. Your own edits and rules stay.
+- **Click a material** to edit it: a library material to use instead, colour, opacity, a texture (concrete, plaster, brick,
+  timber, stone, granite, paving, grass, or a **Picture** from this PC), the texture's size in metres, roughness and metal.
+  The view changes as you drag. **Reset** takes the edit away. **Select its elements** selects what is drawn with it.
+- A material of the model that you edited is drawn as edited: automatic materials leave it alone.
+- Click an element, then **Edit its material**, to open the material it is drawn with.
+- **Sync from Navisworks**: reads the materials as they are now in the open Navisworks model (through the add-in, when
+  Navisworks is running and connected) and uses them as the starting point. Your edits stay on top.
+- **Rules (advanced)**: pick elements by Navisworks material, category, class, layer, name, source file, batch, tree branch
+  or element id ("contains", `*` for all) and give them a library material, optionally with your own colour, or hide them.
+  Later rules win; rules win over everything else.
 
-## Render
+Order when drawing an element: a rule, else its edited model material, else the automatic material, else the model's own.
+Textures are drawn on this PC and laid at real size in metres on any element. Far-away parts (the overview) keep the
+model's own colours until their detail loads.
 
-- **Render still**: the current view at the chosen size (Full HD, 1440p, 4K, portrait, draft) and quality (samples per pixel:
-  each sample is a slightly shifted pass, averaged, for clean edges). Before it renders, the studio waits until every cell
-  this camera needs is in full detail, so a still never shows the overview.
-- **Render video**: the selected walkthrough, frame by frame at 24, 30 or 60 frames per second, each frame waiting for its
-  detail. Frames go to this PC and FFmpeg joins them into an MP4 (H.264). Without FFmpeg the PNG frames are kept and the
-  studio says where.
-- **Queue still / Queue video** and **Render queue**: several stills and videos one after another.
-- Output: `renders/studio/<date>/` in the BIMja Render folder; links appear under the buttons.
+## Light, sky and lens (Photo and Video)
 
-## Studio scenes
+Presets (Clear day, Soft morning, Golden hour, Overcast, Dusk), time of day and date; under **More light settings**:
+latitude and project north (degrees from the model's +Y, clockwise), exposure, sun strength, sky haze, fill light, glow on
+bright areas, distance haze and the ground (grass, paving, concrete, asphalt, none). **Lens**: field of view, with the
+matching focal length on a full-frame camera.
 
-**Save** keeps materials, rules, light, views, walkthroughs, the render queue and the camera under a name on this PC
-(`projects/_studio/<name>.json`); click a saved scene to load it. The studio also remembers the last settings for each model
-(by its batch set) in this browser and restores them when the same files are opened again.
+## Photo
 
-## Limits (version 1)
+- **Render image**: the view on screen at the chosen size (Full HD, 1440p, 4K, portrait, draft), as **JPG** or **PNG**, at the
+  chosen quality (samples per pixel: each sample is a slightly shifted pass, averaged, for clean edges). Before it renders,
+  the studio waits until every cell this camera needs is in full detail, so an image never shows the overview.
+- **Render the ticked views**: one image of every view ticked in Views.
 
-- Picking works on cells in detail, not on the overview.
-- Textures from the source are not carried: colours come from Navisworks, or from the studio's materials.
+## Video
+
+The strip under the model holds the video's views in order, as in Twinmotion:
+
+- **＋ Add view** adds the view on screen as the next stop, with a small picture of it. Click a stop to go to it; ⟳ replaces
+  it with the view on screen; ✕ removes it.
+- Between two stops: the seconds the move takes, and ⟶ (a smooth move) or ✂ (a cut: the picture jumps to the next view and
+  a new shot starts).
+- **From views** makes stops from the ticked views (or all saved and Navisworks views); **Orbit** makes a turn around the
+  point you look at. **▶ Play** previews in the view.
+- **Render MP4 video**: frame by frame at 24, 30 or 60 frames a second and the chosen size and quality, each frame waiting
+  for its detail. The result is a real **MP4 (H.264)**.
+
+How the MP4 is written: the browser's own H.264 encoder (WebCodecs, in Edge and Chrome on Windows) encodes the frames and
+`studio/lib/mp4-mux.js` writes the file, so nothing else has to be installed. A browser without an H.264 encoder falls back
+to FFmpeg on this PC (the frames go to the studio server), and without FFmpeg the PNG frames are kept and the studio says
+where.
+
+## Results
+
+Rendered images and videos are listed under **Results** with a small picture, a link and a download button, and are saved in
+`renders/studio/<date>/` in the BIMja Render folder. Without the studio server they download in the browser.
+
+## Projects
+
+**Save project** keeps which models are open, the materials and rules, light, views, videos, the camera and the workspace
+under a name on this PC (`projects/_studio/<name>.json`). **Projects** lists them; opening one opens its models from the
+Library when they are still there and tells you which ones to add by hand. The studio also remembers the last settings for
+each set of models in this browser and restores them when the same files are opened again.
+
+## Limits
+
+- Selecting, highlighting and material edits show on cells in detail, not on the overview.
+- Textures from the source are not carried: colours and material names come from Navisworks, textures from the studio.
 - Not in this version: artificial lights (light fittings), people and vegetation assets, depth of field, clouds, reflections
   computed per object (reflections come from the sky), two-point perspective correction.
-- Render speed depends on the GPU: a 4K still with 16 samples draws the scene 16 times at 4K; a 60-second video at 30 fps is 1,800 frames.
-- Tested in headless Chrome with software WebGL in CI, and on invented models only. Frame rates on a real GPU and a real
-  heavy model have to be measured on that PC (docs/handover/04-acceptance.md has the table).
+- Render speed depends on the graphics card: a 4K image with 16 samples draws the scene 16 times at 4K; a 60-second video at
+  30 frames a second is 1,800 frames. A long 4K video is held in memory until it is written.
+- Tested in headless Chrome with software WebGL in CI (`tests/studio-browser.mjs`: opening, adding and removing models, the
+  tree, the material editor, JPG and PNG images, an MP4 that plays back), and on invented models only. Frame rates on a real
+  graphics card and a real heavy model have to be measured on that PC (docs/handover/04-acceptance.md has the table).

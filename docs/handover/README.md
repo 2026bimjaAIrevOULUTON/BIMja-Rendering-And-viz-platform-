@@ -12,7 +12,7 @@ The route:
 
 ```
 Navisworks  --(add-in: BIMja: Export .bimja, whole or one file per model)-->  .bimja files
-.bimja files  --(the studio's Library, or Open .bimja)-->  local rendering studio on http://127.0.0.1:7788/render.html
+.bimja files  --(the studio's Library, Open or Add model)-->  local rendering studio on http://127.0.0.1:7788/render.html
 ```
 
 No AI and no internet are needed to export, open or render. The chat box and agents stay optional.

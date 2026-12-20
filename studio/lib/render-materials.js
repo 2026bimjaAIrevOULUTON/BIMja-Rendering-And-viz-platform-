@@ -25,22 +25,68 @@ function patternCanvas(pattern, base) {
   else speckle(pattern === "plaster" ? 12000 : 20000, pattern === "plaster" ? 2 : 3, pattern === "plaster" ? 0.12 : 0.3); // concrete, plaster, asphalt
   return c;
 }
-function textured(pattern, color) {
-  const key = `${pattern}|${color}`; if (texCache.has(key)) return texCache.get(key);
-  const cv = patternCanvas(pattern, color); const map = new THREE.CanvasTexture(cv); map.colorSpace = THREE.SRGBColorSpace; map.wrapS = map.wrapT = THREE.RepeatWrapping; const s = 1 / (TILE_M[pattern] || 2); map.repeat.set(s, s); map.anisotropy = 8;
+function textured(pattern, color, tile) {
+  const size = tile || TILE_M[pattern] || 2; const key = `${pattern}|${color}|${size}`; if (texCache.has(key)) return texCache.get(key);
+  const cv = patternCanvas(pattern, color); const map = new THREE.CanvasTexture(cv); map.colorSpace = THREE.SRGBColorSpace; map.wrapS = map.wrapT = THREE.RepeatWrapping; const s = 1 / size; map.repeat.set(s, s); map.anisotropy = 8;
   const bump = new THREE.CanvasTexture(cv); bump.wrapS = bump.wrapT = THREE.RepeatWrapping; bump.repeat.set(s, s);
   const t = { map, bump }; texCache.set(key, t); return t;
 }
+/** A texture from a picture the user chose (a data URL), tiled every `tile` metres. onLoad is called when it is ready to draw. */
+function pictured(url, tile, onLoad) {
+  const size = tile || 1; const key = `image|${size}|${url.length}|${url.slice(-64)}`; if (texCache.has(key)) return texCache.get(key);
+  const map = new THREE.TextureLoader().load(url, () => onLoad?.()); map.colorSpace = THREE.SRGBColorSpace; map.wrapS = map.wrapT = THREE.RepeatWrapping; map.repeat.set(1 / size, 1 / size); map.anisotropy = 8;
+  const t = { map, bump: null }; texCache.set(key, t); return t;
+}
+/** Texture choices in the material editor. */
+export const TEXTURES = ["concrete", "plaster", "brick", "timber", "stone", "granite", "paving", "grass"];
+export const presetOf = (name) => ALL[name] || null;
 
-const matCache = new Map();
-/** A three.js material for a library preset (optionally with a colour, roughness or opacity change). */
-export function libraryMaterial(name, change = {}) {
-  const key = `${name}|${JSON.stringify(change)}`; if (matCache.has(key)) return matCache.get(key);
-  const p = { ...(ALL[name] || { color: "#bfbfbf", roughness: 0.8 }), ...change }; const glass = (p.opacity ?? 1) < 0.95; const water = /water/.test(name);
-  const m = new THREE.MeshPhysicalMaterial({ color: new THREE.Color(p.color), roughness: p.roughness ?? 0.8, metalness: p.metalness ?? 0, side: THREE.DoubleSide,
-    transparent: glass, opacity: glass ? Math.max(0.12, p.opacity) : 1, depthWrite: !glass, envMapIntensity: glass || water ? 1.6 : 1, clearcoat: water ? 1 : 0, clearcoatRoughness: 0.05, ior: glass ? 1.5 : 1.5 });
-  const pattern = p.pattern || (name === "asphalt" ? "concrete" : null);
-  if (pattern && !glass) { const t = textured(pattern, p.color); m.map = t.map; m.color.set("#ffffff"); m.bumpMap = t.bump; m.bumpScale = 0.6; }
-  m.name = name; matCache.set(key, m); return m;
+// ---------------------------------------------------------------- materials that can be edited while they are on screen
+// Every material the studio draws with is registered under the name the material editor shows (the Navisworks material's
+// name, or a library name), with the appearance it started from. An edit changes the three.js material in place: no
+// geometry is rebuilt, so the view answers at once.
+const live = new Map(); // name -> [{ mat, base }]
+let currentEdits = {}; let onChange = () => {};
+export function setEdits(edits, changed = () => {}) { currentEdits = edits || {}; onChange = changed; for (const [name, list] of live) for (const x of list) applyAppearance(x.mat, x.base, currentEdits[name]); changed(); }
+/** Apply one material's edit to everything drawn with it. */
+export function refreshMaterial(name) { for (const x of live.get(name) || []) applyAppearance(x.mat, x.base, currentEdits[name]); onChange(); }
+/** Forget the materials of models that were closed (the library's stay). */
+export function forgetFileMaterials() { for (const [name, list] of live) { const keep = list.filter((x) => !x.mat.userData.file); if (keep.length) live.set(name, keep); else live.delete(name); } }
+function track(name, mat, base) { let l = live.get(name); if (!l) live.set(name, (l = [])); l.push({ mat, base }); applyAppearance(mat, base, currentEdits[name]); return mat; }
+
+/**
+ * The appearance a material ends up with: where it started (base), then the library material the editor picked (edit.preset),
+ * then the editor's own values. Returns { color, roughness, metalness, opacity, texture, tile, image }.
+ */
+export function appearanceOf(base, edit) {
+  const preset = edit?.preset ? ALL[edit.preset] : null; const p = { ...base, ...(preset ? { color: preset.color, roughness: preset.roughness ?? 0.8, metalness: preset.metalness ?? 0, opacity: preset.opacity ?? 1, pattern: preset.pattern || (edit.preset === "asphalt" ? "concrete" : null) } : {}), ...(edit || {}) };
+  const texture = edit?.texture !== undefined ? edit.texture : p.pattern || "none";
+  return { color: p.color || "#bfbfbf", roughness: p.roughness ?? 0.8, metalness: p.metalness ?? 0, opacity: p.opacity ?? 1, texture: texture || "none", tile: p.tile || null, image: p.image || null };
+}
+function applyAppearance(m, base, edit) {
+  const a = appearanceOf(base, edit); const glass = a.opacity < 0.95; const hadMap = !!m.map, wasGlass = m.transparent;
+  m.roughness = a.roughness; m.metalness = a.metalness; m.transparent = glass; m.opacity = glass ? Math.max(0.1, a.opacity) : 1; m.depthWrite = !glass; m.envMapIntensity = glass ? 1.5 : 1;
+  const t = glass || a.texture === "none" ? null : a.texture === "image" ? (a.image ? pictured(a.image, a.tile, onChange) : null) : textured(a.texture, a.color, a.tile);
+  if (t) { m.map = t.map; m.bumpMap = t.bump; m.bumpScale = 0.6; m.color.set(a.texture === "image" ? a.color : "#ffffff"); } else { m.map = null; m.bumpMap = null; m.color.set(a.color); }
+  if (hadMap !== !!m.map || wasGlass !== glass) m.needsUpdate = true;
 }
 
+/** A three.js material for one of the model's own materials: { name, color, opacity, roughness, metalness } from the .bimja file. */
+export function fileMaterial(name, src) {
+  const glass = (src.opacity ?? 1) < 0.95; const base = { color: src.color || "#bfbfbf", opacity: src.opacity ?? 1, roughness: glass ? 0.08 : src.roughness ?? 0.8, metalness: src.metalness ?? 0 };
+  const m = new THREE.MeshStandardMaterial({ side: THREE.DoubleSide }); m.name = name; m.userData.file = true; return track(name, m, base);
+}
+/** Change where a material starts from (Sync from Navisworks): the editor's own changes stay on top. False when nothing is drawn with that name. */
+export function rebase(name, base) { const list = live.get(name); if (!list?.length) return false; for (const x of list) { Object.assign(x.base, base); applyAppearance(x.mat, x.base, currentEdits[name]); } onChange(); return true; }
+/** Where a material started from (for the editor): its base appearance, or null. */
+export const baseOf = (name) => live.get(name)?.[0]?.base || (ALL[name] ? { ...ALL[name], pattern: ALL[name].pattern || (name === "asphalt" ? "concrete" : null) } : null);
+
+const matCache = new Map();
+/** A three.js material for a library preset (optionally with a colour, roughness or opacity change from a rule). */
+export function libraryMaterial(name, change = {}) {
+  const key = `${name}|${JSON.stringify(change)}`; if (matCache.has(key)) return matCache.get(key);
+  const p = { ...(ALL[name] || { color: "#bfbfbf", roughness: 0.8 }), ...change }; const water = /water/.test(name);
+  const base = { color: p.color, roughness: p.roughness ?? 0.8, metalness: p.metalness ?? 0, opacity: p.opacity ?? 1, pattern: p.pattern || (name === "asphalt" ? "concrete" : null) };
+  const m = water ? new THREE.MeshPhysicalMaterial({ side: THREE.DoubleSide, clearcoat: 1, clearcoatRoughness: 0.05 }) : new THREE.MeshStandardMaterial({ side: THREE.DoubleSide });
+  m.name = name; track(name, m, base); if (water) m.envMapIntensity = 1.6; matCache.set(key, m); return m;
+}

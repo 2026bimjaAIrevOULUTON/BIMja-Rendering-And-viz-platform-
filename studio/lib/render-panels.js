@@ -1,49 +1,129 @@
-// The rendering studio's right-hand panels (render.html): Materials, Light, Cameras, Render and the selected element.
-// Works on whatever render-studio.js has open. No AI: every action is a control here. Saved with the studio scene.
+// The rendering studio's workspaces (render.html): the material editor, Photo (JPG and PNG images) and Video (MP4), with
+// light, camera, results and projects. Works on whatever render-studio.js has open. No AI: every action is a control here.
 import * as THREE from "three";
 import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js";
-import { runtime, state, renderer, scene, camera, composer, sun, sky, ground, materialHooks, frameHooks, selection, setSun, aim, currentView, listViews, fitShadow, resize, dirty, api, agentInfo, controls } from "./render-studio.js";
-import { LIBRARY, LIBRARY_BASE, libraryId, libraryMaterial, resolveModel, RULE_FIELDS } from "./render-materials.js";
+import { runtime, state, renderer, scene, camera, composer, sun, sky, ground, materialHooks, frameHooks, selection, select, setSun, aim, currentView, listViews, allViews, tickedViews, fitShadow, prepareFinal, resize, dirty, api, agentInfo, controls, openSources, librarySource, modelName, info, esc } from "./render-studio.js";
+import { LIBRARY, LIBRARY_BASE, libraryId, libraryMaterial, resolveModel, RULE_FIELDS, TEXTURES, setEdits, refreshMaterial, appearanceOf, baseOf, rebase } from "./render-materials.js";
+import { fileMaterialName } from "./material-resolve.js";
 import { viewpointCamera } from "./bimja-decode.js";
+import { Mp4Recorder, mp4Support } from "./video-encode.js";
+import { walkTimes, cameraAtTime as cameraAt } from "./walk-path.js";
 
-const $ = (id) => document.getElementById(id); const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
-const info = (t) => { $("info").textContent = t || ""; };
+const $ = (id) => document.getElementById(id);
 const toThree = ([x, y, z]) => new THREE.Vector3(x, z, -y);
+const run = (f) => async (...a) => { try { await f(...a); } catch (e) { info(e.message); busy(null); console.warn(e); } };
 
-// ---------------------------------------------------------------- tabs
-for (const b of document.querySelectorAll(".rs-tabs [data-tab]")) b.onclick = () => showTab(b.dataset.tab);
-function showTab(t) { for (const b of document.querySelectorAll(".rs-tabs [data-tab]")) b.setAttribute("aria-selected", String(b.dataset.tab === t)); for (const p of document.querySelectorAll("[data-panel]")) p.hidden = p.dataset.panel !== t; }
-document.addEventListener("bimja:selected", (e) => { lastSelected = e.detail; showTab("selected"); });
-let lastSelected = null;
+// ---------------------------------------------------------------- workspaces: Materials, Photo, Video
+export function setWorkspace(mode) {
+  if (!["materials", "photo", "video"].includes(mode)) mode = "materials"; document.body.dataset.mode = mode; state.workspace = mode;
+  for (const b of document.querySelectorAll(".modes [data-mode]")) b.setAttribute("aria-selected", String(b.dataset.mode === mode));
+  for (const p of document.querySelectorAll("[data-modes]")) p.hidden = !p.dataset.modes.split(" ").includes(mode);
+  $("matEdit").hidden = mode !== "materials" || !editing; if (mode === "video") listWalks(); try { localStorage.setItem("bimja-studio:workspace", mode); } catch {} dirty();
+}
+for (const b of document.querySelectorAll(".modes [data-mode]")) b.onclick = () => setWorkspace(b.dataset.mode);
 
 // ---------------------------------------------------------------- materials
-state.materials = { auto: true, rules: [], hide: [] };
+state.materials = { auto: true, rules: [], hide: [], only: [], edits: {} };
 const custom = []; const customKey = new Map(); // library materials with a colour change get their own id from 2,000,000
 function register(name, change) { if (!change || !Object.keys(change).length) return libraryId(name); const k = `${name}|${JSON.stringify(change)}`; let id = customKey.get(k);
   if (id === undefined) { id = 2_000_000 + custom.length; custom.push({ name, change }); customKey.set(k, id); } return id; }
 materialHooks.library = (id) => (id >= 2_000_000 ? (custom[id - 2_000_000] ? libraryMaterial(custom[id - 2_000_000].name, custom[id - 2_000_000].change) : null) : LIBRARY[id - LIBRARY_BASE] ? libraryMaterial(LIBRARY[id - LIBRARY_BASE]) : null);
 for (const [k, v] of Object.entries(RULE_FIELDS)) $("ruleField").append(new Option(v, k));
 for (const n of LIBRARY) $("ruleMat").append(new Option(n, n));
-let applying = null;
-/** Re-apply materials and hiding to every open model (detail cells rebuild; their overview covers the gap). */
+let applying = null; const resolved = new Map(); let usedLibrary = []; // model -> the last resolve; library materials in use
+/** Re-apply materials and hiding to every open model (detail cells rebuild; the whole-model overview covers the gap). */
 export async function applyMaterials() {
-  if (applying) clearTimeout(applying); await new Promise((r) => { applying = setTimeout(r, 120); }); applying = null;
-  for (const m of runtime.models) { const els = await runtime.elements(m); const r = resolveModel(m, els, state.materials, register); runtime.setOverrides(m, { material: r.material, hidden: r.hidden }); }
-  dirty(); saveLocal();
+  if (applying) clearTimeout(applying); await new Promise((r) => { applying = setTimeout(r, 120); }); applying = null; const used = new Set(state.materials.rules.map((r) => r.material));
+  for (const m of [...resolved.keys()]) if (!runtime.models.includes(m)) resolved.delete(m);
+  for (const m of runtime.models) { const els = await runtime.elements(m); const r = resolveModel(m, els, state.materials, register); resolved.set(m, r); for (const p of r.autoPresets) used.add(p);
+    runtime.setOverrides(m, { material: r.material, auto: r.auto, keep: r.keep, hidden: r.hidden }); }
+  usedLibrary = [...used]; listMaterials(); dirty(); saveLocal();
 }
+setEdits(state.materials.edits, dirty);
+
+// ---- the material editor: every material of the open models, and the library materials in use
+let editing = null; // the material name in the editor
+function materialEntries() {
+  const map = new Map(); const edits = state.materials.edits;
+  for (const name of usedLibrary) map.set(name, { name, kind: "library", base: baseOf(name) || { color: "#bfbfbf" } });
+  for (const m of runtime.models) (m.manifest.materials || []).forEach((src, i) => { const name = fileMaterialName(src, i); if (!map.has(name)) map.set(name, { name, kind: "model", base: baseOf(name) || { color: src.color || "#bfbfbf", opacity: src.opacity ?? 1, roughness: src.roughness ?? 0.8, metalness: src.metalness ?? 0 } }); });
+  for (const name of Object.keys(edits)) if (!map.has(name)) map.set(name, { name, kind: LIBRARY.includes(name) ? "library" : "model", base: baseOf(name) || { color: "#bfbfbf" } });
+  return [...map.values()];
+}
+function listMaterials() {
+  const box = $("matList"); box.textContent = ""; const f = $("matFilter").value.trim().toLowerCase(); const all = materialEntries(); const edits = state.materials.edits; let group = null;
+  $("matNote").textContent = !runtime.models.length ? "" : state.materials.auto ? `Automatic materials are on: ${usedLibrary.length} library material${usedLibrary.length === 1 ? "" : "s"} in use. Click one to change it everywhere.` : "Showing the colours from Navisworks. Click a material to edit it, or press Auto apply.";
+  $("matAuto").classList.toggle("on", !!state.materials.auto);
+  if (!all.length) { box.innerHTML = "<p class='hint'>Open a model to see its materials.</p>"; return; }
+  for (const x of all) { if (f && !x.name.toLowerCase().includes(f)) continue;
+    if (x.kind !== group) { group = x.kind; const h = document.createElement("small"); h.className = "folder"; h.textContent = group === "library" ? "Library materials in use" : "Materials from the model"; box.append(h); }
+    const a = appearanceOf(x.base, edits[x.name]); const d = document.createElement("div"); d.className = `item${editing === x.name ? " on" : ""}`;
+    d.innerHTML = `<span class="swatch${a.texture !== "none" ? " tex" : ""}" style="background:${esc(a.color)}"></span><span class="grow" title="${esc(x.name)}">${esc(x.name)}</span>${edits[x.name] ? "<small>edited</small>" : a.opacity < 0.95 ? "<small>glass</small>" : ""}`;
+    d.onclick = () => editMaterial(x.name); box.append(d); }
+}
+$("matFilter").oninput = listMaterials;
+for (const n of ["", ...LIBRARY]) $("mePreset").append(new Option(n || "(as it is in the model)", n));
+for (const t of ["none", ...TEXTURES, "image"]) $("meTexture").append(new Option(t === "none" ? "No texture" : t === "image" ? "Picture" : t[0].toUpperCase() + t.slice(1), t));
+/** Open a material in the editor. */
+export function editMaterial(name) {
+  editing = name; const base = baseOf(name) || materialEntries().find((x) => x.name === name)?.base || { color: "#bfbfbf" }; const e = state.materials.edits[name]; const a = appearanceOf(base, e);
+  $("matEdit").hidden = document.body.dataset.mode !== "materials"; $("meName").textContent = name; $("mePreset").value = e?.preset || ""; $("meColor").value = new THREE.Color(a.color).getHexString().replace(/^/, "#");
+  $("meOpacity").value = a.opacity; $("meOpacityOut").textContent = `${Math.round(a.opacity * 100)}%`; $("meTexture").value = a.texture; $("meTexture").querySelector("option[value=image]").hidden = !a.image;
+  $("meTile").value = a.tile || 2; $("meTileOut").textContent = a.texture === "none" ? "" : `${Number(a.tile || 2).toFixed(1)} m`; $("meTile").disabled = a.texture === "none";
+  $("meRough").value = a.roughness; $("meRoughOut").textContent = Number(a.roughness).toFixed(2); $("meMetal").value = a.metalness; $("meMetalOut").textContent = Number(a.metalness).toFixed(2); listMaterials();
+}
+/** Change the material in the editor: values are merged into its edit (null removes a value); a first edit of one of the model's materials rebuilds the cells once. */
+function changeMaterial(change, { replace = false } = {}) {
+  if (!editing) return; const edits = state.materials.edits; const had = !!edits[editing]; const e = replace ? { ...change } : { ...(edits[editing] || {}), ...change }; for (const k of Object.keys(e)) if (e[k] == null) delete e[k];
+  if (Object.keys(e).length) edits[editing] = e; else delete edits[editing]; refreshMaterial(editing);
+  if (had !== !!edits[editing]) applyMaterials(); else { saveLocal(); } editMaterial(editing);
+}
+$("mePreset").onchange = (e) => changeMaterial(e.target.value ? { preset: e.target.value } : {}, { replace: true });
+$("meColor").oninput = (e) => changeMaterial({ color: e.target.value });
+$("meOpacity").oninput = (e) => changeMaterial({ opacity: Number(e.target.value) });
+$("meTexture").onchange = (e) => changeMaterial({ texture: e.target.value });
+$("meTile").oninput = (e) => changeMaterial({ tile: Number(e.target.value) });
+$("meRough").oninput = (e) => changeMaterial({ roughness: Number(e.target.value) });
+$("meMetal").oninput = (e) => changeMaterial({ metalness: Number(e.target.value) });
+$("meReset").onclick = () => changeMaterial({}, { replace: true });
+$("meImage").onchange = run(async (e) => { const f = e.target.files[0]; e.target.value = ""; if (!f || !editing) return; const bmp = await createImageBitmap(f); const k = Math.min(1, 1024 / Math.max(bmp.width, bmp.height));
+  const c = document.createElement("canvas"); c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k); c.getContext("2d").drawImage(bmp, 0, 0, c.width, c.height);
+  changeMaterial({ image: c.toDataURL("image/jpeg", 0.85), texture: "image", color: "#ffffff", tile: state.materials.edits[editing]?.tile || 2 }); });
+$("meSelect").onclick = run(async () => { if (!editing) return; const id = libraryId(editing);
+  for (const m of runtime.models) { const els = await runtime.elements(m); const r = resolved.get(m); const list = [];
+    for (let e = 0; e < els.length; e++) { const el = els[e]; if (!el) continue; if (el.material === editing || (id >= 0 && r && r.material[e] < 0 && r.auto[e] === id)) list.push(e); }
+    if (list.length) { await select(m, list, { label: `Material: ${editing}`, from: "material" }); info(`${list.length.toLocaleString()} elements use ${editing}${runtime.models.length > 1 ? ` in ${modelName(m)}` : ""}.`); return; } }
+  info("This export does not say which elements use that colour. Export again with the current add-in to get material names."); });
+$("matAuto").onclick = () => { state.materials.auto = true; $("autoMat").checked = true; applyMaterials(); info("Automatic materials applied: each part gets a material by what it is and by its Navisworks material name."); };
+$("matPlain").onclick = () => { state.materials.auto = false; $("autoMat").checked = false; applyMaterials(); info("Showing the colours from Navisworks. Your own edits and rules are kept."); };
+$("autoMat").onchange = (e) => { state.materials.auto = e.target.checked; applyMaterials(); };
+/** Read the materials as they are now in the open Navisworks model (through the add-in) and use them as the starting point of the model's materials. */
+$("matSync").onclick = run(async () => {
+  info("Asking Navisworks for its materials..."); const r = await (await api("/render-studio/navisworks-materials")).json(); let n = 0;
+  for (const m of r.materials || []) if (rebase(m.name, { color: m.color, opacity: m.opacity ?? 1, ...(m.roughness != null ? { roughness: m.roughness } : {}), ...(m.metalness != null ? { metalness: m.metalness } : {}) })) n++;
+  listMaterials(); dirty(); info(n ? `Synced ${n} material${n === 1 ? "" : "s"} from Navisworks (${(r.materials || []).length} read). Your own edits stay on top.` : `Navisworks sent ${(r.materials || []).length} materials, none with a name this model uses. Export again (Export BIMja) so the names line up.`);
+});
+// the selected element's material (from a click in the view): one press opens it in the editor
+let selectedMaterial = null;
+document.addEventListener("bimja:selected", (e) => { const d = e.detail; lastSelected = d; selectedMaterial = d?.material || (d?.elements?.length === 1 ? d.record?.material : null) || null; $("selEditMat").hidden = !selectedMaterial; if (selectedMaterial) $("selEditMat").textContent = `Edit its material: ${selectedMaterial}`; });
+$("selEditMat").onclick = () => { if (selectedMaterial) { setWorkspace("materials"); editMaterial(selectedMaterial); $("matEdit").scrollIntoView({ block: "nearest" }); } };
+let lastSelected = null;
+
+// ---- rules (advanced): pick elements by a field, give them a library material or hide them
 function listRules() {
-  const box = $("rules"); box.textContent = ""; const hb = $("hides"); hb.textContent = "";
-  state.materials.rules.forEach((r, i) => { const d = document.createElement("div"); d.className = "item"; const c = r.change?.color || libraryMaterial(r.material).color.getStyle();
-    d.innerHTML = `<span class="swatch" style="background:${esc(r.change?.color || "")}"></span><span class="grow">${esc(RULE_FIELDS[r.field])}${r.field === "all" ? "" : ` contains "${esc(r.text)}"`} → ${esc(r.material)}</span><button class="x" title="Remove">✕</button>`;
-    if (!r.change?.color) d.querySelector(".swatch").style.background = c; d.querySelector(".x").onclick = () => { state.materials.rules.splice(i, 1); listRules(); applyMaterials(); }; box.append(d); });
-  state.materials.hide.forEach((h, i) => { const d = document.createElement("div"); d.className = "item"; d.innerHTML = `<span class="grow">Hidden: ${esc(RULE_FIELDS[h.field])}${h.field === "all" ? "" : ` contains "${esc(h.text)}"`}</span><button class="x" title="Show again">✕</button>`;
-    d.querySelector(".x").onclick = () => { state.materials.hide.splice(i, 1); listRules(); applyMaterials(); }; hb.append(d); });
+  const box = $("rules"); box.textContent = ""; const hb = $("hides"); hb.textContent = ""; const M = state.materials; const what = (r) => `${RULE_FIELDS[r.field] || r.field}${r.field === "all" ? "" : r.field === "tree" || r.field === "id" ? `: ${r.text}` : ` contains "${r.text}"`}`;
+  M.rules.forEach((r, i) => { const d = document.createElement("div"); d.className = "item"; const c = r.change?.color || appearanceOf(baseOf(r.material) || {}, M.edits?.[r.material]).color;
+    d.innerHTML = `<span class="swatch" style="background:${esc(c)}"></span><span class="grow" title="${esc(what(r))}">${esc(what(r))} → ${esc(r.material)}</span><button class="x" title="Remove">✕</button>`;
+    d.querySelector(".x").onclick = () => { M.rules.splice(i, 1); listRules(); applyMaterials(); }; box.append(d); });
+  const hidden = (list, label) => list.forEach((h, i) => { const d = document.createElement("div"); d.className = "item"; d.innerHTML = `<span class="grow" title="${esc(what(h))}">${label}: ${esc(what(h))}</span><button class="x" title="Show again">✕</button>`;
+    d.querySelector(".x").onclick = () => { list.splice(i, 1); listRules(); applyMaterials(); }; hb.append(d); });
+  hidden(M.hide, "Hidden"); hidden((M.only ??= []), "Only");
 }
 const newMatch = () => ({ field: $("ruleField").value, text: $("ruleText").value.trim() || ($("ruleField").value === "all" ? "*" : "") });
 $("ruleAdd").onclick = () => { const m = newMatch(); if (!m.text) { info("Type what the value contains, or * for everything."); return; } state.materials.rules.push({ ...m, material: $("ruleMat").value, ...($("ruleUseColor").checked ? { change: { color: $("ruleColor").value } } : {}) }); listRules(); applyMaterials(); };
 $("hideAdd").onclick = () => { const m = newMatch(); if (!m.text) return; state.materials.hide.push(m); listRules(); applyMaterials(); };
-$("ruleFromSel").onclick = () => { const r = lastSelected?.record; if (!r) { info("Click an element first."); return; } const field = r.category ? "category" : r.class ? "class" : "name"; $("ruleField").value = field; $("ruleText").value = r[field]; showTab("materials"); };
-$("autoMat").onchange = (e) => { state.materials.auto = e.target.checked; applyMaterials(); };
+$("ruleFromSel").onclick = () => { const r = lastSelected?.record; if (!r) { info("Click an element first."); return; } const field = r.category ? "category" : r.class ? "class" : "name"; $("ruleField").value = field; $("ruleText").value = r[field]; $("rulesBox").open = true; };
+document.addEventListener("bimja:rules", () => { listRules(); applyMaterials(); }); // the model tree hid or showed something
 
 // ---------------------------------------------------------------- light and environment
 const LIGHT = {
@@ -66,110 +146,168 @@ export function setLight(o = {}) {
 for (const [name, p] of Object.entries(LIGHT)) { const b = document.createElement("button"); b.textContent = name; b.onclick = () => setLight(p); $("lightPresets").append(b); }
 for (const id of ["exposure", "sunPow", "haze", "fill"]) $(id).oninput = (e) => setLight({ [id]: Number(e.target.value) });
 $("bloom").onchange = (e) => setLight({ bloom: e.target.checked }); $("fog").onchange = (e) => setLight({ fog: e.target.checked }); $("groundType").onchange = (e) => setLight({ ground: e.target.value });
+for (const [id, key] of [["time", "hour"], ["day", "day"]]) $(id).oninput = (e) => { setSun({ [key]: Number(e.target.value) }); saveLocal(); };
+$("lat").onchange = (e) => { setSun({ lat: Number(e.target.value) }); saveLocal(); }; $("north").onchange = (e) => { setSun({ north: Number(e.target.value) }); saveLocal(); };
+const showFov = () => { $("fov").value = Math.round(camera.fov); $("fovOut").textContent = `${Math.round(camera.fov)}° (${Math.round(12 / Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)))} mm)`; };
+$("fov").oninput = (e) => { camera.fov = Number(e.target.value); camera.updateProjectionMatrix(); showFov(); dirty(); }; showFov();
 
-// ---------------------------------------------------------------- cameras and walkthroughs
-$("fov").oninput = (e) => { camera.fov = Number(e.target.value); camera.updateProjectionMatrix(); $("fovOut").textContent = `${e.target.value}° (${Math.round(12 / Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)))} mm)`; dirty(); };
+// ---------------------------------------------------------------- Video: stops on a strip under the view, the camera moves from one to the next
+// A video ("walk") is a list of keys: { position, target, fov, d: seconds from the stop before, cut: jump here instead of moving, thumb }.
 state.walks = []; let walkSel = -1, playing = null;
-/** The camera of a walkthrough at time t (seconds): a smooth curve through the keys' positions and targets, timed by the keys. */
-export function cameraAtTime(walk, t) {
-  const k = walk.keys; if (k.length === 1) return k[0]; const n = k.length; t = Math.max(0, Math.min(k[n - 1].t, t));
-  let i = 0; while (i < n - 2 && t > k[i + 1].t) i++; const span = k[i + 1].t - k[i].t || 1; const u = (t - k[i].t) / span;
-  walk._curves ??= { p: new THREE.CatmullRomCurve3(k.map((x) => new THREE.Vector3(...x.position)), false, "centripetal"), g: new THREE.CatmullRomCurve3(k.map((x) => new THREE.Vector3(...x.target)), false, "centripetal") };
-  const s = (i + u) / (n - 1); const p = walk._curves.p.getPoint(s), g = walk._curves.g.getPoint(s);
-  return { position: [p.x, p.y, p.z], target: [g.x, g.y, g.z], fov: (k[i].fov || 50) + ((k[i + 1].fov || 50) - (k[i].fov || 50)) * u };
-}
-const touch = (w) => { delete w._curves; };
-function listWalks() {
-  const sel = $("walkSel"); sel.textContent = ""; state.walks.forEach((w, i) => sel.append(new Option(`${w.name} (${(w.keys.at(-1)?.t || 0).toFixed(1)} s)`, String(i)))); if (walkSel >= state.walks.length) walkSel = state.walks.length - 1; sel.value = String(walkSel);
-  const box = $("keys"); box.textContent = ""; const w = state.walks[walkSel]; if (!w) { box.innerHTML = "<p class='hint'>New, then Add view for each key; or From all views, or Orbit.</p>"; return; }
-  w.keys.forEach((k, i) => { const d = document.createElement("div"); d.className = "item"; d.innerHTML = `<span class="grow">Key ${i + 1}</span><input type="number" min="0" step="0.5" value="${k.t}" title="Time (seconds)"><button class="x" title="Go to this key">◉</button><button class="x" title="Remove">✕</button>`;
-    const [inp, go, del] = [d.querySelector("input"), ...d.querySelectorAll(".x")]; inp.onchange = () => { k.t = Number(inp.value); w.keys.sort((a, b) => a.t - b.t); touch(w); listWalks(); saveLocal(); }; go.onclick = () => aim(k); del.onclick = () => { w.keys.splice(i, 1); touch(w); listWalks(); saveLocal(); }; box.append(d); });
-}
+/** The camera of a video at time t (seconds). Older saves time their keys with t; both work (walk-path.js). */
+export const cameraAtTime = (walk, t) => cameraAt(walk, t);
+const touch = (w) => { delete w._curves; delete w._times; };
+const duration = (w) => walkTimes(w).at(-1) || 0;
 const secs = () => Math.max(0.5, Number($("keySecs").value) || 4);
+function thumb() { try { const c = document.createElement("canvas"); c.width = 160; c.height = 90; const s = renderer.domElement; const k = Math.max(160 / s.width, 90 / s.height); c.getContext("2d").drawImage(s, (160 - s.width * k) / 2, (90 - s.height * k) / 2, s.width * k, s.height * k); return c.toDataURL("image/jpeg", 0.6); } catch { return null; } }
+function listWalks() {
+  const sel = $("walkSel"); sel.textContent = ""; state.walks.forEach((w, i) => sel.append(new Option(`${w.name} (${duration(w).toFixed(1)} s)`, String(i)))); if (walkSel >= state.walks.length) walkSel = state.walks.length - 1; if (walkSel < 0 && state.walks.length) walkSel = 0; sel.value = String(walkSel);
+  const box = $("tlKeys"); box.textContent = ""; const w = state.walks[walkSel];
+  if (!w || !w.keys.length) { box.innerHTML = "<p class='hint'>Move to a view and press <b>＋ Add view</b>. Add the next view the same way: the camera travels between them. <b>From views</b> uses your saved and Navisworks viewpoints.</p>"; $("tlTotal").textContent = ""; return; }
+  const T = walkTimes(w);
+  w.keys.forEach((k, i) => { const d = document.createElement("div"); d.className = "tl-key"; d.dataset.i = String(i);
+    d.innerHTML = `${i ? `<div class="tl-gap"><button class="tl-cut" title="${k.cut ? "Cut: the picture jumps to this view. Click for a smooth move." : "Smooth move to this view. Click for a cut."}">${k.cut ? "✂" : "⟶"}</button><input type="number" min="0.2" step="0.5" value="${Number((T[i] - T[i - 1]).toFixed(2))}" title="Seconds from the view before"><small>s</small></div>` : ""}
+      <div class="tl-card" title="Go to this view"><div class="tl-thumb"${k.thumb ? ` style="background-image:url(${k.thumb})"` : ""}></div><span>${i + 1}</span><button class="x" title="Remove this view">✕</button><button class="tl-up" title="Replace with the view on screen">⟳</button></div>`;
+    d.querySelector(".tl-card").onclick = () => aim(k);
+    d.querySelector(".x").onclick = (e) => { e.stopPropagation(); if (i === 0 && w.keys[1]) delete w.keys[1].cut; w.keys.splice(i, 1); touch(w); listWalks(); saveLocal(); };
+    d.querySelector(".tl-up").onclick = (e) => { e.stopPropagation(); Object.assign(k, currentView(), { thumb: thumb() }); touch(w); listWalks(); saveLocal(); };
+    if (i) { d.querySelector("input").onchange = (e) => { setGap(w, i, Math.max(0.2, Number(e.target.value) || secs())); touch(w); listWalks(); saveLocal(); }; d.querySelector(".tl-cut").onclick = () => { k.cut = !k.cut; touch(w); listWalks(); saveLocal(); }; }
+    box.append(d); });
+  $("tlTotal").textContent = `${w.keys.length} views · ${duration(w).toFixed(1)} s`;
+}
+/** Set the seconds between key i-1 and key i (keys saved with absolute times are converted to gaps first). */
+function setGap(w, i, s) { const T = walkTimes(w); w.keys.forEach((k, n) => { k.d = n ? T[n] - T[n - 1] : 0; delete k.t; }); w.keys[i].d = s; }
+function ensureWalk() { if (walkSel < 0 || !state.walks[walkSel]) { state.walks.push({ name: `Video ${state.walks.length + 1}`, keys: [] }); walkSel = state.walks.length - 1; } return state.walks[walkSel]; }
 $("walkSel").onchange = (e) => { walkSel = Number(e.target.value); listWalks(); };
-$("walkNew").onclick = () => { state.walks.push({ name: `Walkthrough ${state.walks.length + 1}`, keys: [] }); walkSel = state.walks.length - 1; listWalks(); };
-$("keyAdd").onclick = () => { if (walkSel < 0) $("walkNew").onclick(); const w = state.walks[walkSel]; const v = currentView(); w.keys.push({ ...v, t: w.keys.length ? w.keys.at(-1).t + secs() : 0 }); touch(w); listWalks(); saveLocal(); };
+$("walkNew").onclick = () => { const name = (prompt("Name for the video", `Video ${state.walks.length + 1}`) || "").trim(); if (!name) return; state.walks.push({ name, keys: [] }); walkSel = state.walks.length - 1; listWalks(); saveLocal(); };
 $("walkDel").onclick = () => { if (walkSel < 0) return; state.walks.splice(walkSel, 1); walkSel = state.walks.length - 1; listWalks(); saveLocal(); };
-$("walkFromViews").onclick = () => { const views = [...state.views, ...runtime.models.flatMap((m) => (m.manifest.viewpoints || []).map((v) => viewpointCamera(v)))]; if (views.length < 2) { info("Save at least two views first."); return; }
-  state.walks.push({ name: "From views", keys: views.map((v, i) => ({ position: v.position, target: v.target, fov: v.fov, t: i * secs() })) }); walkSel = state.walks.length - 1; listWalks(); saveLocal(); };
-$("walkOrbit").onclick = () => { const v = currentView(); const c = v.target, p = v.position; const r = Math.hypot(p[0] - c[0], p[1] - c[1]) || 30; const a0 = Math.atan2(p[1] - c[1], p[0] - c[0]); const steps = 12, total = Math.max(12, secs() * 6);
-  state.walks.push({ name: "Orbit", keys: Array.from({ length: steps + 1 }, (_, i) => { const a = a0 + (i / steps) * Math.PI * 2; return { position: [c[0] + r * Math.cos(a), c[1] + r * Math.sin(a), p[2]], target: c, fov: v.fov, t: (i / steps) * total }; }) }); walkSel = state.walks.length - 1; listWalks(); saveLocal(); };
-$("walkPlay").onclick = () => { if (playing) { playing = null; $("walkPlay").textContent = "Play"; return; } const w = state.walks[walkSel]; if (!w || w.keys.length < 2) { info("A walkthrough needs two keys or more."); return; } playing = { w, start: performance.now() }; $("walkPlay").textContent = "Stop"; };
-frameHooks.push((now) => { if (!playing) return false; const t = (now - playing.start) / 1000; const c = cameraAtTime(playing.w, t); camera.position.copy(toThree(c.position)); controls.target.copy(toThree(c.target)); camera.lookAt(controls.target); camera.fov = c.fov; camera.updateProjectionMatrix();
-  if (t >= playing.w.keys.at(-1).t) { playing = null; $("walkPlay").textContent = "Play"; } return true; });
+$("tlAdd").onclick = () => { const w = ensureWalk(); w.keys.push({ ...currentView(), d: w.keys.length ? secs() : 0, thumb: thumb() }); touch(w); listWalks(); saveLocal(); $("tlKeys").scrollLeft = 1e6; };
+$("tlFromViews").onclick = () => { const ticked = allViews().filter((v) => tickedViews.has(`${v.folder}/${v.name}`)); const views = ticked.length >= 2 ? ticked : allViews(); if (views.length < 2) { info("Two views or more are needed: save views, or export viewpoints from Navisworks."); return; }
+  state.walks.push({ name: ticked.length >= 2 ? "Ticked views" : "All views", keys: views.map((v, i) => ({ position: v.view.position, target: v.view.target, fov: v.view.fov, d: i ? secs() : 0 })) }); walkSel = state.walks.length - 1; listWalks(); saveLocal(); info(`A video through ${views.length} views${ticked.length >= 2 ? " (the ticked ones)" : ""}. Tick views in the Views list to choose which.`); };
+$("tlOrbit").onclick = () => { const v = currentView(); const c = v.target, p = v.position; const r = Math.hypot(p[0] - c[0], p[1] - c[1]) || 30; const a0 = Math.atan2(p[1] - c[1], p[0] - c[0]); const steps = 12, total = Math.max(12, secs() * 6);
+  state.walks.push({ name: "Orbit", keys: Array.from({ length: steps + 1 }, (_, i) => { const a = a0 + (i / steps) * Math.PI * 2; return { position: [c[0] + r * Math.cos(a), c[1] + r * Math.sin(a), p[2]], target: c, fov: v.fov, d: i ? total / steps : 0 }; }) }); walkSel = state.walks.length - 1; listWalks(); saveLocal(); };
+function stopPlay() { playing = null; $("tlPlay").textContent = "▶ Play"; for (const d of $("tlKeys").querySelectorAll(".tl-key.now")) d.classList.remove("now"); }
+$("tlPlay").onclick = () => { if (playing) { stopPlay(); return; } const w = state.walks[walkSel]; if (!w || w.keys.length < 2) { info("A video needs two views or more."); return; } playing = { w, start: performance.now(), T: walkTimes(w) }; $("tlPlay").textContent = "■ Stop"; };
+frameHooks.push((now) => { if (!playing) return false; const t = (now - playing.start) / 1000; const c = cameraAt(playing.w, t); camera.position.copy(toThree(c.position)); controls.target.copy(toThree(c.target)); camera.lookAt(controls.target); camera.fov = c.fov; camera.updateProjectionMatrix();
+  let i = 0; while (i < playing.T.length - 1 && t >= playing.T[i + 1]) i++; for (const d of $("tlKeys").children) d.classList?.toggle("now", Number(d.dataset.i) === i);
+  if (t >= playing.T.at(-1)) stopPlay(); return true; });
 
-// ---------------------------------------------------------------- rendering: stills and videos on this PC
+// ---------------------------------------------------------------- rendering: images and videos, made and saved on this PC
 const base = () => agentInfo().base, auth = () => (agentInfo().token ? { Authorization: `Bearer ${agentInfo().token}` } : {});
 const outLink = (u) => `${base()}${u}${agentInfo().token ? `?token=${encodeURIComponent(agentInfo().token)}` : ""}`;
 let cancelled = false; const halton = (i, b) => { let f = 1, r = 0; while (i > 0) { f /= b; r += f * (i % b); i = Math.floor(i / b); } return r; };
 function busy(text) { let o = document.querySelector(".rs-busy"); if (!text) { o?.remove(); return; } if (!o) { o = document.createElement("div"); o.className = "rs-busy"; document.querySelector(".rs-view").append(o); } o.textContent = text; }
-/** One frame at width x height, with `samples` jittered passes averaged (anti-aliasing and softer shadow edges). Returns a canvas. */
+/**
+ * One frame at width x height, with `samples` jittered passes averaged (anti-aliasing and softer shadow edges). Returns a canvas.
+ * The passes are averaged by the browser's own compositing (pass k is drawn over the sum at 1/k), so 4K frames stay quick.
+ */
 async function renderFrame(width, height, samples) {
   const prev = { pr: renderer.getPixelRatio(), aspect: camera.aspect }; const max = renderer.capabilities.maxTextureSize;
-  if (width > max || height > max) throw new Error(`this GPU draws at most ${max} pixels a side`);
-  renderer.setPixelRatio(1); renderer.setSize(width, height, false); composer.setSize(width, height); camera.aspect = width / height; camera.updateProjectionMatrix(); fitShadow();
-  const out = document.createElement("canvas"); out.width = width; out.height = height; const g = out.getContext("2d", { willReadFrequently: true }); const acc = new Float32Array(width * height * 4);
+  if (width > max || height > max) throw new Error(`this graphics card draws at most ${max} pixels a side`);
+  renderer.setPixelRatio(1); composer.setPixelRatio(1); renderer.setSize(width, height, false); composer.setSize(width, height); camera.aspect = width / height; camera.updateProjectionMatrix(); fitShadow(); prepareFinal();
+  const out = document.createElement("canvas"); out.width = width; out.height = height; const g = out.getContext("2d");
   try {
     for (let s = 0; s < samples; s++) { const jx = samples > 1 ? halton(s + 1, 2) - 0.5 : 0, jy = samples > 1 ? halton(s + 1, 3) - 0.5 : 0;
-      camera.setViewOffset(width, height, jx, jy, width, height); composer.render(); g.drawImage(renderer.domElement, 0, 0, width, height); const d = g.getImageData(0, 0, width, height).data; for (let k = 0; k < acc.length; k++) acc[k] += d[k];
+      camera.setViewOffset(width, height, jx, jy, width, height); composer.render(); g.globalAlpha = 1 / (s + 1); g.drawImage(renderer.domElement, 0, 0, width, height);
       if (s % 4 === 3) await new Promise((r) => setTimeout(r, 0)); }
-    const img = g.createImageData(width, height); for (let k = 0; k < acc.length; k++) img.data[k] = acc[k] / samples; g.putImageData(img, 0, 0); return out;
-  } finally { camera.clearViewOffset(); renderer.setPixelRatio(prev.pr); camera.aspect = prev.aspect; resize(); }
+    g.globalAlpha = 1; return out;
+  } finally { camera.clearViewOffset(); renderer.setPixelRatio(prev.pr); composer.setPixelRatio(prev.pr); camera.aspect = prev.aspect; resize(); }
 }
-const toPng = (c) => new Promise((ok) => c.toBlob(ok, "image/png"));
-const size = () => $("outSize").value.split("x").map(Number);
-/** Render a still of the current view (or opts.view). Waits until every cell this camera needs is in full detail. */
-export async function renderStill({ width, height, samples, save = true, name = "still", view } = {}) {
-  [width, height] = width ? [width, height] : size(); samples ??= Number($("samples").value);
+const toBlob = (c, format) => new Promise((ok) => (format === "jpg" ? c.toBlob(ok, "image/jpeg", 0.95) : c.toBlob(ok, "image/png")));
+const sizeOf = (id) => $(id).value.split("x").map(Number);
+function download(blob, name) { const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = name; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 60000); }
+/** Save a rendered file in the renders folder of this PC (through the studio server). Returns { file, url, bytes } or null when there is no server. */
+async function saveOnPc(blob, name, ext) { try { const r = await fetch(`${base()}/api/render-studio/file?name=${encodeURIComponent(name)}&ext=${ext}`, { method: "POST", headers: { "Content-Type": blob.type || "application/octet-stream", ...auth() }, body: blob }); if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || `HTTP ${r.status}`); return await r.json(); } catch (e) { console.warn("save on this PC", e); return null; } }
+/**
+ * Render an image of the current view (or opts.view): format "jpg" or "png". Waits until every cell this camera needs is in
+ * full detail. Saved in the renders folder on this PC; without the studio server it downloads in the browser.
+ */
+export async function renderStill({ width, height, samples, save = true, name = "image", view, format } = {}) {
+  [width, height] = width ? [width, height] : sizeOf("outSize"); samples ??= Number($("samples").value); format = format === "jpeg" ? "jpg" : format || $("imgFormat").value;
   if (view) aim(view); busy("Loading detail for this view..."); try { await runtime.settle(120000); busy(`Rendering ${width} × ${height}, ${samples} samples...`);
-    const c = await renderFrame(width, height, samples); const png = await toPng(c); let saved = null;
-    if (save) { try { saved = await (await fetch(`${base()}/api/render-studio/still?name=${encodeURIComponent(name)}`, { method: "POST", headers: { "Content-Type": "image/png", ...auth() }, body: png })).json(); addOutput(`Still: ${name}`, saved); }
-      catch (e) { const a = document.createElement("a"); a.href = URL.createObjectURL(png); a.download = `${name}.png`; a.click(); } }
-    return { width, height, bytes: png.size, saved };
+    const c = await renderFrame(width, height, samples); const blob = await toBlob(c, format); let saved = null;
+    if (save) { saved = await saveOnPc(blob, name, format); if (!saved) download(blob, `${name}.${format}`); addOutput(`${name}.${format}`, saved, blob, c); }
+    return { width, height, format, bytes: blob.size, saved };
   } finally { busy(null); }
 }
-/** Render a walkthrough to an MP4 (frames sent to this PC, joined by FFmpeg; without FFmpeg the frames are kept). */
-export async function renderVideo({ walk = state.walks[walkSel], fps = Number($("fps").value), width, height, samples, name } = {}) {
-  if (!walk || walk.keys.length < 2) throw new Error("pick a walkthrough with two keys or more (Cameras)"); [width, height] = width ? [width, height] : size(); samples ??= Math.max(1, Math.min(8, Number($("samples").value)));
-  const dur = walk.keys.at(-1).t, frames = Math.max(2, Math.round(dur * fps) + 1); cancelled = false; $("progress").hidden = $("cancel").hidden = false;
-  const s = await (await fetch(`${base()}/api/render-studio/video`, { method: "POST", headers: { "Content-Type": "application/json", ...auth() }, body: JSON.stringify({ name: name || walk.name, fps }) })).json(); if (!s.session) throw new Error(s.error || "the studio server did not start a video");
+/**
+ * Render a video to a real MP4 (H.264). The browser on this PC encodes it (video-encode.js): no FFmpeg needed. A browser
+ * without an H.264 encoder falls back to FFmpeg on this PC (frames are sent to the studio server), and without FFmpeg the
+ * frames are kept as PNG files.
+ */
+export async function renderVideo({ walk = state.walks[walkSel], fps = Number($("fps").value), width, height, samples, name, quality = $("vidQuality").value } = {}) {
+  if (!walk || walk.keys.length < 2) throw new Error("a video needs two views or more: add them in the strip under the model"); [width, height] = width ? [width, height] : sizeOf("vidSize"); samples ??= quality === "best" ? 8 : quality === "high" ? 4 : 2; name ||= walk.name;
+  const dur = duration(walk), frames = Math.max(2, Math.round(dur * fps) + 1); cancelled = false; $("progress").hidden = $("cancel").hidden = false; $("progress").value = 0; stopPlay();
+  const here = await mp4Support(width, height, fps, quality); let rec = null, session = null; const t0 = performance.now();
   try {
-    for (let f = 0; f < frames; f++) { if (cancelled) throw new Error("cancelled"); const c = cameraAtTime(walk, f / fps); aim(c); busy(`Frame ${f + 1} of ${frames}: loading detail...`); await runtime.settle(30000);
-      busy(`Frame ${f + 1} of ${frames}`); const png = await toPng(await renderFrame(width, height, samples)); $("progress").value = (f + 1) / frames;
-      const r = await fetch(`${base()}/api/render-studio/video/${s.session}/frame/${f + 1}`, { method: "POST", headers: { "Content-Type": "image/png", ...auth() }, body: png }); if (!r.ok) throw new Error((await r.json()).error); }
-    busy("Joining the frames into a video..."); const e = await (await fetch(`${base()}/api/render-studio/video/${s.session}/encode`, { method: "POST", headers: auth() })).json();
-    if (e.encoded) addOutput(`Video: ${name || walk.name}`, e); else { addOutput(`Frames: ${name || walk.name}`, null, `${e.frames} PNG frames in ${e.folder}`); info(e.note); }
-    return { frames, fps, width, height, ...e };
-  } finally { busy(null); $("progress").hidden = $("cancel").hidden = true; }
+    if (here) rec = await Mp4Recorder.start({ width, height, fps, quality });
+    else { session = await (await fetch(`${base()}/api/render-studio/video`, { method: "POST", headers: { "Content-Type": "application/json", ...auth() }, body: JSON.stringify({ name, fps }) })).json(); if (!session.session) throw new Error(session.error || "this browser cannot write MP4 itself, and the studio server did not start a video"); }
+    let lastFrame = null;
+    for (let f = 0; f < frames; f++) { if (cancelled) throw new Error("Video cancelled."); aim(cameraAt(walk, f / fps)); busy(`Frame ${f + 1} of ${frames}: loading detail...`); await runtime.settle(30000);
+      const left = f ? ((performance.now() - t0) / f) * (frames - f) / 1000 : 0; busy(`Frame ${f + 1} of ${frames}${f ? ` · about ${left > 90 ? `${Math.round(left / 60)} min` : `${Math.round(left)} s`} left` : ""}`);
+      const c = await renderFrame(width, height, samples); lastFrame = c; $("progress").value = (f + 1) / frames;
+      if (rec) await rec.add(c); else { const r = await fetch(`${base()}/api/render-studio/video/${session.session}/frame/${f + 1}`, { method: "POST", headers: { "Content-Type": "image/png", ...auth() }, body: await toBlob(c, "png") }); if (!r.ok) throw new Error((await r.json()).error); } }
+    if (rec) { busy("Writing the MP4..."); const v = await rec.finish(); rec = null; const saved = await saveOnPc(v.blob, name, "mp4"); if (!saved) download(v.blob, `${name}.mp4`); addOutput(`${name}.mp4`, saved, v.blob, lastFrame, `${dur.toFixed(1)} s`);
+      return { frames, fps, width, height, encoded: true, how: "browser", codec: v.codec, bytes: v.bytes, duration_s: v.duration_s, ...(saved || {}) }; }
+    busy("Joining the frames into a video..."); const e = await (await fetch(`${base()}/api/render-studio/video/${session.session}/encode`, { method: "POST", headers: auth() })).json();
+    if (e.encoded) addOutput(`${name}.mp4`, e, null, lastFrame, `${dur.toFixed(1)} s`); else { addOutput(`${name}: frames`, null, null, lastFrame, `${e.frames} PNG frames in ${e.folder}`); info(e.note); }
+    return { frames, fps, width, height, how: "ffmpeg", ...e };
+  } finally { rec?.cancel(); busy(null); $("progress").hidden = $("cancel").hidden = true; }
 }
-function addOutput(label, saved, note) { const d = document.createElement("div"); d.className = "item"; d.innerHTML = saved?.url ? `<a class="grow" target="_blank" rel="noopener" href="${esc(outLink(saved.url))}">${esc(label)}</a><small>${(saved.bytes / 1e6).toFixed(1)} MB</small>` : `<span class="grow">${esc(label)}</span><small>${esc(note || "downloaded")}</small>`; $("outputs").prepend(d); if (saved?.file) info(`Saved ${saved.file}`); }
-const run = (f) => async () => { try { await f(); } catch (e) { info(e.message); busy(null); } };
-$("renderStill").onclick = run(() => renderStill({ name: $("sceneName").value.trim() || "still" }));
-$("renderVideo").onclick = run(() => renderVideo());
+/** A result in the Results list: a small picture, a link that opens it, its size, and a download button. */
+function addOutput(label, saved, blob, canvas, note) {
+  const box = $("outputs"); box.querySelector(".hint")?.remove(); const d = document.createElement("div"); d.className = "item out"; const href = saved?.url ? outLink(saved.url) : blob ? URL.createObjectURL(blob) : null; const bytes = saved?.bytes ?? blob?.size;
+  let pic = ""; if (canvas) { try { const t = document.createElement("canvas"); t.width = 96; t.height = Math.max(1, Math.round((96 * canvas.height) / canvas.width)); t.getContext("2d").drawImage(canvas, 0, 0, t.width, t.height); pic = `<img alt="" src="${t.toDataURL("image/jpeg", 0.7)}">`; } catch {} }
+  d.innerHTML = `${pic}<span class="grow">${href ? `<a target="_blank" rel="noopener" href="${esc(href)}">${esc(label)}</a>` : esc(label)}<small>${[note, bytes ? `${(bytes / 1e6).toFixed(1)} MB` : "", saved?.file ? "saved on this PC" : blob ? "downloaded" : ""].filter(Boolean).map(esc).join(" · ")}</small></span>${blob ? "<button class='btn small' title='Download a copy'>⤓</button>" : ""}`;
+  if (blob) d.querySelector("button").onclick = () => download(blob, label); box.prepend(d); if (saved?.file) info(`Saved ${saved.file}`);
+}
+$("renderStill").onclick = run(() => renderStill({ name: fileName() }));
+$("renderViews").onclick = run(async () => { const views = allViews().filter((v) => tickedViews.has(`${v.folder}/${v.name}`)); if (!views.length) { info("Tick the views to render in the Views list (left), then press this again."); document.getElementById("secViews").open = true; return; }
+  cancelled = false; $("cancel").hidden = false; try { for (const [i, v] of views.entries()) { if (cancelled) break; info(`View ${i + 1} of ${views.length}: ${v.name}`); await renderStill({ name: v.name.replace(/[^\w .()-]+/g, "-"), view: v.view }); } } finally { $("cancel").hidden = true; } info(cancelled ? "Stopped." : `${views.length} images rendered.`); });
+$("renderVideo").onclick = run(async () => { const r = await renderVideo(); if (r.encoded) info(`Video ready: ${r.frames} frames, ${(r.bytes / 1e6).toFixed(1)} MB${r.file ? `, saved ${r.file}` : ""}.`); });
 $("cancel").onclick = () => { cancelled = true; };
 $("samples").oninput = (e) => { $("samplesOut").textContent = e.target.value; }; $("samplesOut").textContent = $("samples").value;
-// the render queue: stills of views and videos of walkthroughs, rendered one after another
-state.queue = [];
-function listQueue() { const box = $("queue"); box.textContent = ""; state.queue.forEach((q, i) => { const d = document.createElement("div"); d.className = "item"; d.innerHTML = `<span class="grow">${q.kind === "still" ? "Still" : "Video"}: ${esc(q.name)}</span><small>${q.width}×${q.height}</small><button class="x" title="Remove">✕</button>`; d.querySelector(".x").onclick = () => { state.queue.splice(i, 1); listQueue(); saveLocal(); }; box.append(d); }); }
-$("queueStill").onclick = () => { const [width, height] = size(); state.queue.push({ kind: "still", name: `View ${state.queue.length + 1}`, view: currentView(), width, height, samples: Number($("samples").value) }); listQueue(); saveLocal(); };
-$("queueVideo").onclick = () => { const w = state.walks[walkSel]; if (!w) { info("Make a walkthrough first (Cameras)."); return; } const [width, height] = size(); state.queue.push({ kind: "video", name: w.name, walk: walkSel, width, height, samples: Math.min(8, Number($("samples").value)), fps: Number($("fps").value) }); listQueue(); saveLocal(); };
-$("queueRun").onclick = run(async () => { for (const q of [...state.queue]) { if (cancelled) break; if (q.kind === "still") await renderStill({ ...q, view: q.view }); else await renderVideo({ ...q, walk: state.walks[q.walk] }); } info("Render queue finished."); });
-api("/render-studio/status").then((r) => r.json()).then((s) => { $("ffmpegNote").textContent = s.ffmpeg ? `Renders are saved in ${s.renders}.` : `FFmpeg is not installed: videos are kept as PNG frames (winget install Gyan.FFmpeg). Renders: ${s.renders}`; }).catch(() => { $("ffmpegNote").textContent = "Not connected to the studio server: stills download to this browser; videos need the server (bimja-render studio)."; });
+const fileName = () => (runtime.models.length ? `${($("title").textContent || "image").replace(/[^\w .()-]+/g, "-").slice(0, 40)}` : "image");
+(async () => { let s = null; try { s = await (await api("/render-studio/status")).json(); } catch {} const mp4 = await mp4Support(1920, 1080, 30);
+  $("saveNote").textContent = s ? `Results are saved in ${s.renders}.` : "Not connected to the studio server: results download in this browser.";
+  $("vidNote").textContent = mp4 ? "MP4 (H.264) is written by this browser: nothing else to install. Add views in the strip under the model." : s?.ffmpeg ? "This browser has no H.264 encoder: FFmpeg on this PC joins the frames into the MP4." : "This browser has no H.264 encoder and FFmpeg is not installed: use Edge or Chrome for MP4, or frames are kept as PNG files."; })();
 
-// ---------------------------------------------------------------- studio scenes (saved on this PC) and the last state per model
+// ---------------------------------------------------------------- projects (saved on this PC) and the last state per set of models
 const FORMAT = "bimja-studio-scene";
-function sceneState() { return { format: FORMAT, version: 1, files: runtime.models.map((m) => ({ name: m.name, batch: m.manifest.batch })), camera: currentView(), sun: state.sun, light: state.light, materials: state.materials, views: state.views, walks: state.walks.map(({ name, keys }) => ({ name, keys })), queue: state.queue }; }
+export function sceneState() { return { format: FORMAT, version: 2, files: runtime.models.map((m) => ({ name: m.name, size: m.source.size, batch: m.manifest.batch, ...(m.source.library ? { library: m.source.library } : {}) })), workspace: state.workspace, camera: currentView(), sun: state.sun, light: state.light, materials: state.materials, views: state.views, walks: state.walks.map(({ name, keys }) => ({ name, keys })) }; }
 export function useScene(s) {
-  if (s.format !== FORMAT) throw new Error("not a studio scene"); Object.assign(state.sun, s.sun || {}); state.materials = { auto: true, rules: [], hide: [], ...(s.materials || {}) }; state.views = s.views || []; state.walks = s.walks || []; state.queue = s.queue || []; walkSel = state.walks.length - 1;
+  if (s.format !== FORMAT) throw new Error("not a studio project"); Object.assign(state.sun, s.sun || {}); const M = { auto: true, rules: [], hide: [], only: [], edits: {}, ...(s.materials || {}) }; for (const k of Object.keys(state.materials)) delete state.materials[k]; Object.assign(state.materials, M); setEdits(state.materials.edits, dirty);
+  state.views = s.views || []; state.walks = s.walks || []; walkSel = state.walks.length - 1; editing = null; $("matEdit").hidden = true;
   $("autoMat").checked = state.materials.auto; $("time").value = state.sun.hour; $("day").value = state.sun.day; $("lat").value = state.sun.lat; $("north").value = state.sun.north;
-  setLight(s.light || {}); listRules(); listWalks(); listQueue(); listViews(); if (s.camera) aim(s.camera); applyMaterials();
+  setLight(s.light || {}); listRules(); listWalks(); listViews(); if (s.camera) aim(s.camera); showFov(); applyMaterials();
 }
 const localKey = () => runtime.models.length ? `bimja-studio:${runtime.models.map((m) => m.manifest.batch?.set || m.name).sort().join("|")}` : null;
-let saveTimer = null; function saveLocal() { const k = localKey(); if (!k) return; clearTimeout(saveTimer); saveTimer = setTimeout(() => { try { localStorage.setItem(k, JSON.stringify(sceneState())); } catch {} }, 400); }
+let saveTimer = null; function saveLocal() { const k = localKey(); if (!k) return; clearTimeout(saveTimer); saveTimer = setTimeout(() => { try { localStorage.setItem(k, JSON.stringify(sceneState())); } catch { /* storage full (large texture pictures): the project file still holds everything */ } }, 400); }
 document.addEventListener("bimja:views", saveLocal);
-document.addEventListener("bimja:opened", () => { const k = localKey(); let s = null; try { s = JSON.parse(localStorage.getItem(k)); } catch {} if (s) { useScene(s); info("Restored this model's last studio settings."); } else { setLight({}); applyMaterials(); } listScenes(); });
-$("sceneSave").onclick = run(async () => { const name = $("sceneName").value.trim(); if (!name) { info("Name the scene first."); return; } await api(`/render-studio/scenes/${encodeURIComponent(name)}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(sceneState()) }); info(`Scene "${name}" saved on this PC.`); listScenes(); });
-async function listScenes() { try { const r = await (await api("/render-studio/scenes")).json(); const box = $("scenes"); box.textContent = "";
-  for (const s of r.scenes) { const d = document.createElement("div"); d.className = "item"; d.innerHTML = `<span class="grow">${esc(s.name)}</span><small>${new Date(s.modified).toLocaleString()}</small>`; d.onclick = run(async () => { useScene(await (await api(`/render-studio/scenes/${encodeURIComponent(s.name)}`)).json()); $("sceneName").value = s.name; }); box.append(d); } } catch {} }
-listRules(); listWalks(); listQueue(); listScenes();
-window.bimjaRender = { renderStill, renderVideo, cameraAtTime, applyMaterials, setLight, useScene, sceneState, state };
+let pendingScene = null; // a project being opened: applied when its models are open
+document.addEventListener("bimja:opened", (ev) => {
+  if (pendingScene) { const s = pendingScene; pendingScene = null; useScene(s); return; }
+  if (ev.detail?.added) { applyMaterials(); listWalks(); return; } // a model was added or removed: everything set so far stays
+  const k = localKey(); let s = null; try { s = JSON.parse(localStorage.getItem(k)); } catch {} if (s) { useScene(s); info("Restored this model's last studio settings."); } else { setLight({}); applyMaterials(); } });
+document.addEventListener("bimja:closed", () => { resolved.clear(); usedLibrary = []; editing = null; $("matEdit").hidden = true; listMaterials(); });
+/** Open a saved project: its models from the Library when they are still there, then everything set in it. */
+export async function openProject(name) {
+  const s = await (await api(`/render-studio/scenes/${encodeURIComponent(name)}`)).json(); $("sceneName").value = name; let lib = []; try { lib = (await (await api("/bimja")).json()).files; } catch {}
+  const want = (s.files || []).map((f) => lib.find((x) => x.id === f.library) || lib.find((x) => x.name === f.name && (!f.size || x.size === f.size)) || null); const found = want.filter(Boolean); const missing = (s.files || []).filter((f, i) => !want[i]).map((f) => f.name);
+  const open = runtime.models.map((m) => m.name).sort().join("|"), need = (s.files || []).map((f) => f.name).sort().join("|");
+  if (found.length && open !== need) { pendingScene = s; try { await openSources(found.map((f) => librarySource(f.id, f.name, f.size)), { replace: true }); } finally { pendingScene = null; } } else useScene(s);
+  if (s.workspace) setWorkspace(s.workspace);
+  info(missing.length && open !== need ? `Project "${name}" opened. Not in the Library on this PC: ${missing.join(", ")}. Add them with the Add button.` : `Project "${name}" opened.`);
+}
+async function listScenes() { const box = $("scenes"); try { const r = await (await api("/render-studio/scenes")).json(); box.textContent = ""; if (!r.scenes.length) box.innerHTML = "<p class='hint'>No projects saved yet.</p>";
+  for (const s of r.scenes) { const d = document.createElement("div"); d.className = "item"; d.innerHTML = `<span class="grow">${esc(s.name)}</span><small>${new Date(s.modified).toLocaleString()}</small>`; d.onclick = run(async () => { $("projects").close(); await openProject(s.name); }); box.append(d); } } catch (e) { box.innerHTML = `<p class="hint">${esc(e.message)}</p>`; } }
+async function saveProject(name) { await api(`/render-studio/scenes/${encodeURIComponent(name)}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(sceneState()) }); state.project = name; info(`Project "${name}" saved on this PC.`); }
+$("tbProjects").onclick = () => { $("projects").showModal(); listScenes(); }; $("projClose").onclick = () => $("projects").close();
+$("sceneSave").onclick = run(async () => { const name = $("sceneName").value.trim(); if (!name) { info("Name the project first."); $("sceneName").focus(); return; } await saveProject(name); listScenes(); });
+$("tbSave").onclick = run(async () => { if (!runtime.models.length) { info("Open a model first."); return; } if (state.project) return saveProject(state.project); $("sceneName").value ||= ($("title").textContent || "Project").replace(/[^\w .()-]+/g, "-").replace(/^[^\w]+/, "").slice(0, 60); $("projects").showModal(); listScenes(); $("sceneName").focus(); });
+
+listRules(); listWalks(); listMaterials();
+{ let w = null; try { w = localStorage.getItem("bimja-studio:workspace"); } catch {} setWorkspace(new URLSearchParams(location.search).get("mode") || w || "materials"); }
+const project = new URLSearchParams(location.search).get("project"); // ?project=<name>: open this saved project at start (the Navisworks Project button)
+if (project) openProject(project).catch((e) => info(e.message));
+window.bimjaRender = { renderStill, renderVideo, cameraAtTime, applyMaterials, setLight, useScene, sceneState, openProject, setWorkspace, editMaterial, state };

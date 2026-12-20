@@ -14,7 +14,7 @@ Navisworks  --BIMja: Export .bimja-->  .bimja files  --Open in-->  local renderi
 | Navisworks Manage or Simulate 2022 to 2027 | exporting .bimja | already installed |
 | Node.js 20 or newer | running the studio | no: use the portable zip (step 3) if you can't install it |
 | Chrome or Edge | the studio's page | already installed |
-| FFmpeg (optional) | saving videos as MP4 (without it you get PNG frames) | no: portable zip (step 3) |
+| FFmpeg (optional) | MP4 videos in browsers other than Edge and Chrome (those write MP4 on their own) | no: portable zip (step 3) |
 
 The add-in compiles itself on your PC. If the .NET SDK is installed it is used; otherwise the installer asks once to
 download Microsoft's C# compiler package (Microsoft.Net.Compilers.Toolset, about 10 MB, from nuget.org) into
@@ -39,7 +39,7 @@ download Microsoft's C# compiler package (Microsoft.Net.Compilers.Toolset, about
    - From nodejs.org, download the **Windows Binary (.zip)** for x64, version 20 or newer (LTS).
    - Extract it into this folder's `tools` folder and rename the extracted folder to `node`, so that
      `tools\node\node.exe` exists.
-   - Optional, for MP4 videos: download an FFmpeg build for Windows (for example the "release essentials" zip from
+   - Optional, only for MP4 videos in a browser other than Edge or Chrome: download an FFmpeg build for Windows (for example the "release essentials" zip from
      gyan.dev), extract it into `tools` and rename it to `ffmpeg`, so that `tools\ffmpeg\bin\ffmpeg.exe` exists.
 
 4. **Export from Navisworks.** Open your model. On the **Tool add-ins** tab press **BIMja: Export .bimja**.
@@ -51,11 +51,12 @@ download Microsoft's C# compiler package (Microsoft.Net.Compilers.Toolset, about
 5. **Start the studio.** Double-click **`START-RENDERING-STUDIO.cmd`**. It opens the studio in your browser and prints
    the link (`http://127.0.0.1:7788/render.html#token=...`). Keep its window open while you work; close it to stop.
 
-6. **Open and render.** In the studio: **Library** lists your exports (or **Open .bimja** and pick all files of an
-   export folder). Then set materials, sun and light, cameras and walkthroughs, and save stills or videos. Outputs go to
-   the `renders` folder here. The studio's own guide: [docs/RENDER-STUDIO.md](docs/RENDER-STUDIO.md).
+6. **Open and render.** In the studio: **Library** (top bar) lists your exports: tick one and **Open**, then tick the
+   next and **Add to scene**, one model at a time. (Or the **Open** and **Add model** buttons, to pick files in
+   Explorer.) Then **Materials** (auto apply, edit any material), **Photo** (JPG or PNG images) and **Video** (stops
+   along a strip, rendered as an MP4). Outputs go to the `renders` folder here. The studio's own guide: [docs/RENDER-STUDIO.md](docs/RENDER-STUDIO.md).
 
-To check the studio before you have an export: **Open .bimja** > `studio\samples\pavilion.bimja`.
+To check the studio before you have an export: **Open** (the folder icon) > `studio\samples\pavilion.bimja`.
 
 ## Updating later
 
@@ -82,8 +83,8 @@ Double-click **`UNINSTALL-NAVISWORKS-ADDIN.cmd`** (close Navisworks first), then
 | `Node.js 20 or newer was not found` / `older than version 20` | Step 3: put the portable Node.js in `tools\node`. The launcher uses it before any other Node on the PC. |
 | `address already in use` / the page does not open | Another program uses port 7788. Run `START-RENDERING-STUDIO.cmd 7790` from Command Prompt. |
 | The page opens but stays empty or grey | Use Chrome or Edge. Open the full link the window printed (it has `#token=` at the end). Check that `vendor\three` exists in this folder. |
-| The **Library** is empty | Your exports are in another folder: use **Open .bimja**, or set the environment variable `BIMJA_FILES` to that folder (several folders separated by `;`) and start the studio again. |
-| Videos come out as PNG frames, not MP4 | FFmpeg is not found: step 3, then restart the studio. |
+| The **Library** is empty | Your exports are in another folder: use **Open** or **Add model**, or set the environment variable `BIMJA_FILES` to that folder (several folders separated by `;`) and start the studio again. |
+| Videos come out as PNG frames, not MP4 | Use Edge or Chrome (they write the MP4 themselves). In another browser FFmpeg is needed: step 3, then restart the studio. |
 | A very large model opens slowly | Export in batches (Yes in step 4) and open the files of one folder together; the studio streams detail by area. |
 
 Untested parts are listed in the pull request that added this page. Report problems as issues on the repository.

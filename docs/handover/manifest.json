@@ -21,7 +21,7 @@
         },
         {
           "path": "studio/lib/render-studio.js",
-          "role": "the studio: scene, sun and sky, navigation, picking, library"
+          "role": "the studio: scene, sun and sky, navigation, picking, selection, adding and removing models, library"
         },
         {
           "path": "studio/lib/bimja-runtime.js",
@@ -41,11 +41,11 @@
         },
         {
           "path": "studio/lib/render-panels.js",
-          "role": "the right-hand panels: materials, light, cameras, render, scenes"
+          "role": "workspaces Materials, Photo and Video: material editor, light, lens, video strip, rendering, results, projects"
         },
         {
           "path": "studio/lib/render-materials.js",
-          "role": "the material library, drawn textures"
+          "role": "the material library, drawn and picture textures, live edits"
         },
         {
           "path": "studio/lib/material-resolve.js",
@@ -54,6 +54,26 @@
         {
           "path": "studio/lib/material-rules.js",
           "role": "presentation materials and component rules (shared with Node)"
+        },
+        {
+          "path": "studio/lib/render-tree.js",
+          "role": "the model tree: select, hide, only this, find"
+        },
+        {
+          "path": "studio/lib/model-tree.js",
+          "role": "builds the tree from the elements' paths (shared with Node)"
+        },
+        {
+          "path": "studio/lib/walk-path.js",
+          "role": "camera along a video's stops: moves, cuts, timing (shared with Node)"
+        },
+        {
+          "path": "studio/lib/video-encode.js",
+          "role": "encodes frames as H.264 in the browser (WebCodecs)"
+        },
+        {
+          "path": "studio/lib/mp4-mux.js",
+          "role": "writes the MP4 file from the encoded frames (shared with Node)"
         },
         {
           "path": "studio/samples/pavilion.bimja",
@@ -71,7 +91,7 @@
         },
         {
           "path": "src/render-studio-api.js",
-          "role": "saves stills, joins video frames with FFmpeg, saves studio scenes"
+          "role": "saves images (JPG, PNG) and MP4 videos, joins frames with FFmpeg as the fallback, saves studio projects"
         },
         {
           "path": "src/bimja-library.js",

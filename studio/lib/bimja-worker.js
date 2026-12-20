@@ -3,7 +3,7 @@
 import { decodeCell, decodePage, buildCellBatches, browserInflate } from "./bimja-decode.js";
 
 const pages = new Map(); let pageBytes = 0; const PAGE_LIMIT = 768 * 1024 * 1024; // decoded prototypes kept for reuse by neighbouring cells
-const overrides = new Map(); // model id -> { material: Int32Array (per element, -1 = the file's own), hidden: Uint8Array }
+const overrides = new Map(); // model id -> { material, auto: Int32Array (per element, -1 = none), keep: Uint8Array (per file material), hidden: Uint8Array }
 const inflate = (e) => (e.codec === "gzip" ? browserInflate(e.bytes) : e.bytes);
 
 function cachePage(key, map, size) {
@@ -12,7 +12,7 @@ function cachePage(key, map, size) {
 }
 
 self.onmessage = async ({ data }) => {
-  if (data.type === "overrides") { overrides.set(data.model, { material: data.material || null, hidden: data.hidden || null }); return; }
+  if (data.type === "overrides") { overrides.set(data.model, { material: data.material || null, auto: data.auto || null, keep: data.keep || null, hidden: data.hidden || null }); return; }
   if (data.type === "forget") { for (const k of [...pages.keys()]) if (k.startsWith(`${data.model}:`)) { pageBytes -= pages.get(k).size; pages.delete(k); } overrides.delete(data.model); return; }
   if (data.type !== "cell") return;
   try {
@@ -22,7 +22,8 @@ self.onmessage = async ({ data }) => {
       for (const [id, pr] of e.map) protos.set(id, pr); }
     const ov = overrides.get(data.model);
     const b = buildCellBatches(cell, protos, { repeat: data.repeat || 8,
-      materialOf: ov?.material ? (i, m) => { const o = ov.material[cell.element[i]]; return o >= 0 ? o : m; } : null,
+      // a rule wins; else a material edited in the material editor stays itself; else the automatic material; else the file's own
+      materialOf: ov?.material || ov?.auto ? (i, m) => { const e = cell.element[i]; const o = ov.material ? ov.material[e] : -1; if (o >= 0) return o; if (ov.keep && ov.keep[m]) return m; const a = ov.auto ? ov.auto[e] : -1; return a >= 0 ? a : m; } : null,
       hidden: ov?.hidden ? (e) => ov.hidden[e] === 1 : null });
     const t = []; for (const g of b.merged) t.push(g.positions.buffer, g.normals.buffer, g.uvs.buffer, g.indices.buffer, g.triElement.buffer);
     for (const g of b.instanced) t.push(g.positions.buffer, g.normals.buffer, g.uvs.buffer, g.indices.buffer, g.matrices.buffer, g.elements.buffer);

@@ -4,107 +4,180 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>BIMja Rendering Studio</title>
-<meta name="description" content="The local BIMja rendering studio: open .bimja files from Navisworks (whole or in batches), move through very large models in real time, set materials, sun, sky and cameras, and render stills and walkthrough videos on this PC. No AI and no internet needed.">
+<meta name="description" content="The local BIMja rendering studio: open .bimja files from Navisworks and add more to the scene, move through very large models in real time, edit materials, set sun, sky and cameras, and render JPG and PNG images and MP4 videos on this PC. No AI and no internet needed.">
 <link rel="stylesheet" href="studio.css">
 <link rel="stylesheet" href="render.css">
 <!-- three.js from this PC (node_modules after npm install, else vendor/three shipped with the repository), so no internet is needed: see src/agent.js /vendor/three/ -->
 <script type="importmap">{"imports":{"three":"./vendor/three/build/three.module.js","three/addons/":"./vendor/three/examples/jsm/"}}</script>
 </head>
-<body class="rs">
-<header class="top">
+<body class="rs" data-mode="materials">
+<svg aria-hidden="true" style="position:absolute;width:0;height:0;overflow:hidden">
+  <symbol id="i-new" viewBox="0 0 24 24"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8zM14 3v5h5M12 12v6M9 15h6"/></symbol>
+  <symbol id="i-open" viewBox="0 0 24 24"><path d="M3 18V6a2 2 0 0 1 2-2h4l2 2h7a2 2 0 0 1 2 2v2M3 18l3-8h16l-3 8a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z"/></symbol>
+  <symbol id="i-add" viewBox="0 0 24 24"><path d="M11 5l-8 4v8l8 4 8-4v-4M3 9l8 4 5-2.5M11 13v8M19 2v7M15.5 5.5h7"/></symbol>
+  <symbol id="i-library" viewBox="0 0 24 24"><path d="M4 4h4v16H4zM10 4h4v16h-4zM16.5 6.5l3.8 1-3 12.5-3.8-1z"/></symbol>
+  <symbol id="i-save" viewBox="0 0 24 24"><path d="M5 3h11l4 4v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zM7 3v6h8V3M7 21v-7h10v7"/></symbol>
+  <symbol id="i-project" viewBox="0 0 24 24"><path d="M3 8h18v11a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1zM9 8V5h6v3M3 13h18"/></symbol>
+  <symbol id="i-frame" viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5M9 9h6v6H9z"/></symbol>
+  <symbol id="i-orbit" viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM3 12c0 2 4 3.5 9 3.5s9-1.5 9-3.5-4-3.5-9-3.5-9 1.500-9 3.5z"/></symbol>
+  <symbol id="i-fly" viewBox="0 0 24 24"><path d="M3 11l18-8-8 18-2-8zM11 13l10-10"/></symbol>
+  <symbol id="i-walk" viewBox="0 0 24 24"><path d="M13 3.500a1.600 1.600 0 1 0 0 3.200 1.600 1.600 0 0 0 0-3.200zM13 8.500l-3.500 1.500-1.500 3.500M13 8.500v5.500l-3 7M13 14l3.500 3 .5 4M13 9.500l2 2.500 3 1"/></symbol>
+  <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2 12s3.600-7 10-7 10 7 10 7-3.600 7-10 7-10-7-10-7zM12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z"/></symbol>
+  <symbol id="i-eye-off" viewBox="0 0 24 24"><path d="M3 3l18 18M10.600 5.100A10 10 0 0 1 12 5c6.400 0 10 7 10 7a17 17 0 0 1-3.200 4M6.300 6.300A17 17 0 0 0 2 12s3.600 7 10 7a10 10 0 0 0 4.200-.9M9.900 9.900a3 3 0 0 0 4.200 4.200"/></symbol>
+  <symbol id="i-target" viewBox="0 0 24 24"><path d="M12 3v4M12 17v4M3 12h4M17 12h4M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8z"/></symbol>
+  <symbol id="i-material" viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 0 18c1.500 0 2-1 2-2s-.5-1.500.5-2.500 5.500.5 5.500-4.500a9 9 0 0 0-8-9zM7.500 11a1 1 0 1 0 0 .01M10.500 7a1 1 0 1 0 0 .01M15 7.500a1 1 0 1 0 0 .01"/></symbol>
+  <symbol id="i-photo" viewBox="0 0 24 24"><path d="M4 7h3l2-3h6l2 3h3a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1zM12 10a3.500 3.500 0 1 0 0 7 3.500 3.500 0 0 0 0-7z"/></symbol>
+  <symbol id="i-video" viewBox="0 0 24 24"><path d="M4 6h11a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1zM16 10l5-3v10l-5-3"/></symbol>
+</svg>
+<header class="top rs-top">
   <div class="brand"><strong>BIMja</strong> Rendering Studio</div>
-  <label class="btn file" title="Open one or more .bimja files from this PC. Batches of one export (one file per model) open together, in place.">Open .bimja<input type="file" id="open" accept=".bimja" multiple hidden></label>
-  <button class="btn quiet" id="libraryBtn" title=".bimja files in the projects folder and the Navisworks add-in's export folder on this PC">Library</button>
+  <div class="toolbar" role="toolbar" aria-label="Scene">
+    <button class="tool" id="tbNew" data-tip="New scene: close every model" aria-label="New scene"><svg><use href="#i-new"/></svg></button>
+    <label class="tool" id="tbOpen" data-tip="Open .bimja files (replaces the scene)" aria-label="Open .bimja files" tabindex="0"><svg><use href="#i-open"/></svg><input type="file" id="open" accept=".bimja" multiple hidden></label>
+    <label class="tool accent" id="tbAdd" data-tip="Add .bimja models to the scene (keeps what is open)" aria-label="Add .bimja models" tabindex="0"><svg><use href="#i-add"/></svg><input type="file" id="add" accept=".bimja" multiple hidden></label>
+    <button class="tool" id="libraryBtn" data-tip="Library: .bimja files on this PC (projects folder and the Navisworks export folder)" aria-label="Library"><svg><use href="#i-library"/></svg></button>
+    <span class="sep"></span>
+    <button class="tool" id="tbSave" data-tip="Save project: models, materials, light, views and videos" aria-label="Save project"><svg><use href="#i-save"/></svg></button>
+    <button class="tool" id="tbProjects" data-tip="Projects saved on this PC" aria-label="Projects"><svg><use href="#i-project"/></svg></button>
+    <span class="sep"></span>
+    <button class="tool" id="frameAll" data-tip="Look at the whole model" aria-label="Whole model"><svg><use href="#i-frame"/></svg></button>
+    <button class="tool" data-nav="orbit" aria-pressed="true" data-tip="Orbit: drag to turn, wheel to zoom" aria-label="Orbit"><svg><use href="#i-orbit"/></svg></button>
+    <button class="tool" data-nav="fly" data-tip="Fly: W A S D, Q E, Shift, drag to look" aria-label="Fly"><svg><use href="#i-fly"/></svg></button>
+    <button class="tool" data-nav="walk" data-tip="Walk at eye height: W A S D, drag to look" aria-label="Walk"><svg><use href="#i-walk"/></svg></button>
+  </div>
   <div class="project" id="title">No model open</div>
-  <a class="btn quiet" href="./" title="The Blender studio">Studio</a>
+  <nav class="modes" role="tablist" aria-label="Workspace">
+    <button role="tab" data-mode="materials" aria-selected="true" data-tip="Material editor: colours, textures, automatic materials"><svg><use href="#i-material"/></svg>Materials</button>
+    <button role="tab" data-mode="photo" data-tip="Photo: set a view and render JPG or PNG images"><svg><use href="#i-photo"/></svg>Photo</button>
+    <button role="tab" data-mode="video" data-tip="Video: move from view to view and render an MP4"><svg><use href="#i-video"/></svg>Video</button>
+  </nav>
 </header>
 <main class="rs-main">
   <aside class="rs-left" id="left">
-    <section>
-      <h2>Models</h2>
-      <div id="models" class="list"><p class="hint">Open .bimja files, or pick them in the Library. Export them from Navisworks with <b>BIMja: Export .bimja</b>.</p></div>
-    </section>
-    <section>
-      <h2>Views</h2>
-      <div class="row wrap"><select id="mode" title="Navigation"><option value="orbit">Orbit</option><option value="fly">Fly</option><option value="walk">Walk (eye height)</option></select></div>
+    <details open id="secModels"><summary>Models</summary>
+      <div id="models" class="list"><p class="hint">Open .bimja files, or add them one by one with the <b>Add</b> button above. Export them from Navisworks with <b>Export BIMja</b>.</p></div>
+    </details>
+    <details open id="secTree"><summary>Model tree</summary>
+      <input type="search" id="treeSearch" placeholder="Find in the tree..." aria-label="Find in the tree">
+      <div id="tree" class="tree" role="tree"><p class="hint">The tree of the open models appears here, as in Navisworks.</p></div>
+      <div class="row wrap tree-actions">
+        <button class="btn small" id="treeHide" data-tip="Hide the selected branch or element">Hide</button>
+        <button class="btn small" id="treeIsolate" data-tip="Show only the selected branch">Only this</button>
+        <button class="btn small quiet" id="treeShowAll" data-tip="Show everything hidden from the tree">Show all</button>
+        <button class="btn small quiet" id="treeZoom" data-tip="Look at the selection">Zoom to</button>
+      </div>
+    </details>
+    <details id="secViews"><summary>Views</summary>
+      <input type="search" id="viewFilter" placeholder="Find a view..." aria-label="Find a view">
       <div id="viewpoints" class="list"></div>
-      <div class="row"><button class="btn small" id="frameAll">Whole model</button><button class="btn small" id="saveView">Save view</button></div>
-    </section>
-    <section>
-      <h2>Sun and sky</h2>
-      <label>Time of day <output id="timeOut"></output></label><input type="range" id="time" min="5" max="20" step="0.05" value="10.5">
-      <label>Date <output id="dateOut"></output></label><input type="range" id="day" min="1" max="365" step="1" value="172">
-      <div class="row"><label class="grow">Latitude<input type="number" id="lat" value="28.6" step="0.1" min="-89" max="89"></label><label class="grow">North (°)<input type="number" id="north" value="0" step="1"></label></div>
+      <div class="row"><button class="btn small" id="saveView">Save this view</button></div>
+    </details>
+    <details id="secDisplay"><summary>Display</summary>
       <label>Look</label><select id="quality"><option value="high">High: shadows and ambient occlusion</option><option value="medium">Medium: shadows</option><option value="fast">Fast: very heavy models</option></select>
-    </section>
-    <section>
-      <h2>Detail</h2>
       <label>Triangles in full detail <output id="budgetOut"></output></label><input type="range" id="budget" min="2" max="80" step="1" value="15">
-      <p class="hint">The overview is always drawn; detail fills in near the camera within this budget. Lower it on a laptop.</p>
-    </section>
+      <p class="hint">The whole model is always drawn; full detail fills in near the camera within this budget. While you move, the studio drops the slow effects and brings them back when you stop.</p>
+    </details>
   </aside>
-  <div class="rs-view"><canvas id="view"></canvas><pre id="hud">no model</pre><p id="info" class="rs-info"></p></div>
+  <div class="rs-view"><canvas id="view"></canvas><pre id="hud">no model</pre><p id="info" class="rs-info"></p>
+    <div id="timeline" class="timeline" data-modes="video" hidden>
+      <div class="tl-buttons">
+        <button class="btn" id="tlPlay" data-tip="Play the video in the view">▶ Play</button>
+        <button class="btn accent" id="tlAdd" data-tip="Add the view on screen as the next stop">＋ Add view</button>
+        <button class="btn quiet" id="tlFromViews" data-tip="Make stops from the saved views and the Navisworks viewpoints">From views</button>
+        <button class="btn quiet" id="tlOrbit" data-tip="A turn around the point you are looking at">Orbit</button>
+      </div>
+      <div id="tlKeys" class="tl-keys"></div>
+      <div class="tl-total" id="tlTotal"></div>
+    </div>
+  </div>
   <aside class="rs-right" id="right">
-    <nav class="tabs rs-tabs" role="tablist">
-      <button class="btn small" role="tab" data-tab="materials" aria-selected="true">Materials</button>
-      <button class="btn small" role="tab" data-tab="light">Light</button>
-      <button class="btn small" role="tab" data-tab="cameras">Cameras</button>
-      <button class="btn small" role="tab" data-tab="render">Render</button>
-      <button class="btn small" role="tab" data-tab="selected">Selected</button>
-    </nav>
-    <section data-panel="materials">
-      <h2>Materials</h2>
+    <!-- ================= Materials -->
+    <section data-modes="materials">
+      <h2>Material editor</h2>
+      <div class="row"><button class="btn primary slim" id="matAuto" data-tip="Give every part a fitting material: concrete, glass, steel, asphalt, planting...">Auto apply materials</button></div>
+      <div class="row wrap"><button class="btn small quiet" id="matPlain" data-tip="Back to the colours from Navisworks (your own edits stay)">Navisworks colours</button><button class="btn small quiet" id="matSync" data-tip="Read the materials as they are now in the open Navisworks model">Sync from Navisworks</button></div>
+      <p class="hint" id="matNote"></p>
+      <input type="search" id="matFilter" placeholder="Find a material..." aria-label="Find a material">
+      <div id="matList" class="list mat-list"></div>
+    </section>
+    <section data-modes="materials" id="matEdit" hidden>
+      <h2 id="meName">Material</h2>
+      <label>Library material</label><select id="mePreset"></select>
+      <div class="row"><label class="grow">Colour<input type="color" id="meColor" value="#bfbfbf"></label><label class="grow">Opacity <output id="meOpacityOut"></output><input type="range" id="meOpacity" min="0.05" max="1" step="0.05" value="1"></label></div>
+      <label>Texture</label>
+      <div class="row"><select id="meTexture"></select><label class="btn small file" data-tip="Use a picture from this PC as the texture">Picture<input type="file" id="meImage" accept="image/*" hidden></label></div>
+      <label>Texture size (metres) <output id="meTileOut"></output></label><input type="range" id="meTile" min="0.2" max="10" step="0.1" value="2">
+      <label>Roughness <output id="meRoughOut"></output></label><input type="range" id="meRough" min="0" max="1" step="0.01" value="0.8">
+      <label>Metal <output id="meMetalOut"></output></label><input type="range" id="meMetal" min="0" max="1" step="0.01" value="0">
+      <div class="row wrap"><button class="btn small" id="meReset" data-tip="Back to how this material came from the model">Reset</button><button class="btn small quiet" id="meSelect" data-tip="Select everything drawn with this material">Select its elements</button></div>
+    </section>
+    <section data-modes="materials" id="propsBox"><h2>Selected</h2><div id="props"><p class="hint">Click an element in the view or in the model tree.</p></div>
+      <div class="row wrap"><button class="btn small" id="selEditMat" hidden>Edit its material</button></div></section>
+    <section data-modes="materials"><details id="rulesBox"><summary>Rules (advanced)</summary>
       <label class="check"><input type="checkbox" id="autoMat" checked> Automatic materials by component</label>
-      <p class="hint">Roads as asphalt, glazing as glass, slabs and columns as concrete, steel, equipment, planting. Rules below win.</p>
+      <p class="hint">Pick elements by category, name, layer, tree branch... and give them a library material, or hide them. Rules win over everything else.</p>
       <div class="rule-new">
         <div class="row"><select id="ruleField"></select><input type="text" id="ruleText" placeholder="contains... (* for all)"></div>
-        <div class="row"><select id="ruleMat"></select><input type="color" id="ruleColor" title="Colour (optional: leave to use the material's own)" value="#bfbfbf"><label class="check small"><input type="checkbox" id="ruleUseColor"> colour</label></div>
-        <div class="row"><button class="btn small" id="ruleAdd">Add rule</button><button class="btn small quiet" id="ruleFromSel" title="A rule for the selected element's category">From selected</button><button class="btn small quiet" id="hideAdd" title="Hide what this match picks">Hide match</button></div>
+        <div class="row"><select id="ruleMat"></select><input type="color" id="ruleColor" title="Colour (optional)" value="#bfbfbf"><label class="check small"><input type="checkbox" id="ruleUseColor"> colour</label></div>
+        <div class="row"><button class="btn small" id="ruleAdd">Add rule</button><button class="btn small quiet" id="ruleFromSel">From selected</button><button class="btn small quiet" id="hideAdd">Hide match</button></div>
       </div>
       <div id="rules" class="list"></div>
       <div id="hides" class="list"></div>
-    </section>
-    <section data-panel="light" hidden>
-      <h2>Light and environment</h2>
-      <label>Preset</label><div class="presets" id="lightPresets"></div>
-      <label>Exposure <output id="exposureOut"></output></label><input type="range" id="exposure" min="0.3" max="2.5" step="0.05" value="1">
-      <label>Sun strength <output id="sunPowOut"></output></label><input type="range" id="sunPow" min="0" max="2" step="0.05" value="1">
-      <label>Sky haze <output id="hazeOut"></output></label><input type="range" id="haze" min="1" max="20" step="0.5" value="4">
-      <label>Fill light <output id="fillOut"></output></label><input type="range" id="fill" min="0" max="2" step="0.05" value="1">
-      <label class="check"><input type="checkbox" id="bloom"> Glow on bright areas (bloom)</label>
-      <label class="check"><input type="checkbox" id="fog"> Distance haze</label>
-      <label>Ground</label><select id="groundType"><option value="grass">Grass</option><option value="paving">Paving</option><option value="concrete">Concrete</option><option value="asphalt">Asphalt</option><option value="none">None</option></select>
-    </section>
-    <section data-panel="cameras" hidden>
-      <h2>Camera</h2>
+    </details></section>
+    <!-- ================= Photo and Video: light, camera -->
+    <section data-modes="photo video" hidden>
+      <h2>Light and sky</h2>
+      <div class="presets" id="lightPresets"></div>
+      <label>Time of day <output id="timeOut"></output></label><input type="range" id="time" min="5" max="20" step="0.05" value="10.5">
+      <label>Date <output id="dateOut"></output></label><input type="range" id="day" min="1" max="365" step="1" value="172">
+      <details><summary>More light settings</summary>
+        <div class="row"><label class="grow">Latitude<input type="number" id="lat" value="28.6" step="0.1" min="-89" max="89"></label><label class="grow">North (°)<input type="number" id="north" value="0" step="1"></label></div>
+        <label>Exposure <output id="exposureOut"></output></label><input type="range" id="exposure" min="0.3" max="2.5" step="0.05" value="1">
+        <label>Sun strength <output id="sunPowOut"></output></label><input type="range" id="sunPow" min="0" max="2" step="0.05" value="1">
+        <label>Sky haze <output id="hazeOut"></output></label><input type="range" id="haze" min="1" max="20" step="0.5" value="4">
+        <label>Fill light <output id="fillOut"></output></label><input type="range" id="fill" min="0" max="2" step="0.05" value="1">
+        <label class="check"><input type="checkbox" id="bloom"> Glow on bright areas</label>
+        <label class="check"><input type="checkbox" id="fog"> Distance haze</label>
+        <label>Ground</label><select id="groundType"><option value="grass">Grass</option><option value="paving">Paving</option><option value="concrete">Concrete</option><option value="asphalt">Asphalt</option><option value="none">None</option></select>
+      </details>
       <label>Lens <output id="fovOut"></output></label><input type="range" id="fov" min="14" max="100" step="1" value="50">
-      <h2 class="sub">Walkthroughs</h2>
-      <div class="row"><select id="walkSel"></select><button class="btn small" id="walkNew">New</button></div>
-      <div class="row wrap"><button class="btn small" id="keyAdd" title="Add the current view as the next key">Add view</button><button class="btn small quiet" id="walkFromViews">From all views</button><button class="btn small quiet" id="walkOrbit" title="A turn around the point you are looking at">Orbit</button><button class="btn small quiet" id="walkDel">Delete</button></div>
-      <div id="keys" class="list"></div>
-      <div class="row"><button class="btn" id="walkPlay">Play</button><label class="grow">Seconds per key<input type="number" id="keySecs" value="4" min="0.5" step="0.5"></label></div>
     </section>
-    <section data-panel="render" hidden>
-      <h2>Render</h2>
-      <label>Size</label><select id="outSize"><option value="1920x1080">1920 × 1080 (Full HD)</option><option value="2560x1440">2560 × 1440</option><option value="3840x2160">3840 × 2160 (4K)</option><option value="1080x1920">1080 × 1920 (portrait)</option><option value="1280x720">1280 × 720 (draft)</option></select>
+    <!-- ================= Photo -->
+    <section data-modes="photo" hidden>
+      <h2>Photo</h2>
+      <div class="row"><label class="grow">Size<select id="outSize"><option value="1920x1080">1920 × 1080 (Full HD)</option><option value="2560x1440">2560 × 1440</option><option value="3840x2160">3840 × 2160 (4K)</option><option value="1080x1920">1080 × 1920 (portrait)</option><option value="1280x720">1280 × 720 (draft)</option></select></label>
+        <label>Format<select id="imgFormat"><option value="jpg">JPG</option><option value="png">PNG</option></select></label></div>
       <label>Quality (samples per pixel) <output id="samplesOut"></output></label><input type="range" id="samples" min="1" max="32" step="1" value="8">
-      <label>Frames per second</label><select id="fps"><option>24</option><option selected>30</option><option>60</option></select>
-      <div class="row wrap"><button class="btn" id="renderStill">Render still</button><button class="btn" id="renderVideo" title="The selected walkthrough">Render video</button></div>
-      <div class="row wrap"><button class="btn small quiet" id="queueStill">Queue still</button><button class="btn small quiet" id="queueVideo">Queue video</button><button class="btn small" id="queueRun">Render queue</button></div>
-      <div id="queue" class="list"></div>
-      <progress id="progress" max="1" value="0" hidden></progress><button class="btn small quiet" id="cancel" hidden>Cancel</button>
-      <div id="outputs" class="list"></div>
-      <p class="hint" id="ffmpegNote"></p>
-      <h2 class="sub">Scene</h2>
-      <div class="row"><input type="text" id="sceneName" placeholder="Scene name"><button class="btn small" id="sceneSave">Save</button></div>
-      <div id="scenes" class="list"></div>
+      <button class="btn primary" id="renderStill">Render image</button>
+      <button class="btn slim wide" id="renderViews" data-tip="One image of every saved view and Navisworks viewpoint ticked in Views">Render the ticked views</button>
     </section>
-    <section data-panel="selected" hidden id="propsBox"><h2>Selected element</h2><div id="props"><p class="hint">Click an element (in detail) to see its properties.</p></div></section>
+    <!-- ================= Video -->
+    <section data-modes="video" hidden>
+      <h2>Video</h2>
+      <div class="row"><select id="walkSel" aria-label="Video"></select><button class="btn small" id="walkNew" data-tip="A new, empty video">New</button><button class="btn small quiet" id="walkDel" data-tip="Delete this video">Delete</button></div>
+      <div class="row"><label class="grow">Seconds between views<input type="number" id="keySecs" value="4" min="0.5" step="0.5"></label><label class="grow">Frames a second<select id="fps"><option>24</option><option selected>30</option><option>60</option></select></label></div>
+      <div class="row"><label class="grow">Size<select id="vidSize"><option value="1920x1080">1920 × 1080 (Full HD)</option><option value="2560x1440">2560 × 1440</option><option value="3840x2160">3840 × 2160 (4K)</option><option value="1080x1920">1080 × 1920 (portrait)</option><option value="1280x720">1280 × 720 (draft)</option></select></label>
+        <label>Quality<select id="vidQuality"><option value="standard">Standard</option><option value="high" selected>High</option><option value="best">Best</option></select></label></div>
+      <button class="btn primary" id="renderVideo">Render MP4 video</button>
+      <p class="hint" id="vidNote">Add views in the strip under the model: the camera moves smoothly from one to the next.</p>
+    </section>
+    <section data-modes="photo video" hidden>
+      <h2>Results</h2>
+      <progress id="progress" max="1" value="0" hidden></progress><button class="btn small quiet" id="cancel" hidden>Cancel</button>
+      <div id="outputs" class="list"><p class="hint">Rendered images and videos appear here, and are saved on this PC.</p></div>
+      <p class="hint" id="saveNote"></p>
+    </section>
   </aside>
 </main>
 <dialog id="library" class="rs-dialog"><h2>.bimja files on this PC</h2><div id="libList" class="list"></div><p class="hint" id="libRoots"></p>
-  <div class="row end"><button class="btn quiet" id="libClose">Close</button><button class="btn" id="libOpen">Open selected</button></div></dialog>
+  <div class="row end"><button class="btn quiet" id="libClose">Close</button><button class="btn" id="libOpen" data-tip="Close what is open and open the ticked files">Open</button><button class="btn accent" id="libAdd" data-tip="Add the ticked files to what is open">Add to scene</button></div></dialog>
+<dialog id="projects" class="rs-dialog"><h2>Projects on this PC</h2>
+  <div class="row"><input type="text" id="sceneName" placeholder="Project name"><button class="btn accent" id="sceneSave">Save</button></div>
+  <p class="hint">A project keeps which models are open, the materials, light, views and videos. Saved in the projects folder on this PC.</p>
+  <div id="scenes" class="list"></div>
+  <div class="row end"><button class="btn quiet" id="projClose">Close</button></div></dialog>
 <script type="module" src="lib/render-studio.js"></script>
+<script type="module" src="lib/render-tree.js"></script>
 <script type="module" src="lib/render-panels.js"></script>
 </body>
 </html>

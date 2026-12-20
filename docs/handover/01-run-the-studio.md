@@ -23,8 +23,8 @@ Every later start: `node C:\BIMja\bimja-render\bin\bimja-render.mjs studio` (or 
 
 ## Check
 
-- The studio opens with **Open .bimja** and **Library** at the top.
-- **Open .bimja** with `C:\BIMja\bimja-render\studio\samples\pavilion.bimja`: the pavilion appears, the right-hand counter
+- The studio opens with a bar of icon buttons at the top (New, Open, Add model, Library, ...) and Materials / Photo / Video.
+- **Open** with `C:\BIMja\bimja-render\studio\samples\pavilion.bimja`: the pavilion appears, the right-hand counter
   shows `cells 1 of 1 in detail`, and clicking a part shows its properties.
 - In Navisworks, the **Tool add-ins** tab has **BIMja: Export .bimja**.
 
