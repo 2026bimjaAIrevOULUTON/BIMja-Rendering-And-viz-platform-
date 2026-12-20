@@ -32,6 +32,8 @@ jobs:
         with:
           dotnet-version: 8.0.x
       - run: npm install --no-save --no-package-lock
+      - name: vendor/three matches three.js from npm (the copy the zip download uses)
+        run: node scripts/vendor-three.mjs --check
       - run: dotnet run --project navisworks/tests -- "$RUNNER_TEMP/nw"
       - run: BIMJA_REQUIRE_FRAGMENTS=1 BIMJA_CSHARP_GLB="$RUNNER_TEMP/nw/test.glb" node tests/navisworks.mjs
       - run: BIMJA_REQUIRE_FRAGMENTS=1 BIMJA_CSHARP_SIMPLIFY="$RUNNER_TEMP/nw" node tests/simplify.mjs
@@ -63,3 +65,63 @@ jobs:
           ./navisworks/install.ps1 -SkipBuild -PluginsRoot "$env:RUNNER_TEMP/plugins"
           if (-not (Test-Path "$env:RUNNER_TEMP/plugins/BIMja.NavisworksBridge/BIMja.NavisworksBridge.dll")) { throw "not installed" }
           ./navisworks/install.ps1 -Uninstall -PluginsRoot "$env:RUNNER_TEMP/plugins"
+  windows-zip:
+    # The zip-and-run setup (START-HERE.md) on a real Windows runner: GitHub-style zip of the repository with the
+    # "downloaded" mark on every file, INSTALL-NAVISWORKS-ADDIN.cmd compiling the add-in with Microsoft's C# compiler
+    # package (no .NET SDK path) against stand-ins for the Navisworks API into a temporary APPDATA, a second run (safe
+    # to repeat), uninstall, and START-RENDERING-STUDIO.cmd serving the studio and three.js with no npm install.
+    # Navisworks itself is not on the runner, so the add-in is not loaded here.
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - name: Stand-ins for the Navisworks API (compile check only)
+        run: dotnet build navisworks/check/AutodeskStubs.csproj -c Release -o "$env:RUNNER_TEMP\stubs"
+      - name: Make and extract a zip the way "Download ZIP" gives it, marked as downloaded
+        run: |
+          git archive --format=zip --prefix=bimja-render/ -o "$env:RUNNER_TEMP\repo.zip" HEAD
+          Expand-Archive "$env:RUNNER_TEMP\repo.zip" "$env:RUNNER_TEMP\x"
+          $root = "$env:RUNNER_TEMP\x\bimja-render"
+          Get-ChildItem $root -Recurse -File | ForEach-Object { Set-Content -LiteralPath $_.FullName -Stream Zone.Identifier -Value "[ZoneTransfer]`r`nZoneId=3" }
+          if (Test-Path "$root\node_modules") { throw "node_modules should not be in the zip" }
+          if ((Get-Content "$root\START-RENDERING-STUDIO.cmd" -Raw) -notmatch "`r`n") { throw "the .cmd files lost their CRLF line endings" }
+          New-Item -ItemType Directory "$env:RUNNER_TEMP\Navisworks Manage 2026" | Out-Null
+      - name: INSTALL-NAVISWORKS-ADDIN.cmd (C# compiler package from nuget.org, no SDK)
+        shell: cmd
+        run: |
+          cd /d "%RUNNER_TEMP%\x\bimja-render"
+          call INSTALL-NAVISWORKS-ADDIN.cmd -Compiler csc -Yes -NoPause -NavisworksDir "%RUNNER_TEMP%\Navisworks Manage 2026" -PluginsBase "%RUNNER_TEMP%\appdata" -ApiReferences "%RUNNER_TEMP%\stubs\AutodeskNavisworksStubs.dll"
+          if errorlevel 1 exit /b 1
+      - name: Check the installed add-in
+        run: |
+          $dll = "$env:RUNNER_TEMP\appdata\Autodesk Navisworks Manage 2026\Plugins\BIMja.NavisworksBridge\BIMja.NavisworksBridge.dll"
+          if (-not (Test-Path $dll)) { throw "not installed: $dll" }
+          $n = [Reflection.AssemblyName]::GetAssemblyName($dll); Write-Host "$($n.FullName) $($n.ProcessorArchitecture)"
+          if ("$($n.ProcessorArchitecture)" -ne "Amd64") { throw "the add-in must be x64" }
+          if (Get-Item $dll -Stream Zone.Identifier -ErrorAction SilentlyContinue) { throw "the downloaded mark was not removed" }
+          if (Get-Item "$env:RUNNER_TEMP\x\bimja-render\navisworks\src\Core\BimjaWriter.cs" -Stream Zone.Identifier -ErrorAction SilentlyContinue) { throw "source files still marked" }
+      - name: Run it again (cached compiler, replaces the add-in), then uninstall
+        shell: cmd
+        run: |
+          cd /d "%RUNNER_TEMP%\x\bimja-render"
+          call INSTALL-NAVISWORKS-ADDIN.cmd -Compiler csc -NoPause -NavisworksDir "%RUNNER_TEMP%\Navisworks Manage 2026" -PluginsBase "%RUNNER_TEMP%\appdata" -ApiReferences "%RUNNER_TEMP%\stubs\AutodeskNavisworksStubs.dll"
+          if errorlevel 1 exit /b 1
+          call UNINSTALL-NAVISWORKS-ADDIN.cmd -NoPause -PluginsBase "%RUNNER_TEMP%\appdata"
+          if errorlevel 1 exit /b 1
+          if exist "%RUNNER_TEMP%\appdata\Autodesk Navisworks Manage 2026\Plugins\BIMja.NavisworksBridge" exit /b 1
+      - name: START-RENDERING-STUDIO.cmd serves the studio and three.js offline
+        run: |
+          $root = "$env:RUNNER_TEMP\x\bimja-render"
+          $p = Start-Process cmd.exe -ArgumentList "/c `"$root\START-RENDERING-STUDIO.cmd`" 7791 > `"$env:RUNNER_TEMP\studio.log`" 2>&1" -PassThru -WindowStyle Hidden
+          $ok = $false
+          for ($i = 0; $i -lt 60 -and -not $ok; $i++) { Start-Sleep 1; try { $ok = (Invoke-WebRequest http://127.0.0.1:7791/render.html -UseBasicParsing).StatusCode -eq 200 } catch { } }
+          Get-Content "$env:RUNNER_TEMP\studio.log"
+          if (-not $ok) { throw "the studio did not start" }
+          foreach ($u in "vendor/three/build/three.module.js", "vendor/three/build/three.core.js", "vendor/three/examples/jsm/postprocessing/GTAOPass.js", "samples/pavilion.bimja") {
+            $r = Invoke-WebRequest "http://127.0.0.1:7791/$u" -UseBasicParsing -MaximumRedirection 0
+            if ($r.StatusCode -ne 200) { throw "$u gave $($r.StatusCode)" }; Write-Host "200 $u ($($r.RawContentLength) bytes)"
+          }
+          if (-not (Select-String -Path "$env:RUNNER_TEMP\studio.log" -Pattern "render.html#token=" -Quiet)) { throw "no link printed" }
+          Get-Process node -ErrorAction SilentlyContinue | Stop-Process -Force

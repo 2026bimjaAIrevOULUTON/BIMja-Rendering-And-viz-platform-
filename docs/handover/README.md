@@ -1,5 +1,9 @@
 # Handover: run and replicate the BIMja rendering studio with the least assistant work
 
+**Simplest route, no assistant at all:** [START-HERE.md](../../START-HERE.md) at the top of the repository (download the zip,
+double-click the add-in installer, double-click the studio launcher). This folder is for the Git-based setup and for
+copying the studio into another app.
+
 This folder is for setting BIMja's local rendering studio up on a Windows PC, and for copying it into another app (called
 **your host app** here) with an assistant such as GitHub Copilot doing as little as possible. Every step is either a script
 you run, or a short prompt whose job is to copy files and add a few lines, never to write the studio again.

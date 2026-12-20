@@ -8,3 +8,8 @@ navisworks/**/bin/
 navisworks/**/obj/
 projects/
 __pycache__/
+# Built add-in and portable tools that people drop into the extracted zip (see START-HERE.md)
+navisworks/build/
+tools/*/
+tools/*.nupkg
+tools/*.zip

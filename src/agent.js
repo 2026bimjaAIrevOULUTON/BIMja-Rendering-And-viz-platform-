@@ -11,7 +11,7 @@ import { writeState, clearState, setLocalStudio } from "./studio.js"; import { b
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), ".."); const STUDIO = join(ROOT, "studio");
 const PKG = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8"));
 const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".json": "application/json", ".png": "image/png", ".jpg": "image/jpeg", ".mp4": "video/mp4", ".webm": "video/webm", ".svg": "image/svg+xml", ".glb": "model/gltf-binary", ".frag": "application/octet-stream", ".hdr": "application/octet-stream", ".bimja": "application/octet-stream", ".mjs": "text/javascript" };
-const THREE_DIR = join(ROOT, "node_modules", "three"); const THREE_CDN = "https://cdn.jsdelivr.net/npm/three@0.187.0/";
+const THREE_DIRS = [join(ROOT, "node_modules", "three"), join(ROOT, "vendor", "three")]; const THREE_CDN = "https://cdn.jsdelivr.net/npm/three@0.187.0/"; // npm install, else the copy shipped in the zip (scripts/vendor-three.mjs), else the CDN
 const ALLOWED_ORIGINS = [/^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/, /^https:\/\/2026bimjaairevouluton\.github\.io$/i, ...(process.env.BIMJA_RENDER_ORIGINS || "").split(",").filter(Boolean).map((o) => new RegExp(`^${o.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`))];
 
 const PROJECT = /^[\w][\w.-]{0,63}$/;
@@ -57,8 +57,8 @@ export function createAgent({ port = 7788, host = "127.0.0.1", token = process.e
     if (req.method === "OPTIONS") return send(res, 204, "", "text/plain");
     try {
       const p = url.pathname;
-      if (p.startsWith("/vendor/three/")) { // three.js for the rendering studio: from node_modules when installed (works offline), else the same version from the CDN
-        const f = fileUnder(THREE_DIR, decodeURIComponent(p.slice("/vendor/three/".length)));
+      if (p.startsWith("/vendor/three/")) { // three.js for the rendering studio: node_modules, else vendor/three (both offline), else the same version from the CDN
+        const rel = decodeURIComponent(p.slice("/vendor/three/".length)); const f = THREE_DIRS.map((d) => fileUnder(d, rel)).find((c) => c && existsSync(c) && !statSync(c).isDirectory());
         if (f && existsSync(f) && !statSync(f).isDirectory()) { res.writeHead(200, { "Content-Type": TYPES[extname(f)] || "text/javascript", "Cache-Control": "max-age=3600" }); return createReadStream(f).pipe(res); }
         res.writeHead(302, { Location: THREE_CDN + p.slice("/vendor/three/".length) }); return res.end(); }
       if (!p.startsWith("/api/") && p !== "/mcp") { // the studio itself

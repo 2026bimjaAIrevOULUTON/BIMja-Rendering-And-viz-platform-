@@ -10,6 +10,8 @@ A creative studio for BIM models. Open a model, set the sun, frame your shots an
 
 The studio previews everything in realtime in the browser. For final output, the same shots are path-traced with **Blender**, either on your PC or in the cloud.
 
+**On a Windows PC with Navisworks:** see [START-HERE.md](START-HERE.md). Download the zip, double-click `INSTALL-NAVISWORKS-ADDIN.cmd`, export .bimja from Navisworks, double-click `START-RENDERING-STUDIO.cmd`. No Git, no install of npm packages, no AI, no internet.
+
 BIMja Render is one of the BIMja platforms. [BIMja](https://github.com/2026bimjaAIrevOULUTON/BIMja-platform) models, documents and coordinates the asset. BIMja Render turns that model into visual deliverables.
 
 ![The studio with the sample pavilion](docs/studio.png)

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // bimja-render: setup | import <model.ifc|model.usd|model.glb> | gltf inspect | serve | mcp | engines | render <job.json> | estimate <job.json> | shots <scene.json> | cloud <job.json> | navisworks ... | viz ... | tool <name> <json>
 import { readFileSync, writeFileSync } from "node:fs"; import { join } from "node:path";
-const [cmd, arg, ...rest] = process.argv.slice(2); const opt = (k, d) => { const i = rest.indexOf(k); return i >= 0 ? rest[i + 1] : d; };
+const [cmd, arg, ...rest] = process.argv.slice(2); const opt = (k, d) => { const a = [arg, ...rest]; const i = a.indexOf(k); return i >= 0 ? a[i + 1] : d; }; // options may also come straight after the command (studio --port 7799)
 const json = (p) => JSON.parse(readFileSync(p, "utf8")); const out = (o) => console.log(JSON.stringify(o, null, 1));
 const help = `bimja-render — BIMja Render & Viz platform
   serve [--port 7788] [--open]   the web app on this PC: studio, real-time viewer, chat box and MCP at /mcp (prints the link with its token)

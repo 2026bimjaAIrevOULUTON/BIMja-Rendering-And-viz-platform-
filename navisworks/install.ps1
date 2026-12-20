@@ -5,6 +5,10 @@
 #   .\navisworks\install.ps1 -Version 2026            # another version
 #   .\navisworks\install.ps1 -Product Simulate
 #   .\navisworks\install.ps1 -Uninstall
+#   .\navisworks\install.ps1 -SkipBuild -DllPath C:\path\BIMja.NavisworksBridge.dll   # install a DLL built elsewhere
+#
+# From a zip download with no .NET SDK, use INSTALL-NAVISWORKS-ADDIN.cmd at the top of the folder instead: it detects
+# Navisworks, compiles with the C# compiler package when there is no SDK, and then calls this script.
 #
 # It copies BIMja.NavisworksBridge.dll to
 #   %APPDATA%\Autodesk Navisworks <Product> <Version>\Plugins\BIMja.NavisworksBridge\
@@ -16,6 +20,7 @@ param(
     [string]$NavisworksDir,
     [string]$PluginsRoot,
     [switch]$SkipBuild,
+    [string]$DllPath,
     [switch]$Uninstall
 )
 $ErrorActionPreference = "Stop"
@@ -53,8 +58,9 @@ if (-not $SkipBuild) {
     if ($LASTEXITCODE -ne 0) { throw "The build failed (see the messages above)." }
 }
 
-$dll = Join-Path $out "$name.dll"
+$dll = if ($DllPath) { $DllPath } else { Join-Path $out "$name.dll" }
 if (-not (Test-Path $dll)) { throw "Not built yet: $dll" }
+$out = Split-Path $dll -Parent
 New-Item -ItemType Directory -Force -Path $target | Out-Null
 Copy-Item $dll $target -Force
 $pdb = Join-Path $out "$name.pdb"
@@ -65,6 +71,7 @@ if ($env:OS -eq "Windows_NT") { Get-ChildItem $target -File | Unblock-File }
 Write-Host ""
 Write-Host "Installed $name in $target"
 Write-Host "Next:"
-Write-Host "  1. Start Navisworks $Product $Version. Look for 'BIMja: Connect' and 'BIMja: Send / Update scene' on the Tool add-ins tab."
-Write-Host "  2. In this repository run 'npm install' (adds Fragments) and 'npm link', so the add-in finds bimja-render."
-Write-Host "     Or set BIMJA_RENDER_CLI to the full path of bin\bimja-render.mjs, then restart Navisworks."
+Write-Host "  1. Start Navisworks $Product $Version. The buttons are on the Tool add-ins tab. 'BIMja: Export .bimja' works on its own."
+Write-Host "  2. Open the exported .bimja files in the local rendering studio (START-RENDERING-STUDIO.cmd, or: node bin\bimja-render.mjs studio)."
+Write-Host "  Only 'BIMja: Send / Update scene' needs this repository's command line: run 'npm install' and 'npm link' here,"
+Write-Host "  or set BIMJA_RENDER_CLI to the full path of bin\bimja-render.mjs, then restart Navisworks."

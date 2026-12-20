@@ -1,0 +1,27 @@
+{
+  "name": "three",
+  "version": "0.187.0",
+  "note": "Copied by scripts/vendor-three.mjs for the offline rendering studio. Do not edit.",
+  "files": [
+    "build/three.core.js",
+    "build/three.module.js",
+    "examples/jsm/controls/OrbitControls.js",
+    "examples/jsm/math/SimplexNoise.js",
+    "examples/jsm/objects/Sky.js",
+    "examples/jsm/postprocessing/EffectComposer.js",
+    "examples/jsm/postprocessing/GTAOPass.js",
+    "examples/jsm/postprocessing/MaskPass.js",
+    "examples/jsm/postprocessing/OutputPass.js",
+    "examples/jsm/postprocessing/Pass.js",
+    "examples/jsm/postprocessing/RenderPass.js",
+    "examples/jsm/postprocessing/SMAAPass.js",
+    "examples/jsm/postprocessing/ShaderPass.js",
+    "examples/jsm/postprocessing/UnrealBloomPass.js",
+    "examples/jsm/shaders/CopyShader.js",
+    "examples/jsm/shaders/GTAOShader.js",
+    "examples/jsm/shaders/LuminosityHighPassShader.js",
+    "examples/jsm/shaders/OutputShader.js",
+    "examples/jsm/shaders/PoissonDenoiseShader.js",
+    "examples/jsm/shaders/SMAAShader.js"
+  ]
+}
