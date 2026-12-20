@@ -29,6 +29,8 @@ namespace BIMja.NavisworksBridge.Core
         public long PageBytes = 4 << 20;       // prototypes per page, by size
         public long OverviewTriangles = 2000000; // the whole overview, every cell together
         public double QuantizeMaxExtentM = 32; // meshes up to this size store 16-bit positions (within 0.5 mm)
+        public CompressionLevel Compression = CompressionLevel.Optimal; // gzip level of the chunks (Fastest saved little time and made files a third larger)
+        public int Threads = Math.Max(1, Math.Min(8, Environment.ProcessorCount - 1)); // pages compressed at the same time
     }
 
     public sealed class BimjaWriter : ISceneSink, IDisposable
@@ -47,12 +49,14 @@ namespace BIMja.NavisworksBridge.Core
         readonly List<int> _iElement = new List<int>(), _iProto = new List<int>();
         readonly List<float> _iMatrix = new List<float>();
         public long TrianglesPlaced { get; private set; }
+        /// <summary>Where the last Save spent its time, in seconds (not written to the file).</summary>
+        public Dictionary<string, object> SaveSeconds { get; private set; }
 
         public BimjaWriter(string tempFolder, BimjaOptions o = null)
         {
             _o = o ?? new BimjaOptions();
             _tmpPath = Path.Combine(tempFolder, "model.bimja.tmp");
-            _tmp = new FileStream(_tmpPath, FileMode.Create, FileAccess.ReadWrite, FileShare.None, 1 << 20);
+            _tmp = new FileStream(_tmpPath, FileMode.Create, FileAccess.ReadWrite, FileShare.Read, 1 << 20);
             _tw = new BinaryWriter(_tmp);
         }
 
@@ -75,8 +79,10 @@ namespace BIMja.NavisworksBridge.Core
             if (m.Positions == null || m.Indices == null || m.Positions.Length < 9 || m.Indices.Length < 3) throw new ArgumentException($"{m.Name}: empty mesh");
             int vc = m.Positions.Length / 3;
             var p = new Proto { Offset = _tmp.Position, Vertices = vc, Indices = m.Indices.Length, Material = Material(m), Box = Simplifier.Box(m.Positions) };
-            foreach (var v in m.Positions) _tw.Write(v);
-            foreach (var i in m.Indices) { if (i >= vc) throw new ArgumentException($"{m.Name}: index {i} out of range"); _tw.Write(i); }
+            foreach (var i in m.Indices) if (i >= vc) throw new ArgumentException($"{m.Name}: index {i} out of range");
+            var raw = new byte[m.Positions.Length * 4 + m.Indices.Length * 4]; // the same bytes as before, written in one go
+            Buffer.BlockCopy(m.Positions, 0, raw, 0, m.Positions.Length * 4); Buffer.BlockCopy(m.Indices, 0, raw, m.Positions.Length * 4, m.Indices.Length * 4);
+            _tw.Write(raw); _unflushed = true;
             _protos.Add(p);
             return _protos.Count - 1;
         }
@@ -99,11 +105,14 @@ namespace BIMja.NavisworksBridge.Core
             TrianglesPlaced += _protos[mesh].Triangles;
         }
 
+        bool _unflushed; FileStream _back; // reads meshes back for Save: its own handle and no buffer, so a read fetches just that mesh
         (float[] pos, uint[] idx) ReadProto(Proto p)
         {
-            _tw.Flush(); var keep = _tmp.Position; _tmp.Position = p.Offset;
-            var buf = new byte[p.Vertices * 12 + p.Indices * 4]; int got = 0; while (got < buf.Length) { int n = _tmp.Read(buf, got, buf.Length - got); if (n == 0) throw new IOException("temporary mesh file cut short"); got += n; }
-            _tmp.Position = keep;
+            // (reading through the writing stream refilled its 1 MB buffer for every mesh: most of the time of a save)
+            if (_unflushed) { _tw.Flush(); _tmp.Flush(); _unflushed = false; }
+            if (_back == null) _back = new FileStream(_tmpPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, 1, FileOptions.RandomAccess);
+            _back.Position = p.Offset;
+            var buf = new byte[p.Vertices * 12 + p.Indices * 4]; int got = 0; while (got < buf.Length) { int n = _back.Read(buf, got, buf.Length - got); if (n == 0) throw new IOException("temporary mesh file cut short"); got += n; }
             var pos = new float[p.Vertices * 3]; Buffer.BlockCopy(buf, 0, pos, 0, p.Vertices * 12);
             var idx = new uint[p.Indices]; Buffer.BlockCopy(buf, p.Vertices * 12, idx, 0, p.Indices * 4);
             return (pos, idx);
@@ -146,14 +155,21 @@ namespace BIMja.NavisworksBridge.Core
             public Out(string path) { _f = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.None, 1 << 20); }
             public void Put(byte[] b) => _f.Write(b, 0, b.Length);
             public void Pad8() { while (_f.Position % 8 != 0) _f.WriteByte(0); }
-            public void Chunk(string name, byte[] raw)
+            public CompressionLevel Level = CompressionLevel.Optimal;
+            public void Chunk(string name, byte[] raw) => Stored(name, Gzip(raw, Level), raw.Length);
+            /// <summary>A chunk that is compressed already (pages are compressed several at a time, see Save).</summary>
+            public void Stored(string name, byte[] data, long size)
             {
-                Pad8(); long at = _f.Position; byte[] data;
-                using (var ms = new MemoryStream()) { using (var gz = new GZipStream(ms, CompressionLevel.Optimal, true)) gz.Write(raw, 0, raw.Length); data = ms.ToArray(); }
-                Put(data);
-                Chunks.Add(new Dictionary<string, object> { ["name"] = name, ["offset"] = at, ["length"] = (long)data.Length, ["codec"] = "gzip", ["size"] = (long)raw.Length });
+                Pad8(); long at = _f.Position; Put(data);
+                Chunks.Add(new Dictionary<string, object> { ["name"] = name, ["offset"] = at, ["length"] = (long)data.Length, ["codec"] = "gzip", ["size"] = size });
             }
             public void Close() => _f.Dispose();
+        }
+
+        /// <summary>gzip, at the level set by BimjaOptions.Compression.</summary>
+        static byte[] Gzip(byte[] raw, CompressionLevel level)
+        {
+            using (var ms = new MemoryStream()) { using (var gz = new GZipStream(ms, level, true)) gz.Write(raw, 0, raw.Length); return ms.ToArray(); }
         }
 
         static double R3(double v) => Math.Round(v, 3);
@@ -163,6 +179,8 @@ namespace BIMja.NavisworksBridge.Core
         public Dictionary<string, object> Save(string path, Dictionary<string, object> manifest)
         {
             int N = _iElement.Count; if (N == 0) throw new InvalidOperationException("nothing to write: no items were placed");
+            var clock = System.Diagnostics.Stopwatch.StartNew(); double lap = 0; SaveSeconds = new Dictionary<string, object>();
+            void Lap(string what) { double now = clock.Elapsed.TotalSeconds; SaveSeconds[what] = Math.Round(now - lap, 2); lap = now; }
             _tw.Flush();
             var M = _iMatrix.ToArray(); var ibox = new double[N * 6]; var itri = new double[N];
             var model = new[] { double.MaxValue, double.MaxValue, double.MaxValue, double.MinValue, double.MinValue, double.MinValue };
@@ -186,21 +204,37 @@ namespace BIMja.NavisworksBridge.Core
             }
             var pageOf = new int[order.Count]; for (int pi = 0; pi < pages.Count; pi++) for (int k = 0; k < pages[pi].ids.Count; k++) pageOf[pages[pi].first + k] = pi;
 
-            var o = new Out(path);
+            Lap("cells and pages planned");
+            var o = new Out(path) { Level = _o.Compression };
             try
             {
                 var head = new byte[16]; Encoding.ASCII.GetBytes("BIMJA").CopyTo(head, 0); head[6] = 1; o.Put(head);
                 var pageList = new List<object>();
-                for (int pi = 0; pi < pages.Count; pi++)
+                // Pages: the meshes are read back from the temporary file one after another, then several pages at a time are
+                // packed and compressed on other threads, and written in order (the file is the same as when done one by one).
+                int group = Math.Max(1, _o.Threads);
+                for (int p0 = 0; p0 < pages.Count; p0 += group)
                 {
-                    using (var ms = new MemoryStream()) using (var bw = new BinaryWriter(ms))
+                    int n = Math.Min(group, pages.Count - p0); var read = new (float[] pos, uint[] idx)[n][]; var packed = new byte[n][]; var sizes = new long[n];
+                    for (int j = 0; j < n; j++) { var ids = pages[p0 + j].ids; read[j] = new (float[], uint[])[ids.Count]; for (int k = 0; k < ids.Count; k++) read[j][k] = ReadProto(_protos[ids[k]]); }
+                    System.Threading.Tasks.Parallel.For(0, n, new System.Threading.Tasks.ParallelOptions { MaxDegreeOfParallelism = group }, j =>
                     {
-                        bw.Write((uint)pages[pi].ids.Count);
-                        for (int k = 0; k < pages[pi].ids.Count; k++) WriteProto(bw, pages[pi].first + k, _protos[pages[pi].ids[k]]);
-                        bw.Flush(); o.Chunk("page-" + pi, ms.ToArray());
+                        var pg = pages[p0 + j];
+                        using (var ms = new MemoryStream()) using (var bw = new BinaryWriter(ms))
+                        {
+                            bw.Write((uint)pg.ids.Count);
+                            for (int k = 0; k < pg.ids.Count; k++) WriteProto(bw, pg.first + k, _protos[pg.ids[k]], read[j][k].pos, read[j][k].idx);
+                            bw.Flush(); var raw = ms.ToArray(); sizes[j] = raw.Length; packed[j] = Gzip(raw, _o.Compression);
+                        }
+                        read[j] = null;
+                    });
+                    for (int j = 0; j < n; j++)
+                    {
+                        int pi = p0 + j; o.Stored("page-" + pi, packed[j], sizes[j]);
+                        pageList.Add(new Dictionary<string, object> { ["chunk"] = "page-" + pi, ["first"] = pages[pi].first, ["count"] = pages[pi].ids.Count });
                     }
-                    pageList.Add(new Dictionary<string, object> { ["chunk"] = "page-" + pi, ["first"] = pages[pi].first, ["count"] = pages[pi].ids.Count });
                 }
+                Lap("meshes packed and compressed");
                 var cellList = new List<Dictionary<string, object>>(); var cellBoxes = new List<double[]>();
                 for (int ci = 0; ci < cells.Count; ci++)
                 {
@@ -218,11 +252,14 @@ namespace BIMja.NavisworksBridge.Core
                     cellBoxes.Add(b);
                     cellList.Add(new Dictionary<string, object> { ["id"] = ci, ["chunk"] = "cell-" + ci, ["bbox"] = Box6(b), ["instances"] = list.Length, ["triangles"] = (long)tris, ["pages"] = pg.Cast<object>().ToList() });
                 }
+                Lap("placements");
                 var ov = Overview(cells, cellBoxes, cellList, ibox, M, model);
                 o.Chunk("overview", ov.bytes);
+                Lap("overview");
                 var els = new List<object>(); for (int k = 0; k < _elements.Count; k++) { var e = new Dictionary<string, object>(_elements[k]); e["bbox"] = ebox[k] == null ? null : Box6(ebox[k]); els.Add(e); }
                 o.Chunk("elements", new UTF8Encoding(false).GetBytes(Json.Write(els)));
                 o.Chunk("properties", new UTF8Encoding(false).GetBytes(Json.Write(_properties)));
+                Lap("element list and properties");
                 long stored = order.Sum(id => _protos[id].Triangles);
                 var stats = new Dictionary<string, object>
                 {
@@ -248,18 +285,27 @@ namespace BIMja.NavisworksBridge.Core
             finally { o.Close(); }
         }
 
-        void WriteProto(BinaryWriter bw, int id, Proto p)
+        /// <summary>One mesh as a page stores it. Touches nothing shared, so pages are packed on several threads.</summary>
+        void WriteProto(BinaryWriter bw, int id, Proto p, float[] pos, uint[] idx)
         {
-            var (pos, idx) = ReadProto(p); var b = p.Box;
+            var b = p.Box;
             double ext = Math.Max(b[3] - b[0], Math.Max(b[4] - b[1], b[5] - b[2])); bool q = ext <= _o.QuantizeMaxExtentM; bool i16 = p.Vertices <= 65535;
             var st = new double[3]; for (int c = 0; c < 3; c++) { st[c] = (b[c + 3] - b[c]) / 65535; if (st[c] <= 0) st[c] = 1e-9; }
             bw.Write((uint)id); bw.Write((uint)p.Vertices); bw.Write((uint)p.Indices); bw.Write((byte)(q ? 1 : 0)); bw.Write((byte)(i16 ? 1 : 0)); bw.Write((ushort)0);
             for (int c = 0; c < 3; c++) bw.Write(q ? (float)b[c] : 0f); for (int c = 0; c < 3; c++) bw.Write(q ? (float)st[c] : 0f);
-            if (q) { for (int k = 0; k < pos.Length; k++) bw.Write((ushort)Math.Max(0, Math.Min(65535, Math.Round((pos[k] - b[k % 3]) / st[k % 3])))); if ((pos.Length * 2) % 4 != 0) bw.Write((ushort)0); }
-            else foreach (var v in pos) bw.Write(v);
-            if (i16) { foreach (var i in idx) bw.Write((ushort)i); if ((idx.Length * 2) % 4 != 0) bw.Write((ushort)0); }
-            else foreach (var i in idx) bw.Write(i);
+            // whole arrays at a time (the same bytes as writing the numbers one by one)
+            if (q)
+            {
+                var u = new ushort[pos.Length + (pos.Length & 1)]; // padded to four bytes
+                for (int k = 0; k < pos.Length; k++) u[k] = (ushort)Math.Max(0, Math.Min(65535, Math.Round((pos[k] - b[k % 3]) / st[k % 3])));
+                Put(bw, u, u.Length * 2);
+            }
+            else Put(bw, pos, pos.Length * 4);
+            if (i16) { var u = new ushort[idx.Length + (idx.Length & 1)]; for (int k = 0; k < idx.Length; k++) u[k] = (ushort)idx[k]; Put(bw, u, u.Length * 2); }
+            else Put(bw, idx, idx.Length * 4);
         }
+
+        static void Put(BinaryWriter bw, Array numbers, int bytes) { var raw = new byte[bytes]; Buffer.BlockCopy(numbers, 0, raw, 0, bytes); bw.Write(raw); }
 
         static readonly int[] BoxTris = { 0, 2, 1, 1, 2, 3, 4, 5, 6, 5, 7, 6, 0, 1, 4, 1, 5, 4, 2, 6, 3, 3, 6, 7, 0, 4, 2, 2, 4, 6, 1, 3, 5, 3, 7, 5 };
 
@@ -334,7 +380,7 @@ namespace BIMja.NavisworksBridge.Core
 
         public void Dispose()
         {
-            _tw.Dispose();
+            _back?.Dispose(); _tw.Dispose();
             try { File.Delete(_tmpPath); } catch (IOException) { }
         }
     }

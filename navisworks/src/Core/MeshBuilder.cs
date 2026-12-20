@@ -40,6 +40,40 @@ namespace BIMja.NavisworksBridge.Core
             _fragmentOf.Add(_matrices.Count - 1);
         }
 
+        /// <summary>One triangle from nine numbers (three corners): what the quick corner read hands over.</summary>
+        public void Triangle(float[] nine)
+        {
+            if (_matrices.Count == 0) BeginFragment(null);
+            for (int k = 0; k < 9; k++) _local.Add(nine[k]);
+            _fragmentOf.Add(_matrices.Count - 1);
+        }
+
+        /// <summary>Fragments started so far.</summary>
+        public int Fragments => _matrices.Count;
+
+        /// <summary>Forget everything collected (the same builder is then filled again).</summary>
+        public void Clear() { _matrices.Clear(); _local.Clear(); _fragmentOf.Clear(); }
+
+        /// <summary>The local triangles of one fragment (nine numbers each), as collected. Fragments are filled one after another.</summary>
+        public double[] FragmentTriangles(int fragment)
+        {
+            int first = _fragmentOf.IndexOf(fragment); if (first < 0) return new double[0];
+            int last = first; while (last + 1 < _fragmentOf.Count && _fragmentOf[last + 1] == fragment) last++;
+            var o = new double[(last - first + 1) * 9]; _local.CopyTo(first * 9, o, 0, o.Length);
+            return o;
+        }
+
+        /// <summary>A whole fragment at once: its matrix and its local triangles (float[] or double[], nine numbers each).
+        /// This is how a repeated part is placed again without reading it from Navisworks a second time.</summary>
+        public void AddFragment(double[] matrix, Array triangles)
+        {
+            BeginFragment(matrix); int f = _matrices.Count - 1;
+            if (triangles is float[] fl) { _local.Capacity = Math.Max(_local.Capacity, _local.Count + fl.Length); foreach (var v in fl) _local.Add(v); }
+            else if (triangles is double[] d) _local.AddRange(d);
+            else throw new ArgumentException("triangles must be float[] or double[]");
+            for (int t = triangles.Length / 9; t > 0; t--) _fragmentOf.Add(f);
+        }
+
         public static void Apply(double[] m, MatrixConvention c, double x, double y, double z, out double ox, out double oy, out double oz)
         {
             switch (c)

@@ -86,8 +86,18 @@ namespace BIMja.NavisworksBridge.Navisworks
         {
             var files = (List<object>)r["files"]; var warnings = (List<object>)r["warnings"];
             var list = string.Join("\n", files.Cast<Dictionary<string, object>>().Take(12).Select(f => $"  {Path.GetFileName((string)f["file"])}: {f["items"]:N0} items, {f["triangles"]:N0} triangles"));
-            return $"{files.Count} .bimja file(s) in\n{r["dir"]}\n\n{list}" + (files.Count > 12 ? $"\n  and {files.Count - 12} more" : "") +
+            return $"{files.Count} .bimja file(s) in\n{r["dir"]}\n\n{list}" + (files.Count > 12 ? $"\n  and {files.Count - 12} more" : "") + Speed(r) +
                    (warnings.Count > 0 ? "\n\nCheck:\n" + string.Join("\n", warnings.Take(8).Select(w => "  " + w)) : "");
+        }
+
+        /// <summary>How long the export took and where the time went, and how many repeated parts were read only once.</summary>
+        static string Speed(Dictionary<string, object> r)
+        {
+            var text = "";
+            if (r.TryGetValue("timing", out var t) && t is IDictionary<string, object> timing) text += "\n\n" + StageTimes.Line(timing);
+            if (r.TryGetValue("repeated_parts", out var p) && p is IDictionary<string, object> parts && parts.TryGetValue("copies_not_read_again", out var c) && Convert.ToInt64(c) > 0)
+                text += $"\nRepeated parts: {Convert.ToInt64(parts["parts_read_once"]):N0} read once, {Convert.ToInt64(c):N0} copies placed from them.";
+            return text;
         }
 
         static List<string> Files(Dictionary<string, object> r) => ((List<object>)r["files"]).Cast<Dictionary<string, object>>().Select(f => (string)f["file"]).ToList();
@@ -190,7 +200,7 @@ namespace BIMja.NavisworksBridge.Navisworks
             var fresh = Files(r); var same = Unchanged(r); var all = fresh.Concat(same).ToList();
             var studio = ShowInStudio(null, all, "update"); // files already open there are left as they are; changed ones replace the model of the same name
             var head = fresh.Count == 0
-                ? $"Nothing changed in Navisworks since the last send: {same.Count} model file(s) are up to date, nothing was exported."
+                ? $"Nothing changed in Navisworks since the last send: {same.Count} model file(s) are up to date, nothing was exported." + Speed(r)
                 : "Sent " + Summary(r) + (same.Count > 0 ? $"\n\n{same.Count} model file(s) did not change and were not exported again." : "");
             MessageBox.Show(head + "\n\n" + studio + "\nMaterials, light, views and videos set in the studio are kept. A material changed in Navisworks counts as a change and is sent." +
                 (fresh.Count == 0 ? "\n\n(To send everything again anyway, use Export BIMja.)" : ""), Title, MessageBoxButtons.OK, MessageBoxIcon.Information);

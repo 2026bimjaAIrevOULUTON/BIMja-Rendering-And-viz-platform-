@@ -10,5 +10,10 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="..\src\Core\*.cs" />
+    <!-- The add-in's tree walk, geometry read and material finder, run on the stand-in Navisworks types (WalkTests.cs). -->
+    <Compile Include="..\check\AutodeskStubs.cs" />
+    <Compile Include="..\src\Navisworks\TreeWalk.cs" />
+    <Compile Include="..\src\Navisworks\Geometry.cs" />
+    <Compile Include="..\src\Navisworks\MaterialFinder.cs" />
   </ItemGroup>
 </Project>

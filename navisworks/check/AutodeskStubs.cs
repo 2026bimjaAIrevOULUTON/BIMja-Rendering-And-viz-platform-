@@ -1,7 +1,11 @@
 // COMPILE CHECK ONLY. Hand-written stand-ins for the few Autodesk Navisworks API members the add-in uses, so CI (and
-// anyone without Navisworks) can check that navisworks/src compiles. They do nothing and are never shipped or loaded
-// by Navisworks: the real add-in is built against your installed Navisworks DLLs. Member names follow Autodesk's API
-// documentation; if a real build fails where this one passes, the stub is wrong, not Navisworks. MIT licence.
+// anyone without Navisworks) can check that navisworks/src compiles. They are never shipped or loaded by Navisworks:
+// the real add-in is built against your installed Navisworks DLLs. Member names follow Autodesk's API documentation;
+// if a real build fails where this one passes, the stub is wrong, not Navisworks. MIT licence.
+//
+// Most of them do nothing. The selection tree (ModelItem, its properties and box) and the geometry path (ComApiBridge)
+// hold what a test puts in them, and count the calls made (StubCalls), so navisworks/tests can run the add-in's tree
+// walk and geometry read on an invented model and compare them with the way they worked before.
 using System;
 using System.Collections;
 using System.Collections.Generic;
@@ -19,37 +23,53 @@ namespace Autodesk.Navisworks.Api
     }
     public sealed class Point3D { public double X, Y, Z; public Point3D() { } public Point3D(double x, double y, double z) { X = x; Y = y; Z = z; } }
     public sealed class Rotation3D { public double A, B, C, D; public Rotation3D() { } public Rotation3D(double a, double b, double c, double d) { A = a; B = b; C = c; D = d; } }
-    public sealed class BoundingBox3D { public bool IsEmpty => true; public Point3D Min = new Point3D(), Max = new Point3D(); }
+    /// <summary>Calls into the stand-in model, counted for the tests.</summary>
+    public static class StubCalls { public static long Count; }
+    public sealed class BoundingBox3D { public bool IsEmpty { get; set; } = true; public Point3D Min = new Point3D(), Max = new Point3D(); }
     public sealed class Color { public double R, G, B; public Color() { } public Color(double r, double g, double b) { R = r; G = g; B = b; } }
     public sealed class ModelGeometry { public Color ActiveColor = new Color(); public double ActiveTransparency; }
-    public sealed class VariantData { public string ToDisplayString() => ""; public static VariantData FromDisplayString(string s) => new VariantData(); }
+    public sealed class VariantData { public string Text = ""; public string ToDisplayString() => Text; public static VariantData FromDisplayString(string s) => new VariantData { Text = s }; }
     public sealed class DataProperty { public string DisplayName = ""; public VariantData Value; }
     public sealed class PropertyCategory { public string DisplayName = ""; public IEnumerable<DataProperty> Properties = new DataProperty[0]; }
     public sealed class PropertyCategoryCollection : IEnumerable<PropertyCategory>
     {
-        public DataProperty FindPropertyByDisplayName(string category, string property) => null;
-        public IEnumerator<PropertyCategory> GetEnumerator() { yield break; }
+        public List<PropertyCategory> List = new List<PropertyCategory>();
+        public DataProperty FindPropertyByDisplayName(string category, string property)
+        {
+            StubCalls.Count++;
+            foreach (var c in List) if (c.DisplayName == category) foreach (var p in c.Properties) if (p.DisplayName == property) return p;
+            return null;
+        }
+        public IEnumerator<PropertyCategory> GetEnumerator() => List.GetEnumerator();
         IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
     }
     public sealed class ModelItem
     {
-        public string DisplayName = "", ClassDisplayName = "";
-        public Guid InstanceGuid;
-        public bool HasGeometry, IsHidden;
-        public IEnumerable<ModelItem> DescendantsAndSelf => new ModelItem[0];
-        public IEnumerable<ModelItem> AncestorsAndSelf => new ModelItem[0];
-        public IEnumerable<ModelItem> Ancestors => new ModelItem[0];
-        public IEnumerable<ModelItem> Children => new ModelItem[0];
-        public ModelGeometry Geometry = new ModelGeometry();
-        public PropertyCategoryCollection PropertyCategories = new PropertyCategoryCollection();
-        public BoundingBox3D BoundingBox() => new BoundingBox3D();
+        // what a test fills in (the add-in only reads the members below)
+        public string StubName = "", StubClass = ""; public Guid StubGuid; public bool StubGeometry, StubHidden;
+        public ModelItem StubParent; public List<ModelItem> StubChildren = new List<ModelItem>();
+        public ModelGeometry StubModelGeometry = new ModelGeometry(); public PropertyCategoryCollection StubProperties = new PropertyCategoryCollection(); public BoundingBox3D StubBox = new BoundingBox3D();
+
+        public string DisplayName { get { StubCalls.Count++; return StubName; } }
+        public string ClassDisplayName { get { StubCalls.Count++; return StubClass; } }
+        public Guid InstanceGuid { get { StubCalls.Count++; return StubGuid; } }
+        public bool HasGeometry { get { StubCalls.Count++; return StubGeometry; } }
+        public bool IsHidden { get { StubCalls.Count++; return StubHidden; } }
+        public IEnumerable<ModelItem> DescendantsAndSelf { get { StubCalls.Count++; yield return this; foreach (var c in StubChildren) foreach (var d in c.DescendantsAndSelf) yield return d; } }
+        public IEnumerable<ModelItem> AncestorsAndSelf { get { for (var a = this; a != null; a = a.StubParent) { StubCalls.Count++; yield return a; } } }
+        public IEnumerable<ModelItem> Ancestors { get { for (var a = StubParent; a != null; a = a.StubParent) { StubCalls.Count++; yield return a; } } }
+        public IEnumerable<ModelItem> Children { get { StubCalls.Count++; return StubChildren; } }
+        public ModelGeometry Geometry { get { StubCalls.Count++; return StubModelGeometry; } }
+        public PropertyCategoryCollection PropertyCategories { get { StubCalls.Count++; return StubProperties; } }
+        public BoundingBox3D BoundingBox() { StubCalls.Count++; return StubBox; }
     }
     public sealed class ModelItemCollection : IEnumerable<ModelItem>
     {
-        public int Count => 0;
-        public void Add(ModelItem item) { } public void AddRange(IEnumerable<ModelItem> items) { }
+        readonly List<ModelItem> _items = new List<ModelItem>();
+        public int Count => _items.Count;
+        public void Add(ModelItem item) { _items.Add(item); } public void AddRange(IEnumerable<ModelItem> items) { _items.AddRange(items); }
         public BoundingBox3D BoundingBox() => new BoundingBox3D();
-        public IEnumerator<ModelItem> GetEnumerator() { yield break; }
+        public IEnumerator<ModelItem> GetEnumerator() => _items.GetEnumerator();
         IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
     }
     public sealed class Selection { public ModelItemCollection SelectedItems = new ModelItemCollection(); public void SelectAll() { } public void Clear() { } public void CopyFrom(IEnumerable<ModelItem> items) { } }
@@ -64,7 +84,9 @@ namespace Autodesk.Navisworks.Api
     {
         public Selection Selection = new Selection(); public SearchLocations Locations; public SearchConditionCollection SearchConditions = new SearchConditionCollection();
         public bool PruneBelowMatch { get; set; }
-        public ModelItemCollection FindAll(Document doc, bool quick) => new ModelItemCollection();
+        /// <summary>What a test wants every search to find (null: nothing).</summary>
+        public static Func<IEnumerable<ModelItem>> StubFind;
+        public ModelItemCollection FindAll(Document doc, bool quick) { var c = new ModelItemCollection(); if (StubFind != null) c.AddRange(StubFind()); return c; }
     }
     public enum ViewpointProjection { Perspective, Orthographic }
     public sealed class Viewpoint
@@ -192,7 +214,9 @@ namespace Autodesk.Navisworks.Api.ComApi
 {
     public static class ComApiBridge
     {
-        public static Autodesk.Navisworks.Api.Interop.ComApi.InwOaPath ToInwOaPath(Autodesk.Navisworks.Api.ModelItem item) => null;
+        /// <summary>The geometry path a test gives an item (null: none).</summary>
+        public static Func<Autodesk.Navisworks.Api.ModelItem, Autodesk.Navisworks.Api.Interop.ComApi.InwOaPath> StubPath;
+        public static Autodesk.Navisworks.Api.Interop.ComApi.InwOaPath ToInwOaPath(Autodesk.Navisworks.Api.ModelItem item) => StubPath?.Invoke(item);
         public static Autodesk.Navisworks.Api.Interop.ComApi.InwOpState10 State => null;
     }
 }

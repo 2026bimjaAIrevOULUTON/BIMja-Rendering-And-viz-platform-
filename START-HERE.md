@@ -52,6 +52,8 @@ download Microsoft's C# compiler package (Microsoft.Net.Compilers.Toolset, about
    - **Yes**: one .bimja file per loaded model (batches; the studio opens them together).
    - **No**: one .bimja file for everything.
    Files go to a new dated folder under `Documents\BIMja\navisworks-exports` (or a folder you pick).
+   When it is done, the message has a line such as `Time: 48 s (geometry from Navisworks 31 s, properties 9 s, ...)`:
+   that is where the export spent its time. If an export feels slow, send that line along.
 
 5. **Start the studio.** Double-click **`START-RENDERING-STUDIO.cmd`**. It opens the studio in your browser and prints
    the link (`http://127.0.0.1:7788/render.html#token=...`). Keep its window open while you work; close it to stop.
