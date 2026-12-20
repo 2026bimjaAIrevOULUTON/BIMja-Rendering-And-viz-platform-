@@ -20,7 +20,7 @@ static class Program
         Directory.CreateDirectory(dir);
         JsonTests(); MatrixTests(); BuildTests(); var glb = GlbTests(dir); FileTests(dir); ProjectTests(dir); ServerTests(); failures += RenderTests.Run(dir); failures += ViewpointWriteTests.Run(); failures += StudioTests.Run(); failures += SimplifyTests.Run(dir); failures += BimjaTests.Run(dir); failures += TransportTests.Run(); failures += AppTests.Run(dir);
         if (failures > 0) { Console.Error.WriteLine($"{failures} check(s) failed"); return 1; }
-        Console.WriteLine($"navisworks core OK: json, matrices, weld, glb ({new FileInfo(glb).Length} bytes at {glb}), bridge file, project links, converter, local API, render jobs, viewpoint writes, studio requests, simplify (instances, small parts, detail), .bimja writer (cells, pages, overview), transport (request ids, one export at a time, cancel, status while busy), projects (.BIMjaApp), studio link, material list");
+        Console.WriteLine($"navisworks core OK: json, matrices, weld, glb ({new FileInfo(glb).Length} bytes at {glb}), bridge file, project links, converter, local API, render jobs, viewpoint writes, studio requests, simplify (instances, small parts, detail), .bimja writer (cells, pages, overview), transport (request ids, one export at a time, cancel, status while busy), projects (.BIMjaApp), studio link, material list and assignments, export signatures");
         return 0;
     }
 

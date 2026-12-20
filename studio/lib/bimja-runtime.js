@@ -27,7 +27,7 @@ export class BimjaRuntime {
   constructor({ scene, camera, materialFor, onChange = () => {}, budget = 15_000_000, repeat = 8, concurrency = 2 } = {}) {
     Object.assign(this, { scene, camera, materialFor, onChange, budget, repeat, concurrency });
     this.highlight = new Map(); // model -> Uint8Array, 1 for each element drawn highlighted (the selection)
-    this.highlightMaterial = new THREE.MeshBasicMaterial({ color: 0xff6a00, transparent: true, opacity: 0.72, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, fog: false });
+    this.highlightMaterial = new THREE.MeshBasicMaterial({ color: 0xff1a1a, transparent: true, opacity: 0.78, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, fog: false });
     this.root = new THREE.Group(); this.root.name = "bimja"; this.root.rotation.x = -Math.PI / 2; scene.add(this.root);
     this.models = []; this.loading = 0; this.queue = []; this.raw = new ByteCache(256 * 1024 * 1024); this.nextId = 1; this.pending = new Map();
     this.worker = new Worker(new URL("./bimja-worker.js", import.meta.url), { type: "module" });

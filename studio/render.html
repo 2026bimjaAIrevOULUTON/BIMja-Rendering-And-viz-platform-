@@ -94,25 +94,30 @@
     <!-- ================= Materials -->
     <section data-modes="materials">
       <h2>Material editor</h2>
-      <div class="row"><button class="btn primary slim" id="matAuto" data-tip="Give every part a fitting material: concrete, glass, steel, asphalt, planting...">Auto apply materials</button></div>
-      <div class="row wrap"><button class="btn small quiet" id="matPlain" data-tip="Back to the colours from Navisworks (your own edits stay)">Navisworks colours</button><button class="btn small quiet" id="matSync" data-tip="Read the materials as they are now in the open Navisworks model">Sync from Navisworks</button></div>
+      <div class="seg" role="group" aria-label="Which materials are shown"><button class="btn on" id="matAuto" aria-pressed="true" data-tip="Library materials for every part: by its Navisworks material name, by what it is (road, glazing, slab...) and by its tree branch">Automatic materials</button><button class="btn" id="matPlain" aria-pressed="false" data-tip="The colours as they are in Navisworks (your own edits and changes stay)">Navisworks colours</button></div>
+      <div class="row wrap"><button class="btn small" id="matSync" data-tip="Read the materials as they are now in Navisworks: what is selected there, else what was exported. Autodesk materials assigned since the export are drawn here too">Sync from Navisworks</button><button class="btn small" id="matLibrary" data-tip="Every library material as a picture: sitework, concrete, masonry, stone, metal, glass, paint, wood, flooring...">Material library</button></div>
       <p class="hint" id="matNote"></p>
       <input type="search" id="matFilter" placeholder="Find a material..." aria-label="Find a material">
       <div id="matList" class="list mat-list"></div>
     </section>
     <section data-modes="materials" id="matEdit" hidden>
-      <h2 id="meName">Material</h2>
-      <label>Library material</label><select id="mePreset"></select>
+      <div class="me-head"><span class="me-swatch" id="meSwatch"></span><div class="grow"><h2 id="meName">Material</h2><p class="hint" id="meLooks"></p></div></div>
+      <label>Library material</label>
+      <div class="row"><select id="mePreset"></select><button class="btn small accent" id="mePick" data-tip="Choose from pictures of every library material">Library...</button></div>
       <div class="row"><label class="grow">Colour<input type="color" id="meColor" value="#bfbfbf"></label><label class="grow">Opacity <output id="meOpacityOut"></output><input type="range" id="meOpacity" min="0.05" max="1" step="0.05" value="1"></label></div>
       <label>Texture</label>
       <div class="row"><select id="meTexture"></select><label class="btn small file" data-tip="Use a picture from this PC as the texture">Picture<input type="file" id="meImage" accept="image/*" hidden></label></div>
       <label>Texture size (metres) <output id="meTileOut"></output></label><input type="range" id="meTile" min="0.2" max="10" step="0.1" value="2">
       <label>Roughness <output id="meRoughOut"></output></label><input type="range" id="meRough" min="0" max="1" step="0.01" value="0.8">
       <label>Metal <output id="meMetalOut"></output></label><input type="range" id="meMetal" min="0" max="1" step="0.01" value="0">
+      <label>Clear coat (wet, polished, lacquered) <output id="meCoatOut"></output></label><input type="range" id="meCoat" min="0" max="1" step="0.01" value="0">
       <div class="row wrap"><button class="btn small" id="meReset" data-tip="Back to how this material came from the model">Reset</button><button class="btn small quiet" id="meSelect" data-tip="Select everything drawn with this material">Select its elements</button></div>
+      <details id="meNav" hidden><summary>As it is in Navisworks</summary><dl class="props" id="meNavRows"></dl></details>
     </section>
-    <section data-modes="materials" id="propsBox"><h2>Selected</h2><div id="props"><p class="hint">Click an element in the view or in the model tree.</p></div>
-      <div class="row wrap"><button class="btn small" id="selEditMat" hidden>Edit its material</button></div></section>
+    <section data-modes="materials" id="propsBox"><h2>Selected</h2>
+      <div class="row wrap sel-actions"><button class="btn small accent" id="selChange" disabled data-tip="Pick a library material for what is selected: this part or branch only, or every part with its material">Change material</button><button class="btn small" id="selEditMat" disabled data-tip="Open the material it is drawn with in the editor: colour, texture, roughness, metal, clear coat">Edit material</button><button class="btn small quiet" id="selReset" hidden data-tip="Take your material change off this selection">Undo change</button></div>
+      <p class="hint" id="selMat">Select a part in the view or a branch in the model tree, then change or edit its material.</p>
+      <div id="props"><p class="hint">Click an element in the view or in the model tree.</p></div></section>
     <section data-modes="materials"><details id="rulesBox"><summary>Rules (advanced)</summary>
       <label class="check"><input type="checkbox" id="autoMat" checked> Automatic materials by component</label>
       <p class="hint">Pick elements by category, name, layer, tree branch... and give them a library material, or hide them. Rules win over everything else.</p>
@@ -171,6 +176,12 @@
 </main>
 <dialog id="library" class="rs-dialog"><h2>.bimja files on this PC</h2><div id="libList" class="list"></div><p class="hint" id="libRoots"></p>
   <div class="row end"><button class="btn quiet" id="libClose">Close</button><button class="btn" id="libOpen" data-tip="Close what is open and open the ticked files">Open</button><button class="btn accent" id="libAdd" data-tip="Add the ticked files to what is open">Add to scene</button></div></dialog>
+<dialog id="matPick" class="rs-dialog mat-pick"><h2 id="mpTitle">Material library</h2><p class="hint" id="mpFor"></p>
+  <div class="row wrap" id="mpScopeRow" hidden><label class="check"><input type="radio" name="mpScope" value="selection" checked> <span id="mpScopeSel">Only the selection</span></label><label class="check"><input type="radio" name="mpScope" value="material"> <span id="mpScopeMat">Every part with this material</span></label></div>
+  <input type="search" id="mpFind" placeholder="Find a material: oak, wet asphalt, tinted glass, carpet..." aria-label="Find a library material">
+  <div class="chips" id="mpGroups"></div>
+  <div class="mp-grid" id="mpGrid"></div>
+  <div class="row end"><button class="btn quiet" id="mpClose">Close</button></div></dialog>
 <dialog id="projects" class="rs-dialog"><h2>Projects on this PC</h2>
   <div class="row"><input type="text" id="sceneName" placeholder="Project name"><button class="btn accent" id="sceneSave">Save</button></div>
   <p class="hint">A project keeps which models are open, the materials, light, views and videos. Saved in the projects folder on this PC.</p>

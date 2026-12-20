@@ -230,8 +230,8 @@ The Navisworks add-in in [`navisworks/`](navisworks/) adds a **BIMja** tab with 
 The buttons:
 
 - **Connect** opens the local rendering studio and links Navisworks to it (Materials > Sync from Navisworks in the studio).
-- **Export BIMja** writes the selection or the whole model as `.bimja` files, whole or one per loaded model.
-- **Send / Update** exports again and updates the open studio page; studio edits are kept.
+- **Export BIMja** writes the selection or the whole model as `.bimja` files, whole or one per model file (each NWC, also inside an NWD).
+- **Send / Update** sends only the model files that are new or changed since the last send (what the studio has, plus the selection) and updates the open studio page; studio edits are kept.
 - **Project** saves and opens a `.BIMjaApp` file: the Navisworks file, the export and the studio setup together. Its *Link agent folder* button links the model to a viz project folder and copies the agent setup.
 
 For agents, `navisworks_send_scene` sends the selected items to a viz project. BIMja Render turns them into a scene, IFC and That Open Company **Fragments** for fast web viewing. Sending again updates the geometry and keeps all viz edits.

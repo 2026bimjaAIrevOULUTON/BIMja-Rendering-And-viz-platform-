@@ -188,13 +188,14 @@ export const frameHooks = [];
 export const selection = { model: null, element: null, elements: null, label: "" };
 /**
  * Select elements of a model: highlighted in the view, shown in the Selected box, and announced to the tree and the material
- * editor (event bimja:selected: { model, element, elements, record, label, from }). from: "view" | "tree" | "material".
+ * editor (event bimja:selected: { model, element, elements, record, label, from, material, branch }). from: "view" | "tree" | "material".
+ * material: the name of the material it is drawn with, when known. branch: the tree branch that was selected ("" = the whole model).
  */
-export async function select(model, elements, { label = "", from = "view", material = null } = {}) {
+export async function select(model, elements, { label = "", from = "view", material = null, branch = null } = {}) {
   runtime.clearHighlight(); const list = [...elements]; if (!model || !list.length) { clearSelection(); return; }
   Object.assign(selection, { model, element: list[0], elements: list, label }); runtime.setHighlight(model, list);
   const els = await runtime.elements(model); const el = els[list[0]] || {}; let html; if (selection.model !== model || selection.elements !== list) return; // another selection was made meanwhile
-  document.dispatchEvent(new CustomEvent("bimja:selected", { detail: { model, element: list[0], elements: list, record: el, label, from, material } }));
+  document.dispatchEvent(new CustomEvent("bimja:selected", { detail: { model, element: list[0], elements: list, record: el, label, from, material, branch } }));
   const row = (k, v) => (v == null || v === "" || (Array.isArray(v) && !v.length) ? "" : `<dt>${esc(k)}</dt><dd>${esc(Array.isArray(v) ? v.join(" / ") : v)}</dd>`);
   if (list.length > 1) html = `<dl class="props">${row("Selected", `${list.length.toLocaleString()} elements`)}${row("Branch", label)}${row("Model", modelName(model))}</dl>`;
   else { html = `<dl class="props">${row("Name", el.name)}${row("Class", el.class)}${row("Category", el.category)}${row("Type", el.type)}${row("Layer", el.layer)}${row("Material", el.material)}${row("Source", el.source)}${row("Tree", Array.isArray(el.path) ? [...el.path].reverse() : el.path)}${row("Id", el.id)}${row("Model", modelName(model))}</dl>`;

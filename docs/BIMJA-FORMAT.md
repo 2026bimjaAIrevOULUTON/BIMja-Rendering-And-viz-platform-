@@ -61,6 +61,7 @@ A reader reads the header, then the trailer, then the manifest, then only the ch
   "bbox": [minX, minY, minZ, maxX, maxY, maxZ],
   "stats": { "elements": 0, "instances": 0, "prototypes": 0, "triangles_placed": 0, "triangles_stored": 0, "cells": 0, "pages": 0, "overview_triangles": 0, "overview_grid_m": 0 },
   "materials": [ { "name": "Concrete", "color": "#a0a0a0", "opacity": 1, "roughness": 0.8, "metalness": 0 } ],
+  "material_info": { "Asphalt - Wet": { "Category": "...", "...": "what Navisworks says about an Autodesk material (optional, add-in 0.3.1 and later)" } },
   "viewpoints": [ { "name": "Aisle", "path": ["Walkthrough"], "position": [x, y, z], "target": [x, y, z], "fov_v_deg": 55 } ],
   "pages": [ { "chunk": "page-0", "first": 0, "count": 40 } ],
   "cells": [ { "id": 0, "chunk": "cell-0", "bbox": [...], "instances": 120, "triangles": 980000, "pages": [0], "overview": { "vertices": 0, "triangles": 0 } } ],
@@ -140,7 +141,7 @@ is the Navisworks material name when the item has one; extra keys allowed:
 
 ## Batches and federation
 
-Export **whole** for one file, or in **batches**: one file per loaded model (each NWC, NWD or DWG under the Navisworks root), or
+Export **whole** for one file, or in **batches**: one file per model file (each loaded NWC, NWD or DWG; when a loaded file holds other files, as a federated NWD does, each file inside it), or
 per N items. Every batch of one export has the same `batch.set`, its own `index` of `count`, and the same `origin_offset_m`, so
 the studio opens them together in place. Files from different exports also federate: the studio moves each model by the
 difference between its `origin_offset_m` and the first model's.

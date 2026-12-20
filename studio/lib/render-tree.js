@@ -24,7 +24,7 @@ function nodeRow(model, node, depth) {
   node.dom = { row, kids, depth, model, open: false, shown: 0 };
   row.querySelector(".caret").onclick = (e) => { e.stopPropagation(); node.dom.open ? closeNode(node) : openNode(node); };
   row.ondblclick = () => (node.dom.open ? closeNode(node) : openNode(node));
-  row.onclick = () => { mark(row, { model, node }); select(model, elementsUnder(node), { label: node.key || modelName(model), from: "tree" }); };
+  row.onclick = () => { mark(row, { model, node }); select(model, elementsUnder(node), { label: node.key || modelName(model), from: "tree", branch: node.key }); };
   return wrap;
 }
 function leafRow(model, e, depth) {
@@ -59,7 +59,7 @@ $("treeSearch").oninput = () => { clearTimeout(finding); finding = setTimeout(as
   const text = $("treeSearch").value.trim(); if (!text) { listTree(); return; } const box = $("tree"); const frag = document.createDocumentFragment(); let n = 0;
   for (const m of runtime.models) { const t = await treeOf(m); for (const hit of searchTree(t.root, t.elements, text, 200 - n)) { n++;
       const name = hit.element != null ? t.elements[hit.element].name : hit.node.name; const row = el("div", `trow found${hit.element != null ? " leaf" : ""}`, `<span class="caret">${hit.element != null ? "·" : "▸"}</span><span class="grow" title="${esc(hit.node.key)}">${esc(name)}<small> ${esc(hit.node.key)}</small></span>`);
-      row.onclick = () => { if (hit.element != null) { mark(row, { model: m, element: hit.element }); select(m, [hit.element], { from: "tree" }); } else { mark(row, { model: m, node: hit.node }); select(m, elementsUnder(hit.node), { label: hit.node.key, from: "tree" }); } }; frag.append(row); } }
+      row.onclick = () => { if (hit.element != null) { mark(row, { model: m, element: hit.element }); select(m, [hit.element], { from: "tree" }); } else { mark(row, { model: m, node: hit.node }); select(m, elementsUnder(hit.node), { label: hit.node.key, from: "tree", branch: hit.node.key }); } }; frag.append(row); } }
   box.textContent = ""; if (!n) box.innerHTML = "<p class='hint'>Nothing in the tree has that name.</p>"; else box.append(frag); current = null;
 }, 250); };
 

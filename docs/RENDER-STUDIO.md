@@ -34,10 +34,11 @@ Models exported with different origin offsets are moved by the difference of the
 The add-in's buttons on the **BIMja** tab talk to the studio page that is open (this PC only, same token as the page):
 
 - **Connect** opens the studio, starting it from the installed BIMja folder when it is not running.
-- **Export BIMja** ends with *Show them in the rendering studio now?*; **Send / Update** exports again with the same
-  choices and shows the result without asking. In both cases the new files are added, and an open model with the same
-  batch name (the same loaded Navisworks file) from an earlier export is removed, so a model is updated in place.
-  Materials, rules, light, views and videos stay.
+- **Export BIMja** ends with *Show them in the rendering studio now?*; **Send / Update** looks again at what was
+  sent from this model before, plus what is selected now, exports only the model files that are new or changed (an item
+  added, removed or moved, a colour, a material, a refreshed source file) and shows the result without asking. In both cases
+  the new files are added, and an open model with the same batch name (the same Navisworks model file) from an earlier
+  export is removed, so a model is updated in place. Materials, rules, light, views and videos stay.
 - **Project** saves and opens `.BIMjaApp` files (see [Projects](#projects)).
 
 Behind this: `POST /api/render-studio/live` (`open`, `add`, `update`, `save`; the export folders named in the call are
@@ -89,26 +90,54 @@ names.
 
 ## Materials (workspace)
 
-The **material editor** lists the library materials in use and every material of the open models (the Navisworks material
-names when the export has them, else one entry per colour).
+The **material editor** lists every material of the open models (the Navisworks material names when the export has
+them, named ones first, else one entry per colour), the materials assigned in Navisworks since the export, and the library
+materials in use. Each has a small picture of how it is drawn.
 
-- **Auto apply materials**: gives every part a fitting library material, by its Navisworks material name first and then by
-  what it is (`studio/lib/material-rules.js`, the same rules the Blender renders use): roads asphalt, glazing and curtain
-  walls glass, mullions aluminium, roofs and cladding metal, ducts galvanised, pipes painted, plant and racks equipment,
-  steel framing, columns and slabs concrete, walls white render, planting grass, furniture timber. On by default.
-- **Navisworks colours**: back to the colours the model came with. Your own edits and rules stay.
-- **Click a material** to edit it: a library material to use instead, colour, opacity, a texture (concrete, plaster, brick,
-  timber, stone, granite, paving, grass, or a **Picture** from this PC), the texture's size in metres, roughness and metal.
-  The view changes as you drag. **Reset** takes the edit away. **Select its elements** selects what is drawn with it.
-- A material of the model that you edited is drawn as edited: automatic materials leave it alone.
-- Click an element, then **Edit its material**, to open the material it is drawn with.
+- **Automatic materials / Navisworks colours** (the two-part switch at the top; automatic is on by default). With
+  **Automatic materials**:
+  - a material of the model whose name says what it is keeps its Navisworks name and gets the library's look: "Asphalt - Wet"
+    looks like wet asphalt, "Glass - Clear" like clear glass, "Steel - Galvanized" like galvanised steel. A paint, a plastic,
+    a tile or a carpet keeps the model's colour and gets the finish (`lookForName` in `studio/lib/material-rules.js`);
+  - a part with a plain colour gets a library material by what it is: its category, name, class and layer, then the branches
+    of the model tree above it, nearest first ("Roads", "Kerbs", "Curtain wall"; the names of the model files are not used):
+    roads asphalt, glazing glass, mullions aluminium, roofs and cladding metal, ducts galvanised, pipes painted, plant and
+    racks equipment, steel framing, columns and slabs concrete, walls white render, planting grass, furniture timber.
+
+  The line under the switch says what it did: how many parts have a library material and from where, and how many keep their
+  Navisworks colour because nothing says what they are. **Navisworks colours** shows the colours the model came with; your
+  own edits and changes stay.
+- **Material library**: every library material as a picture, in groups (sitework, concrete, masonry, stone, metal, roofing
+  and cladding, glass, paint, plastic, wood, flooring, liquid, equipment and services), with a search. About 150 materials,
+  physically based: colour, roughness, metal, a clear coat (wet asphalt, polished stone and concrete, gloss and car paint,
+  glazed tiles), a soft sheen (carpet, fabric) and textures drawn on this PC (asphalt, gravel, sand, cobbles, brick and
+  block bonds, slate, planks, tiles, panels, brushed metal, rust, standing seams, corrugated sheet, roof tiles, fabric...).
+  Nothing is downloaded.
+- **Selected** (below the editor): click a part in the view or a branch in the model tree (the selection is drawn red), then
+  - **Change material** opens the library and gives what you picked to *only this part or branch*, or, your choice in the
+    dialog, to *every part drawn with its material*. **Undo change** takes it off again;
+  - **Edit material: <name>** opens the material it is drawn with in the editor.
+- **Click a material** in the list to edit it: a library material to use instead (**Library...** shows the pictures), colour,
+  opacity, a texture (or a **Picture** from this PC), the texture's size in metres, roughness, metal and clear coat. The
+  view changes as you drag. **Reset** takes the edit away. **Select its elements** selects what is drawn with it. *As it is
+  in Navisworks* lists what Navisworks says about an Autodesk material, when the export or the last sync has it.
+- A material of the model that you edited is drawn as edited. An edit of a library material ("concrete") also reaches the
+  model materials that look like it and have no edit of their own.
 - **Sync from Navisworks**: reads the materials as they are now in the open Navisworks model (through the add-in; Navisworks
-  has to be running with that model open, press **Connect** on its BIMja tab once). A material whose colour or transparency
-  changed in Navisworks since the export takes the new one; materials that did not change are left alone, and so are your
-  edits. The message says how many changed. It also holds for parts that stream in later, and a model exported after
-  the sync keeps its own colours (it is newer). With **Auto apply materials** on, parts that have an automatic material
-  keep it: press **Navisworks colours** to see the model's own. When Navisworks is not reachable it says so and changes
-  nothing.
+  has to be running with that model open, press **Connect** on its BIMja tab once). Navisworks reads what is selected
+  there, else what was exported to the studio in this Navisworks session, else the whole model; select the part you changed
+  to make it quick on a large model. Two things come across:
+  - an Autodesk material assigned to a branch or an item since the export (Autodesk Rendering > assign to selection): the
+    parts under it are drawn here with that material, under its Navisworks name, with the library's look when the name
+    says what it is, else with the colour Navisworks has for it. They are listed under *Assigned in Navisworks since the
+    export* and saved with the project;
+  - a material whose colour or transparency changed in Navisworks since the export takes the new one.
+
+  A material taken off a branch in Navisworks is taken off here too when the sync read that branch. With **Navisworks
+  colours** an assigned material is drawn in the colour Navisworks has for it. Materials that did not change are left
+  alone, and so are your edits and your own material changes (they win). The message
+  says what was read and what changed. A model exported after the sync keeps what its file says (it is newer). When
+  Navisworks is not reachable, or stopped reading early, it says so.
 - **Rules (advanced)**: pick elements by Navisworks material, category, class, layer, name, source file, batch, tree branch
   or element id ("contains", `*` for all) and give them a library material, optionally with your own colour, or hide them.
   Later rules win; rules win over everything else.

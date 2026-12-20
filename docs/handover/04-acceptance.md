@@ -20,7 +20,7 @@ $env:BIMJA_CHROME = "C:\Program Files\Google\Chrome\Application\chrome.exe"; nod
 | Check | Pass when |
 |---|---|
 | Export whole | One .bimja; the add-in's summary lists items and triangles; anything left out is named |
-| Export batches (Yes) | One file per loaded model, numbered; together they open in place, aligned |
+| Export batches (Yes) | One file per model file (each NWC, also inside an NWD), numbered; together they open in place, aligned |
 | First view | The whole model is on screen from the overview within seconds of opening |
 | Moving | No empty areas and no flicker: far parts show the overview, near parts fill in |
 | Detail | The counter shows cells in detail rising as you approach; nothing stays "loading" |
