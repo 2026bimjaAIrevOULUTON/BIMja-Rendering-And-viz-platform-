@@ -79,3 +79,5 @@ assert.equal(out.count, 8); assert.equal(out.elements.length, 2);
 assert.throws(() => execFileSync(process.execPath, ["bin/bimja-render.mjs", "tool", "viz_set_path", JSON.stringify({ project, name: "x", keys: ["nope", "Corner"] })], { stdio: "pipe" }), /no viewpoint nope/);
 
 console.log(`viz OK: selectors, project create + 2 updates (edits kept), ${Object.keys(v.viewpoints).length} viewpoints, path ${path.duration} s, section box cut ${stats.cut} elements, view state, ${Object.keys(jobs.jobs).length} jobs, shell tool call`);
+// glTF/GLB in the studio view (needs three from npm install; skips itself without it). Run from here so npm test and CI cover it.
+await import("./glb-view.mjs");
