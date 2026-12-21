@@ -1,5 +1,8 @@
 /* The rendering studio (render.html): a viewport between two panels, like the desktop visualisation tools people know. */
-body.rs { display: grid; grid-template-rows: auto 1fr; height: 100vh; overflow: hidden; }
+/* One column that is never wider than the window: without minmax(0, 1fr) a long title (many models open) widened the whole
+   page, pushed the right panel off screen and stretched the picture. */
+body.rs { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto 1fr; height: 100vh; overflow: hidden; }
+body.rs > header, body.rs > main { min-width: 0; }
 .rs-main { display: grid; grid-template-columns: 300px 1fr 320px; min-height: 0; }
 .rs-left, .rs-right { background: var(--panel); overflow-y: auto; }
 .rs-left { border-right: 1px solid var(--line); } .rs-right { border-left: 1px solid var(--line); }
@@ -19,6 +22,10 @@ body.rs { display: grid; grid-template-rows: auto 1fr; height: 100vh; overflow: 
 .rs label.grow { display: block; }
 .props { font-size: 12.5px; } .props dt { color: var(--muted); margin-top: 6px; } .props dd { margin: 0 0 0 8px; word-break: break-word; }
 .props details { margin-top: 6px; } .props summary { cursor: pointer; color: var(--text); }
+/* several parts selected: their names, one a line */
+.picked { list-style: none; margin: 6px 0 0; padding: 0; font-size: 12.5px; max-height: 190px; overflow-y: auto; border: 1px solid var(--line); border-radius: var(--r-s); }
+.picked li { display: flex; gap: 8px; justify-content: space-between; padding: 3px 8px; box-shadow: inset 3px 0 0 var(--sun); } .picked li + li { border-top: 1px solid var(--line); }
+.picked span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .picked small { color: var(--muted); flex: none; max-width: 55%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rs-dialog { background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: var(--r-m); width: min(720px, 92vw); max-height: 80vh; }
 .rs-dialog::backdrop { background: rgba(0, 0, 0, .45); }
 .rs-dialog .list { max-height: 50vh; overflow-y: auto; }
@@ -49,6 +56,7 @@ progress { width: 100%; margin-top: 8px; accent-color: var(--sun); }
 
 /* ---- the compact toolbar: icon buttons, each with its full name on hover */
 .rs-top { gap: 12px; padding: 6px 12px; }
+.rs-top .project { min-width: 0; } .rs-top .modes, .rs-top .brand { flex: none; }
 .toolbar { display: flex; align-items: center; gap: 2px; }
 .tool { position: relative; display: inline-grid; place-items: center; width: 34px; height: 32px; padding: 0; margin: 0; color: var(--text); background: transparent; border: 1px solid transparent; border-radius: var(--r-s); cursor: pointer; }
 .tool svg, .modes svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; pointer-events: none; }
@@ -85,7 +93,7 @@ progress { width: 100%; margin-top: 8px; accent-color: var(--sun); }
 
 /* ---- the model tree */
 .tree { max-height: 46vh; overflow: auto; background: var(--bg); border: 1px solid var(--line); border-radius: var(--r-s); font-size: 12.5px; padding: 3px 0; }
-.trow { display: flex; align-items: center; gap: 3px; padding: 2px 6px 2px 4px; cursor: pointer; white-space: nowrap; }
+.trow { display: flex; align-items: center; gap: 3px; padding: 2px 6px 2px 4px; cursor: pointer; white-space: nowrap; user-select: none; } /* a Shift-click selects rows, not their text */
 .trow:hover { background: var(--raise); } .trow.on { background: #4a3a1c; box-shadow: inset 3px 0 0 var(--sun); }
 .trow .caret { width: 14px; flex: none; text-align: center; color: var(--muted); }
 .trow small { color: var(--muted); } .trow.leaf .grow { color: #cdd4dd; } .trow.tmore .grow { color: var(--sky); }

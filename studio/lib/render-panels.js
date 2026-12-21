@@ -1,7 +1,7 @@
 // The rendering studio's workspaces (render.html): the material editor, Photo (JPG and PNG images) and Video (MP4), with
 // light, camera, results and projects. Works on whatever render-studio.js has open. No AI: every action is a control here.
 import * as THREE from "three";
-import { runtime, state, renderer, camera, composer, sun, sky, materialHooks, frameHooks, selection, select, setSun, aim, currentView, listViews, allViews, tickedViews, fitShadow, prepareFinal, resize, dirty, shadowDirty, api, agentInfo, controls, openSources, librarySource, modelName, info, esc, setGround, setDisplay, restyle, aimSun, holdRefine, shadowsOn } from "./render-studio.js";
+import { runtime, state, renderer, camera, composer, sun, sky, materialHooks, frameHooks, selection, select, selectItems, setSun, aim, currentView, listViews, allViews, tickedViews, fitShadow, prepareFinal, resize, dirty, shadowDirty, api, agentInfo, controls, openSources, librarySource, modelName, info, esc, setGround, setDisplay, restyle, aimSun, holdRefine, shadowsOn } from "./render-studio.js";
 import { softFor, pixelShift } from "./display-styles.js";
 import { LIBRARY, LIBRARY_BASE, libraryId, libraryMaterial, resolveModel, RULE_FIELDS, TEXTURES, setEdits, refreshMaterial, appearanceOf, baseOf, setSynced, syncApplies, setNamedLooks, fileBase, lookOf, swatchOf, editFor } from "./render-materials.js";
 import { fileMaterialName, navLookup } from "./material-resolve.js";
@@ -118,10 +118,11 @@ $("meReset").onclick = () => changeMaterial({}, { replace: true });
 $("meImage").onchange = run(async (e) => { const f = e.target.files[0]; e.target.value = ""; if (!f || !editing) return; const bmp = await createImageBitmap(f); const k = Math.min(1, 1024 / Math.max(bmp.width, bmp.height));
   const c = document.createElement("canvas"); c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k); c.getContext("2d").drawImage(bmp, 0, 0, c.width, c.height);
   changeMaterial({ image: c.toDataURL("image/jpeg", 0.85), texture: "image", color: "#ffffff", tile: state.materials.edits[editing]?.tile || 2 }); });
-$("meSelect").onclick = run(async () => { if (!editing) return;
-  for (const m of runtime.models) { const els = await runtime.elements(m); const r = resolved.get(m); const list = [];
+$("meSelect").onclick = run(async () => { if (!editing) return; const items = []; let n = 0; // in every open model
+  for (const m of runtime.models) { const els = await runtime.elements(m); const list = [];
     for (let e = 0; e < els.length; e++) { const el = els[e]; if (!el) continue; if (drawnWith(m, e, el) === editing) list.push(e); }
-    if (list.length) { await select(m, list, { label: `Material: ${editing}`, from: "material", material: editing }); info(`${list.length.toLocaleString()} elements use ${editing}${runtime.models.length > 1 ? ` in ${modelName(m)}` : ""}.`); return; } }
+    if (list.length) { items.push({ model: m, elements: list, label: `Material: ${editing}`, from: "material", material: editing }); n += list.length; } }
+  if (items.length) { await selectItems(items, { from: "material" }); info(`${n.toLocaleString()} elements use ${editing}${items.length > 1 ? ` in ${items.length} models` : runtime.models.length > 1 ? ` in ${modelName(items[0].model)}` : ""}.`); return; }
   info("This export does not say which elements use that colour. Export again with the current add-in to get material names."); });
 $("matAuto").onclick = run(async () => { state.materials.auto = true; $("autoMat").checked = true; await applyMaterials(); info(countsText()); });
 $("matPlain").onclick = run(async () => { state.materials.auto = false; $("autoMat").checked = false; await applyMaterials(); info("Showing the colours from Navisworks. Your own edits and changes are kept."); });
@@ -201,37 +202,45 @@ function drawnWith(model, e, rec) {
   if (r && r.auto[e] >= 0) return idName(r.auto[e]); return typeof rec?.material === "string" && rec.material ? rec.material : null;
 }
 const modelKey = (m) => m.manifest.batch?.name || m.name;
-/** The selection as a material rule's match: one element by its id (or its place in the tree), a tree branch, a whole model; null when it is neither. */
-function selectionMatch(d) {
+/** A selected part as a material rule's match: one element by its id (or its place in the tree), a tree branch, a whole model; null when it is neither. */
+function itemMatch(d) {
   if (!d?.model || !d.elements?.length || d.from === "material") return null; const model = modelKey(d.model);
   if (d.elements.length === 1) { const r = d.record || {}; if (r.id != null && r.id !== "") return { field: "id", text: String(r.id), model }; const k = treeKey(r); return k ? { field: "tree", text: k, item: String(r.name ?? ""), model } : null; }
   if (d.branch != null) return d.branch ? { field: "tree", text: d.branch, model } : { field: "all", text: "*", model };
   return null;
 }
+/** The selected parts (one, or several after Ctrl-click or Shift-click). */
+const partsOf = (d) => (d?.items?.length ? d.items : d?.elements?.length ? [d] : []);
+/** The whole selection as matches, one per part; null when some part cannot be matched (then only its material as a whole can change). */
+function selectionMatches(d) { const out = []; for (const it of partsOf(d)) { const m = itemMatch(it); if (!m) return null; if (!out.some((x) => sameMatch(x, m))) out.push(m); } return out.length ? out : null; }
 const sameMatch = (a, b) => a.field === b.field && a.text === b.text && (a.model || "") === (b.model || "") && (a.item ?? null) === (b.item ?? null);
+const countOf = (d) => { const parts = partsOf(d); return parts.length === 1 ? parts[0].elements.length : parts.reduce((n, it) => n + it.elements.length, 0); };
 function showSelected() {
-  const d = lastSelected; const has = !!d?.elements?.length; selectedMaterial = null;
-  if (has) { const r = resolved.get(d.model); const ruled = d.elements.length === 1 && r && r.material[d.element] >= 0 ? idName(r.material[d.element]) : null; // a change of yours or an assignment from Navisworks; else the material the click hit; else what the file says
-    selectedMaterial = d.from === "material" ? d.material : d.elements.length === 1 ? ruled || d.under || drawnWith(d.model, d.element, d.record) || null : null; }
-  const match = has ? selectionMatch(d) : null; const mine = match ? state.materials.rules.findLast?.((r) => sameMatch(r, match)) : null;
-  $("selChange").disabled = !has; $("selEditMat").disabled = !selectedMaterial; $("selEditMat").textContent = selectedMaterial ? `Edit material: ${selectedMaterial}` : "Edit material"; $("selReset").hidden = !mine;
-  $("selMat").textContent = !has ? "Select a part in the view or a branch in the model tree, then change or edit its material." : mine ? `You gave this ${d.elements.length === 1 ? "part" : "branch"} the material ${mine.material}.` : selectedMaterial ? `Drawn with ${selectedMaterial}.` : d.elements.length > 1 ? `${d.elements.length.toLocaleString()} parts selected: Change material gives them all one material.` : "";
+  const d = lastSelected; const parts = partsOf(d), has = parts.length > 0, one = parts.length === 1 ? parts[0] : null, single = !!one && one.elements.length === 1; selectedMaterial = null;
+  if (single) { const r = resolved.get(one.model); const ruled = r && r.material[one.element] >= 0 ? idName(r.material[one.element]) : null; // a change of yours or an assignment from Navisworks; else the material the click hit; else what the file says
+    selectedMaterial = d.from === "material" ? d.material : ruled || d.under || drawnWith(one.model, one.element, one.record) || null; }
+  else if (has && d.from === "material") selectedMaterial = d.material;
+  const matches = has ? selectionMatches(d) : null; const rules = matches ? matches.map((m) => state.materials.rules.findLast?.((r) => sameMatch(r, m))) : []; const mine = rules.length && rules.every(Boolean) && rules.every((r) => r.material === rules[0].material) ? rules[0] : null;
+  $("selChange").disabled = !has; $("selEditMat").disabled = !selectedMaterial; $("selEditMat").textContent = selectedMaterial ? `Edit material: ${selectedMaterial}` : "Edit material"; $("selReset").hidden = !rules.some(Boolean);
+  const these = parts.length > 1 ? `these ${parts.length.toLocaleString()} parts` : single ? "this part" : "this branch";
+  $("selMat").textContent = !has ? "Select a part in the view or a branch in the model tree, then change or edit its material. Ctrl-click selects several." : mine ? `You gave ${these} the material ${mine.material}.` : selectedMaterial ? `Drawn with ${selectedMaterial}.` : parts.length > 1 ? `${parts.length.toLocaleString()} parts selected (${countOf(d).toLocaleString()} elements): Change material gives them all one material.` : one.elements.length > 1 ? `${one.elements.length.toLocaleString()} parts selected: Change material gives them all one material.` : "";
 }
 document.addEventListener("bimja:selected", (e) => { const d = (lastSelected = e.detail);
-  if (d?.elements?.length === 1) { const r = resolved.get(d.model); d.under = r && r.material[d.element] >= 0 && idName(r.material[d.element]) === d.material ? null : d.material; } // the material under a change of yours is not what the click hit
+  if (d?.elements?.length === 1 && partsOf(d).length === 1) { const r = resolved.get(d.model); d.under = r && r.material[d.element] >= 0 && idName(r.material[d.element]) === d.material ? null : d.material; } // the material under a change of yours is not what the click hit
   showSelected(); });
-/** Change material: pick from the library for what is selected. */
+/** Change material: pick from the library for what is selected (one part, or every selected part at once). */
 async function changeSelected() {
-  const d = lastSelected; if (!d?.elements?.length) { info("Select a part in the view or a branch in the model tree first."); return; } setWorkspace("materials");
-  const match = selectionMatch(d); const mat = selectedMaterial; const count = d.elements.length; const what = count === 1 ? `Only this part (${d.record?.name || "the selected element"})` : `Only these ${count.toLocaleString()} parts${d.branch ? ` (${d.branch.split(" / ").pop()})` : ""}`;
-  const p = await pickMaterial({ title: "Change material", hint: match ? "" : `Every part drawn with ${mat} gets the look you pick.`, scope: match && mat ? { selection: what, material: `Every part drawn with ${mat}` } : null }); if (!p) return;
-  if (!match || p.scope === "material") { if (!mat) { info("This selection has no single material to change. Select one part, or a branch in the model tree."); return; } editing = mat; changeMaterial({ preset: p.name }, { replace: true }); info(`${mat} now looks like ${p.name}, on every part drawn with it.`); return; }
-  const M = state.materials; M.rules = M.rules.filter((r) => !sameMatch(r, match)); M.rules.push({ ...match, material: p.name }); listRules(); await applyMaterials();
-  info(`${count === 1 ? "This part" : `${count.toLocaleString()} parts`} now ${count === 1 ? "has" : "have"} the material ${p.name}. Press Edit material to fine-tune it, or Undo change to go back.`);
+  const d = lastSelected; const parts = partsOf(d); if (!parts.length) { info("Select a part in the view or a branch in the model tree first."); return; } setWorkspace("materials");
+  const matches = selectionMatches(d); const mat = selectedMaterial; const count = countOf(d), one = parts.length === 1 ? parts[0] : null;
+  const what = !one ? `Only these ${parts.length.toLocaleString()} selected parts` : count === 1 ? `Only this part (${one.record?.name || "the selected element"})` : `Only these ${count.toLocaleString()} parts${one.branch ? ` (${one.branch.split(" / ").pop()})` : ""}`;
+  const p = await pickMaterial({ title: "Change material", hint: matches ? (one ? "" : `One material for the ${parts.length.toLocaleString()} selected parts (${count.toLocaleString()} elements).`) : `Every part drawn with ${mat} gets the look you pick.`, scope: matches && mat && one ? { selection: what, material: `Every part drawn with ${mat}` } : null }); if (!p) return;
+  if (!matches || p.scope === "material") { if (!mat) { info("This selection has no single material to change. Select parts in the view, or branches in the model tree."); return; } editing = mat; changeMaterial({ preset: p.name }, { replace: true }); info(`${mat} now looks like ${p.name}, on every part drawn with it.`); return; }
+  const M = state.materials; M.rules = M.rules.filter((r) => !matches.some((m) => sameMatch(r, m))); for (const m of matches) M.rules.push({ ...m, material: p.name }); listRules(); await applyMaterials();
+  info(`${count === 1 ? "This part" : !one ? `The ${parts.length.toLocaleString()} selected parts (${count.toLocaleString()} elements)` : `${count.toLocaleString()} parts`} now ${count === 1 ? "has" : "have"} the material ${p.name}. Press Edit material to fine-tune it, or Undo change to go back.`);
 }
 $("selChange").onclick = run(changeSelected);
 $("selEditMat").onclick = () => { if (selectedMaterial) { setWorkspace("materials"); editMaterial(selectedMaterial); $("matEdit").scrollIntoView({ block: "nearest" }); } };
-$("selReset").onclick = run(async () => { const match = selectionMatch(lastSelected); if (!match) return; const M = state.materials; M.rules = M.rules.filter((r) => !sameMatch(r, match)); listRules(); await applyMaterials(); info("The material change on this selection was removed."); });
+$("selReset").onclick = run(async () => { const matches = selectionMatches(lastSelected); if (!matches) return; const M = state.materials; M.rules = M.rules.filter((r) => !matches.some((m) => sameMatch(r, m))); listRules(); await applyMaterials(); info("The material change on this selection was removed."); });
 
 // ---- rules (advanced): pick elements by a field, give them a library material or hide them
 function listRules() {

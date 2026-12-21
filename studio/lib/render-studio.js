@@ -20,6 +20,7 @@ import { fileMaterial, forgetFileMaterials, eachMaterial } from "./render-materi
 import { EdgePass, Accumulator, createStyleMaterials } from "./render-modes.js";
 import { STYLES, STYLE_ORDER, TONES, AMBIENT, normalizeDisplay, outlineOn, refineSamples, pixelShift, sunDisc } from "./display-styles.js";
 import { fileMaterialName } from "./material-resolve.js";
+import { toggleItem, elementsByModel, selectionSummary } from "./model-tree.js";
 
 const $ = (id) => document.getElementById(id); export const info = (t) => { $("info").textContent = t || ""; };
 export const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
@@ -53,7 +54,8 @@ export const sun = new THREE.DirectionalLight(0xfff1de, 3); sun.castShadow = tru
 sun.shadow.autoUpdate = false; // the shadow map is drawn again only when the sun, the model or the area in view changes, not every frame
 export const hemi = new THREE.HemisphereLight(0xcfe3ff, 0x6b6450, 0.55); scene.add(hemi);
 const pmrem = new THREE.PMREMGenerator(renderer); let envRT = null;
-export const controls = new OrbitControls(camera, canvas); controls.enableDamping = true; controls.dampingFactor = 0.08;
+export const controls = new OrbitControls(camera, canvas); controls.enableDamping = true; controls.dampingFactor = 0.08; controls.zoomToCursor = true; // the wheel zooms towards the pointer, not towards the middle of the picture
+controls.mouseButtons = { LEFT: THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.PAN, RIGHT: THREE.MOUSE.PAN }; // the middle button (wheel pressed) pans, as in Navisworks and Revit
 export const ground = new THREE.Mesh(new THREE.CircleGeometry(1, 96), new THREE.MeshStandardMaterial({ color: 0x6f7a5c, roughness: 1 })); ground.rotation.x = -Math.PI / 2; ground.receiveShadow = true; ground.name = "ground"; scene.add(ground);
 export const composer = new EffectComposer(renderer);
 const scenePass = new RenderPass(scene, camera); composer.addPass(scenePass);
@@ -181,24 +183,43 @@ const sameFile = (a, b) => a.name === b.name && a.size === b.size;
 export async function openSources(sources, { replace = true } = {}) {
   if (replace) newScene({ quiet: true });
   const fresh = sources.filter((s) => !runtime.models.some((m) => sameFile(m.source, s))); const skipped = sources.length - fresh.length; const had = runtime.models.length;
+  const before = had ? state.modelBox.clone() : null;
   const t0 = performance.now(); info(`Opening ${fresh.length} file${fresh.length === 1 ? "" : "s"}...`);
   holdRefine(true); try { for (const s of fresh) { try { await runtime.add(s); } catch (e) { info(`${s.name}: ${e.message}`); listModels(); throw e; } } } finally { holdRefine(false); } // the PC opens the files first; the picture sharpens afterwards
-  state.modelBox = runtime.box(); if (!had) frameAll(); else { fitDepth(); runtime.plan(true); } placeGround(); setSun(); listModels(); listViews(); setTitle();
+  state.modelBox = runtime.box();
+  if (!had || reachesOutside(before, state.modelBox)) frameAll(); else { fitDepth(); runtime.plan(true); } // models added outside what was open: show all of it; inside it: the view stays
+  placeGround(); setSun(); listModels(); listViews(); setTitle();
   info(`${had ? "Added" : "Opened"} ${fresh.length} model${fresh.length === 1 ? "" : "s"} in ${((performance.now() - t0) / 1000).toFixed(1)} s${skipped ? ` (${skipped} already open)` : ""}: the whole model is on screen; detail fills in where you look.`);
   document.dispatchEvent(new CustomEvent("bimja:opened", { detail: { added: had > 0 } }));
 }
 /** Close every model. */
 export function newScene({ quiet = false } = {}) { clearSelection(); runtime.clear(); fileMats.clear(); forgetFileMaterials(); listModels(); listViews(); setTitle(); if (!quiet) { info("New scene."); document.dispatchEvent(new CustomEvent("bimja:closed")); } dirty(); }
+/**
+ * Models exported with different origin offsets are lined up on the first one open. When that one is removed, the others
+ * all move by the same step: the camera and the point it turns around move with them, so the picture stays where it was.
+ * model: one that stays; stood: where it was before.
+ */
+function followShift(model, stood) {
+  if (!model || !stood || !runtime.models.includes(model)) return; const d = model.group.position.clone().sub(stood); if (d.lengthSq() < 1e-8) return;
+  const t = new THREE.Vector3(d.x, d.z, -d.y); camera.position.add(t); controls.target.add(t);
+}
+/** Do added models reach well outside what was there (more than a tenth of its size on some side)? Then the whole scene is framed again. */
+function reachesOutside(before, now) { if (!before || before.isEmpty()) return true; const m = before.getSize(new THREE.Vector3()).length() * 0.1; return now.min.x < before.min.x - m || now.min.y < before.min.y - m || now.min.z < before.min.z - m || now.max.x > before.max.x + m || now.max.y > before.max.y + m || now.max.z > before.max.z + m; }
 /** Take one model out of the scene. */
-export function removeModel(model) { if (selection.model === model) clearSelection(); runtime.remove(model); for (const k of [...fileMats.keys()]) if (k.startsWith(`${model.id}:`)) fileMats.delete(k);
+export function removeModel(model) { if (selection.items.some((it) => it.model === model)) clearSelection(); const stays = runtime.models.find((m) => m !== model), stood = stays?.group.position.clone(); runtime.remove(model); followShift(stays, stood); for (const k of [...fileMats.keys()]) if (k.startsWith(`${model.id}:`)) fileMats.delete(k);
   if (runtime.models.length) { state.modelBox = runtime.box(); placeGround(); fitShadow(true); } listModels(); listViews(); setTitle(); info(`Removed ${modelName(model)}.`); document.dispatchEvent(new CustomEvent("bimja:opened", { detail: { added: true, removed: true } })); }
 export const modelName = (m) => m.manifest.batch?.name || m.manifest.document?.title || m.name.replace(/\.bimja$/i, "");
-function setTitle() { const n = runtime.models.length; $("title").textContent = !n ? "No model open" : n === 1 ? runtime.models[0].manifest.document?.title || modelName(runtime.models[0]) : `${n} models: ${runtime.models.map(modelName).join(", ")}`; $("title").title = $("title").textContent; }
+function setTitle() { const n = runtime.models.length, names = runtime.models.map(modelName); // many models: the bar names the first two, the tooltip all of them
+  $("title").textContent = !n ? "No model open" : n === 1 ? runtime.models[0].manifest.document?.title || names[0] : n <= 3 ? `${n} models: ${names.join(", ")}` : `${n} models: ${names.slice(0, 2).join(", ")} and ${n - 2} more`;
+  $("title").title = n > 1 ? `${n} models: ${names.join(", ")}` : $("title").textContent; }
 function placeGround() { const b = state.modelBox, c = b.getCenter(new THREE.Vector3()), r = Math.max(200, b.getSize(new THREE.Vector3()).length() * 4); ground.scale.setScalar(r); ground.position.set(c.x, b.min.y - 0.03, c.z); state.groundZ = b.min.y; }
 export function frameAll() { frameBox(state.modelBox); }
-/** Look at a box from above and to the side. */
-export function frameBox(b) { const c = b.getCenter(new THREE.Vector3()), r = Math.max(b.getSize(new THREE.Vector3()).length() / 2, 1.5);
-  if (mode !== "orbit") setMode("orbit"); controls.target.copy(c); camera.position.copy(c).add(new THREE.Vector3(r * 0.9, r * 0.6, r * 0.9)); fitDepth(); fitShadow(true); runtime.plan(true); dirty(); }
+/** Look at a box from above and to the side, from as near as shows all of it in the view (whatever the shape of the window). */
+export function frameBox(b) { const c = b.getCenter(new THREE.Vector3()), half = b.getSize(new THREE.Vector3()).multiplyScalar(0.5);
+  if (mode !== "orbit") setMode("orbit"); const look = new THREE.Vector3(-0.9, -0.6, -0.9).normalize(), right = new THREE.Vector3().crossVectors(look, new THREE.Vector3(0, 1, 0)).normalize(), up = new THREE.Vector3().crossVectors(right, look);
+  const tanV = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)), tanH = tanV * camera.aspect, v = new THREE.Vector3(); let dist = 0; // the distance at which the farthest-out corner is just inside the picture
+  for (let k = 0; k < 8; k++) { v.set(k & 1 ? half.x : -half.x, k & 2 ? half.y : -half.y, k & 4 ? half.z : -half.z); dist = Math.max(dist, Math.max(Math.abs(v.dot(right)) / tanH, Math.abs(v.dot(up)) / tanV) - v.dot(look)); }
+  controls.target.copy(c); camera.position.copy(c).addScaledVector(look, -Math.max(dist * 1.12, 2.5)); camera.lookAt(c); fitDepth(); fitShadow(true); runtime.plan(true); dirty(); }
 /** Point the camera: { position, target, fov } in the model frame (metres, z up). */
 export function aim(v) { camera.position.copy(toThree(v.position)); controls.target.copy(toThree(v.target)); camera.lookAt(controls.target); camera.fov = v.fov || 50; camera.updateProjectionMatrix(); fitDepth(); fitShadow(); runtime.plan(true); dirty(); }
 export function currentView() { const dir = camera.getWorldDirection(new THREE.Vector3()); return { position: fromThree(camera.position), target: fromThree(mode === "orbit" ? controls.target : camera.position.clone().addScaledVector(dir, 10)), fov: camera.fov }; }
@@ -238,9 +259,44 @@ export function setMode(m) { mode = m; controls.enabled = m === "orbit"; const e
   if (m === "walk") camera.position.y = Math.max(camera.position.y, state.groundZ + 1.65);
   if (m === "orbit") controls.target.copy(camera.position).addScaledVector(camera.getWorldDirection(new THREE.Vector3()), 10);
   for (const b of document.querySelectorAll("[data-nav]")) b.setAttribute("aria-pressed", String(b.dataset.nav === m)); dirty(); }
-canvas.addEventListener("pointerdown", (e) => { down = [e.clientX, e.clientY]; if (mode === "orbit") return; dragging = true; last = [e.clientX, e.clientY]; canvas.setPointerCapture(e.pointerId); });
-canvas.addEventListener("pointermove", (e) => { if (!dragging) return; yaw -= (e.clientX - last[0]) * 0.0035; pitch = THREE.MathUtils.clamp(pitch - (e.clientY - last[1]) * 0.0035, -1.45, 1.45); last = [e.clientX, e.clientY]; camera.quaternion.setFromEuler(new THREE.Euler(pitch, yaw, 0, "YXZ")); dirty(); });
-canvas.addEventListener("pointerup", (e) => { dragging = false; if (down && e.button === 0 && Math.hypot(e.clientX - down[0], e.clientY - down[1]) < 4) pickAt(e); down = null; });
+// Orbit turns the model around the point that was grabbed (what is under the pointer when the drag starts), as Navisworks
+// does, not around a point that may lie far behind the model: on a large site that is the difference between turning a
+// building in place and the whole site swinging out of the picture. The wheel zooms towards what is under the pointer and
+// a pan keeps the grabbed point under the pointer, at any distance. Mouse and pen; touch stays with the orbit controls.
+const turn = { on: false, pivot: new THREE.Vector3(), last: null }; const UP = new THREE.Vector3(0, 1, 0), _q = new THREE.Quaternion(), _o = new THREE.Vector3(), _r = new THREE.Vector3(), _hit = new THREE.Vector3();
+/**
+ * The point of the model under a screen point: on a part in detail; else, inside the model's box, on the ground or half way
+ * through the box (parts drawn in overview only); else null (sky, or ground away from the model).
+ */
+export function pointUnder(clientX, clientY) {
+  if (!runtime.models.length) return null; const r = canvas.getBoundingClientRect(); const ray = new THREE.Raycaster(); ray.setFromCamera(new THREE.Vector2(((clientX - r.left) / r.width) * 2 - 1, -((clientY - r.top) / r.height) * 2 + 1), camera);
+  const hit = runtime.pick(ray, { quick: true }); if (hit) return hit.point.clone(); // quick: a drag or a turn of the wheel never waits for a long search through a heavy model
+  const b = state.modelBox, o = ray.ray.origin, d = ray.ray.direction, inside = b.containsPoint(o); if (!inside && !ray.ray.intersectBox(b, _hit)) return null;
+  const enter = inside ? 0 : _hit.distanceTo(o), ground = d.y < -1e-6 ? (b.min.y - o.y) / d.y : Infinity; // where the ray comes into the box, and where it meets the ground under the model
+  _o.copy(o).addScaledVector(d, enter + b.getSize(_r).length() * 4); const leave = new THREE.Ray(_o, d.clone().negate()).intersectBox(b, _hit) ? _hit.distanceTo(o) : enter;
+  const t = ground >= enter - 1e-3 && ground <= leave + 1e-3 ? ground : (enter + leave) / 2; return t > 0.2 ? o.clone().addScaledVector(d, t) : null;
+}
+/**
+ * Put the point the view turns around straight ahead of the camera, as far away as p: the picture stays, and zoom and pan get
+ * the pace of what is under the pointer. For a pan the depth of p counts (p then follows the pointer); for the wheel the
+ * distance to p (the zoom then ends at p, never short of it or through it).
+ */
+function seatTarget(p, alongRay = false) { const dir = camera.getWorldDirection(_r), far = alongRay ? camera.position.distanceTo(p) : _o.subVectors(p, camera.position).dot(dir); if (far > 0.2) controls.target.copy(camera.position).addScaledVector(dir, far); }
+function turnAbout(dx, dy) {
+  const k = (2 * Math.PI) / canvas.clientHeight; const about = (axis, angle) => { _q.setFromAxisAngle(axis, angle); for (const v of [camera.position, controls.target]) v.sub(turn.pivot).applyQuaternion(_q).add(turn.pivot); };
+  about(UP, -dx * k); _o.subVectors(camera.position, controls.target); const polar = _o.angleTo(UP), want = THREE.MathUtils.clamp(polar - dy * k, 0.02, Math.PI - 0.02); // never over the top
+  _r.crossVectors(UP, _o).normalize(); if (_r.lengthSq() > 0.5) about(_r, want - polar); camera.lookAt(controls.target); dirty();
+}
+canvas.addEventListener("pointerdown", (e) => { down = [e.clientX, e.clientY];
+  if (mode === "orbit" && e.pointerType !== "touch") { const p = pointUnder(e.clientX, e.clientY); if (p) { seatTarget(p);
+    if (e.button === 0 && !e.ctrlKey && !e.metaKey && !e.shiftKey) { turn.on = true; turn.pivot.copy(p); turn.last = [e.clientX, e.clientY]; controls.enableRotate = false; } } }
+  if (mode === "orbit") return; dragging = true; last = [e.clientX, e.clientY]; canvas.setPointerCapture(e.pointerId); });
+let wheelAt = null; // the wheel: the point under the pointer is looked up again only when the pointer has moved or a moment has passed
+view.addEventListener("wheel", (e) => { if (mode !== "orbit") return; const now = performance.now(); if (wheelAt && now - wheelAt.t < 300 && Math.hypot(e.clientX - wheelAt.x, e.clientY - wheelAt.y) < 6) return;
+  wheelAt = { x: e.clientX, y: e.clientY, t: now }; const p = pointUnder(e.clientX, e.clientY); if (p) seatTarget(p, true); }, { capture: true, passive: true });
+canvas.addEventListener("pointermove", (e) => { if (turn.on) { turnAbout(e.clientX - turn.last[0], e.clientY - turn.last[1]); turn.last = [e.clientX, e.clientY]; return; } if (!dragging) return; yaw -= (e.clientX - last[0]) * 0.0035; pitch = THREE.MathUtils.clamp(pitch - (e.clientY - last[1]) * 0.0035, -1.45, 1.45); last = [e.clientX, e.clientY]; camera.quaternion.setFromEuler(new THREE.Euler(pitch, yaw, 0, "YXZ")); dirty(); });
+const endTurn = () => { if (turn.on) { turn.on = false; controls.enableRotate = true; } }; canvas.addEventListener("pointercancel", endTurn); addEventListener("blur", endTurn);
+canvas.addEventListener("pointerup", (e) => { endTurn(); dragging = false; if (down && e.button === 0 && Math.hypot(e.clientX - down[0], e.clientY - down[1]) < 4) pickAt(e); down = null; });
 function stepMove(dt) {
   if (mode === "orbit" || !keys.size) return false; const size = state.modelBox.getSize(new THREE.Vector3()).length();
   const speed = (mode === "walk" ? 1.6 : Math.max(4, size / 15)) * (keys.has("ShiftLeft") || keys.has("ShiftRight") ? 4 : 1);
@@ -251,32 +307,45 @@ function stepMove(dt) {
 /** Hook for camera animation (the Video strip): called each frame with the time; returns true while it moves the camera. */
 export const frameHooks = [];
 
-// ---------------------------------------------------------------- picking and the selection (one element, or a branch of the tree)
-export const selection = { model: null, element: null, elements: null, label: "" };
+// ---------------------------------------------------------------- picking and the selection (one part or several: elements, branches of the tree, whole models)
+// selection.items: every selected part, each { model, element, elements, label, branch, material, record }. model, element,
+// elements and label are those of the part selected last (all there is when one part is selected).
+export const selection = { model: null, element: null, elements: null, label: "", items: [] };
 /**
  * Select elements of a model: highlighted in the view, shown in the Selected box, and announced to the tree and the material
- * editor (event bimja:selected: { model, element, elements, record, label, from, material, branch }). from: "view" | "tree" | "material".
+ * editor (event bimja:selected: { model, element, elements, record, label, from, material, branch, items }). from: "view" | "tree" | "material".
  * material: the name of the material it is drawn with, when known. branch: the tree branch that was selected ("" = the whole model).
+ * add: true adds this part to what is selected, or takes it out when it is selected already (Ctrl-click).
  */
-export async function select(model, elements, { label = "", from = "view", material = null, branch = null } = {}) {
-  runtime.clearHighlight(); const list = [...elements]; if (!model || !list.length) { clearSelection(); return; }
-  Object.assign(selection, { model, element: list[0], elements: list, label }); runtime.setHighlight(model, list);
-  const els = await runtime.elements(model); const el = els[list[0]] || {}; let html; if (selection.model !== model || selection.elements !== list) return; // another selection was made meanwhile
-  document.dispatchEvent(new CustomEvent("bimja:selected", { detail: { model, element: list[0], elements: list, record: el, label, from, material, branch } }));
-  const row = (k, v) => (v == null || v === "" || (Array.isArray(v) && !v.length) ? "" : `<dt>${esc(k)}</dt><dd>${esc(Array.isArray(v) ? v.join(" / ") : v)}</dd>`);
-  if (list.length > 1) html = `<dl class="props">${row("Selected", `${list.length.toLocaleString()} elements`)}${row("Branch", label)}${row("Model", modelName(model))}</dl>`;
-  else { html = `<dl class="props">${row("Name", el.name)}${row("Class", el.class)}${row("Category", el.category)}${row("Type", el.type)}${row("Layer", el.layer)}${row("Material", el.material)}${row("Source", el.source)}${row("Tree", Array.isArray(el.path) ? [...el.path].reverse() : el.path)}${row("Id", el.id)}${row("Model", modelName(model))}</dl>`;
-    $("props").innerHTML = html; const props = (await runtime.properties(model))[list[0]]; if (selection.elements !== list) return;
+export async function select(model, elements, { label = "", from = "view", material = null, branch = null, add = false } = {}) {
+  const list = [...elements]; if (!model || !list.length) { if (!add) clearSelection(); return; }
+  const item = { model, element: list[0], elements: list, label, branch, material, from }; await selectItems(add ? toggleItem(selection.items, item) : [item], { from });
+}
+/** Select several parts at once: [{ model, elements, label, branch, material }] (the model tree's Shift-click; Ctrl-click goes through select). */
+export async function selectItems(items, { from = "tree" } = {}) {
+  items = items.filter((it) => it?.model && it.elements?.length); if (!items.length) { clearSelection(); return; }
+  runtime.clearHighlight(); for (const [m, list] of elementsByModel(items)) runtime.setHighlight(m, list);
+  const last = items[items.length - 1]; Object.assign(selection, { model: last.model, element: last.elements[0], elements: last.elements, label: last.label || "", items });
+  for (const it of items) { it.element = it.elements[0]; if (!it.record) it.record = (await runtime.elements(it.model))[it.elements[0]] || {}; } if (selection.items !== items) return; // another selection was made meanwhile
+  const el = last.record; document.dispatchEvent(new CustomEvent("bimja:selected", { detail: { model: last.model, element: last.elements[0], elements: last.elements, record: el, label: last.label || "", from, material: last.material ?? null, branch: last.branch ?? null, items } }));
+  const row = (k, v) => (v == null || v === "" || (Array.isArray(v) && !v.length) ? "" : `<dt>${esc(k)}</dt><dd>${esc(Array.isArray(v) ? v.join(" / ") : v)}</dd>`); let html;
+  if (items.length > 1) { const name = (it) => (it.branch != null ? it.branch.split(" / ").pop() || modelName(it.model) : it.elements.length === 1 ? it.record?.name || it.record?.id || "(no name)" : it.label || `${it.elements.length.toLocaleString()} elements`);
+    html = `<dl class="props">${row("Selected", selectionSummary(items).text)}</dl><ul class="picked">${items.slice(0, 12).map((it) => `<li><span>${esc(name(it))}</span><small>${it.elements.length > 1 ? `${it.elements.length.toLocaleString()} elements, ` : ""}${esc(modelName(it.model))}</small></li>`).join("")}${items.length > 12 ? `<li><small>and ${(items.length - 12).toLocaleString()} more</small></li>` : ""}</ul><p class="hint">Ctrl-click adds a part or takes it out. Esc clears the selection.</p>`; }
+  else if (last.elements.length > 1) html = `<dl class="props">${row("Selected", `${last.elements.length.toLocaleString()} elements`)}${row("Branch", last.label)}${row("Model", modelName(last.model))}</dl>`;
+  else { html = `<dl class="props">${row("Name", el.name)}${row("Class", el.class)}${row("Category", el.category)}${row("Type", el.type)}${row("Layer", el.layer)}${row("Material", el.material)}${row("Source", el.source)}${row("Tree", Array.isArray(el.path) ? [...el.path].reverse() : el.path)}${row("Id", el.id)}${row("Model", modelName(last.model))}</dl>`;
+    $("props").innerHTML = html; const props = (await runtime.properties(last.model))[last.elements[0]]; if (selection.items !== items) return;
     if (props) for (const [cat, p] of Object.entries(props)) html += `<details class="props"><summary>${esc(cat)}</summary><dl>${Object.entries(p || {}).map(([k, v]) => row(k, typeof v === "object" ? JSON.stringify(v) : v)).join("")}</dl></details>`; }
   $("props").innerHTML = html;
 }
-export function clearSelection() { runtime.clearHighlight(); Object.assign(selection, { model: null, element: null, elements: null, label: "" }); $("props").innerHTML = "<p class='hint'>Click an element in the view or in the model tree.</p>"; document.dispatchEvent(new CustomEvent("bimja:selected", { detail: null })); }
+export function clearSelection() { runtime.clearHighlight(); Object.assign(selection, { model: null, element: null, elements: null, label: "", items: [] }); $("props").innerHTML = "<p class='hint'>Click an element in the view or in the model tree. Ctrl-click selects several.</p>"; document.dispatchEvent(new CustomEvent("bimja:selected", { detail: null })); }
+/** A click in the view selects the part under the pointer; with Ctrl (or Shift, or Cmd) it is added to the selection, or taken out of it. */
 async function pickAt(e) {
   const r = canvas.getBoundingClientRect(); const ray = new THREE.Raycaster(); ray.setFromCamera(new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1), camera);
-  const hit = runtime.pick(ray); if (!hit) { clearSelection(); return; } await select(hit.model, [hit.element], { from: "view", material: hit.material });
+  const add = e.ctrlKey || e.metaKey || e.shiftKey, hit = runtime.pick(ray); if (!hit) { if (!add) clearSelection(); return; } await select(hit.model, [hit.element], { from: "view", material: hit.material, add });
 }
-/** Look at the selection (the elements' boxes). */
-export async function zoomToSelection() { if (!selection.model) return; const b = await runtime.elementsBox(selection.model, selection.elements.slice(0, 20000)); if (b) frameBox(b); }
+addEventListener("keydown", (e) => { if (e.key === "Escape" && selection.items.length && !e.target.closest("input, select, textarea, dialog") && !document.querySelector("dialog[open]")) clearSelection(); });
+/** Look at the selection (the boxes of every selected part). */
+export async function zoomToSelection() { if (!selection.items.length) return; const all = new THREE.Box3(); for (const [m, list] of elementsByModel(selection.items)) { const b = await runtime.elementsBox(m, list.slice(0, 20000)); if (b) all.union(b); } if (!all.isEmpty()) frameBox(all); }
 
 // ---------------------------------------------------------------- library (files on this PC) and opening
 async function showLibrary() {
@@ -350,7 +419,7 @@ function loop(now) {
 setScale(1, true); setSun(); setDisplay({}, { quiet: true }); resize(); requestAnimationFrame(loop);
 
 // Scripted use (the browser smoke test in CI, and the plugin): open files and wait for detail.
-window.bimjaStudio = { runtime, sun, hemi, controls, frameHooks, materialHooks, selection, select, clearSelection, openSources, newScene, removeModel, librarySource, aim, frameAll, setSun, setMode, currentView, allViews, state, renderer, scene, camera, composer, dirty, api, THREE,
-  setDisplay, setQuality, STYLES, sky, ground, edge, sharpened: () => accum.count };
+window.bimjaStudio = { runtime, sun, hemi, controls, frameHooks, materialHooks, selection, select, selectItems, clearSelection, zoomToSelection, openSources, newScene, removeModel, librarySource, aim, frameAll, setSun, setMode, currentView, allViews, state, renderer, scene, camera, composer, dirty, api, THREE,
+  setDisplay, setQuality, STYLES, sky, ground, edge, sharpened: () => accum.count, pointUnder };
 const auto = new URLSearchParams(location.search).get("open"); // ?open=<library id>,<library id>: open these from the Library at start
 if (auto && !new URLSearchParams(location.search).get("project")) (async () => { const r = await (await api("/bimja")).json(); const want = auto.split(","); const files = r.files.filter((f) => want.includes(f.id) || want.includes(f.name)); if (files.length) await openSources(files.map((f) => librarySource(f.id, f.name, f.size))); })().catch((e) => info(e.message));

@@ -141,14 +141,15 @@ export class BimjaRuntime {
   /**
    * The element under a screen point: { model, element, point } or null. Uses detail where loaded (overview cells are not pickable).
    * Cells are tried nearest first along the ray and the search stops at the first cell behind the nearest hit, so a click on a
-   * heavy model does not walk every triangle in detail.
+   * heavy model does not walk every triangle in detail. quick: for navigation (the point a drag turns around): gives up after
+   * about 30 ms and skips the second, thorough pass; the caller then falls back to the model's box.
    */
-  pick(raycaster) {
-    const ray = raycaster.ray, at = new THREE.Vector3(), cand = [];
+  pick(raycaster, { quick = false } = {}) {
+    const ray = raycaster.ray, at = new THREE.Vector3(), cand = [], t0 = performance.now();
     for (const m of this.models) if (m.group.visible) for (const c of m.cells) if (c.detail) { const b = this.cellBox(c); if (b.containsPoint(ray.origin)) cand.push({ c, d: 0 }); else if (ray.intersectBox(b, at)) cand.push({ c, d: at.distanceTo(ray.origin) }); }
     cand.sort((a, b) => a.d - b.d); let hit = null;
-    for (const x of cand) { if (hit && x.d > hit.distance) break; const h = raycaster.intersectObject(x.c.detail, true)[0]; if (h && (!hit || h.distance < hit.distance)) hit = h; }
-    if (!hit) { const all = []; for (const x of cand) all.push(x.c.detail); hit = raycaster.intersectObjects(all, true)[0] || null; } // geometry reaching outside its cell's box
+    for (const x of cand) { if (hit && x.d > hit.distance) break; if (quick && performance.now() - t0 > 30) break; const h = raycaster.intersectObject(x.c.detail, true)[0]; if (h && (!hit || h.distance < hit.distance)) hit = h; }
+    if (!hit && !quick) { const all = []; for (const x of cand) all.push(x.c.detail); hit = raycaster.intersectObjects(all, true)[0] || null; } // geometry reaching outside its cell's box
     if (!hit) return null; const u = hit.object.userData;
     const element = u.triElement ? u.triElement[hit.faceIndex] : u.elements ? u.elements[hit.instanceId] : null;
     const own = u.model && u.material != null ? this.materialFor(u.model, u.material) : hit.object.material; // the part's own material, whatever style it is drawn in
