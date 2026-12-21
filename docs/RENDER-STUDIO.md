@@ -298,6 +298,33 @@ from** switches between above, the front and the side.
 - The editor is a drawing in the panel, not objects in the 3D view, so nothing of it can appear in a photo or video.
 - By command: `video.edit` (docs/STUDIO-COMMANDS.md).
 
+## Ready-made camera moves
+
+**Video**, **Camera move** makes a move from the view on screen as a new video (Orbit 1, Crane 1 and so on):
+
+| Move | What the camera does | Amount |
+|---|---|---|
+| Orbit | circles the point it looks at, at its height and distance | degrees (360 when empty) |
+| Dolly in | goes towards the point it looks at | metres (half the distance when empty) |
+| Truck right | slides sideways, looking the same way | metres |
+| Crane up | rises, still looking at the same point | metres |
+| Pan right | stays and turns | degrees (45 when empty) |
+| Tilt up | stays and looks up | degrees (15 when empty) |
+| Hold the view | does not move | none |
+
+A negative amount goes the other way (orbit the other way round, dolly out, truck left, crane down). **Seconds** is
+how long the move takes. The point the camera looks at is the one it orbits around in the view: zoom to an element
+first (Zoom to) and the orbit goes around it. The move is an ordinary video: play it, set its length, edit its stops,
+put it on the timeline. By command: `video.move`.
+
+## Cutting clips on the timeline
+
+**Timeline**: choose a clip under **Clip**. **Trim** keeps the part between **From** and **To** (seconds of the clip);
+**Split at From** cuts it in two at that time, and the second part starts with a cut so the film plays through as
+before; **Duplicate** puts the same clip again after it. The video the clip came from is not changed. A trimmed clip
+that is updated from its video (⟳, or a clip that follows its video) takes the same seconds of the changed path. By
+command: `timeline.trim`, `timeline.split`, `timeline.copy`, `timeline.move`, `timeline.remove`.
+
 ## What a render checks
 
 Before an image or a video frame is rendered, the studio waits until the parts the picture shows are loaded, and for a

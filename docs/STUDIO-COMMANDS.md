@@ -141,11 +141,17 @@ and the receipt carries a warning that names the models, so that an ambiguous ta
 | `video.add` | Make a video (a camera path): a list of stops the camera travels through, or the names of saved views. A video of the same name is replaced. This is also the format of a saved camera path. | `name` (needed), `keys`, `views`, `seconds`, `duration` |
 | `video.set` | Change a video as a whole: duration fits the same camera path into that many seconds (a film length instead of a walking speed), reverse runs it backwards, rename gives it a new name. | `name` (needed), `duration`, `reverse`, `rename` |
 | `video.edit` | Edit one stop of a video (stops count from 1). One of: set (change the stop's position, target, fov, seconds from the stop before, cut), insert (a new stop after it: a key, or true for halfway along the move to the next stop), hold (seconds: the camera stays here that long), remove (true), to (its new place in the order). | `name` (needed), `stop` (needed), `set`, `insert`, `hold`, `remove`, `to` |
+| `video.move` | Make a ready-made camera move as a video. kind: orbit (around the target, amount in degrees, default 360), dolly (towards the target, metres), truck (sideways to the right, metres), crane (up, metres), pan (turn right, degrees), tilt (look up, degrees), static (hold). A negative amount goes the other way. It starts at start, at a saved view, or at the view on screen; with select the camera first looks at those elements. | `name` (needed), `kind` (needed), `amount`, `seconds`, `start`, `view`, `select` |
 | `video.copy` | Copy a video under a new name. | `name` (needed), `as` |
 | `video.check` | Check a video before rendering: length, frames at a frame rate, fastest move, stops outside the model or below its ground, stops inside the section box. | `name` (needed), `fps`, `keys` |
 | `video.remove` | Remove a video. | `name` (needed) |
 | `timeline.add` | Put a video on the timeline as a clip, with the section box and display style that are on. | `video` (needed), `name`, `in`, `fade`, `linked` |
 | `timeline.update` | Bring clips up to date with the videos they were made from. Without clip: every clip whose video changed since. | `clip` |
+| `timeline.trim` | Keep only the part of a clip between from and to (seconds of the clip as it is now). | `clip` (needed), `from`, `to` |
+| `timeline.split` | Cut a clip in two at a time; the second part starts with a cut. | `clip` (needed), `at` (needed) |
+| `timeline.copy` | The same clip again, right after it. | `clip` (needed) |
+| `timeline.move` | Put a clip at another place in the order. | `clip` (needed), `to` (needed) |
+| `timeline.remove` | Take one clip off the timeline. | `clip` (needed) |
 | `timeline.clear` | Take every clip off the timeline. | none |
 | `render.photo` | Render an image and save it on this PC (renders folder). | `view`, `width`, `height`, `format`, `samples`, `name` |
 | `render.video` | Render a video to an MP4 (H.264) and save it on this PC. | `video` (needed), `width`, `height`, `fps`, `quality`, `name` |
@@ -212,10 +218,23 @@ A video is a camera path. `video.check` and `scene.diagnostics` measure it inste
   a keyframed path. `video.set { reverse: true }` runs a path backwards, `video.copy` duplicates it. `video.edit`
   changes one stop: `{ name, stop: 2, set: { position, target, fov, seconds } }`, `insert: true` (halfway to the next
   stop) or a key, `hold: 3` (the camera stays 3 s), `remove: true`, `to: 1` (its place in the order).
+- `video.move` makes a ready-made camera move as a video: `{ name, kind, amount, seconds }` with kind `orbit` (around
+  the target, degrees, 360 by default), `dolly` (towards the target, metres), `truck` (to the right, metres), `crane`
+  (up, metres), `pan` (turn right, degrees), `tilt` (look up, degrees) or `static`. A negative amount goes the other
+  way. It starts at `start: { position, target, fov }`, at a saved `view`, or at the view on screen; with `select` the
+  camera looks at those elements first, so an orbit goes around them. The result is an ordinary video: check it, edit
+  its stops, put it on the timeline.
 - `revision` changes when the path's road or timing changes. A timeline clip remembers the video and revision it was
   made from: `scene.context` and `scene.diagnostics` list each clip with `against_video`: `same`, `changed` or `gone`.
   A clip added with `linked: true` follows its video; otherwise it keeps the path it was added with until
   `timeline.update` (in the studio: the ⟳ on the clip).
+- Clips are cut on the timeline, the video stays whole: `timeline.trim { clip, from, to }` keeps a part (seconds of the
+  clip as it is now), `timeline.split { clip, at }` makes two clips (the second starts with a cut, so the film plays
+  through as before), `timeline.copy`, `timeline.move { clip, to }` and `timeline.remove`. `clip` is the clip's name or
+  its place counted from 1. A trimmed clip remembers its part of the video in seconds; when it is updated from a
+  changed video it takes the same seconds of the new path, or the whole video where that part no longer exists. In a
+  dry run, a clip edit that follows another timeline change in the same file is not checked against the timeline as it
+  will be then, and its row says so.
 
 ## Diagnostics
 
@@ -252,10 +271,10 @@ The body of validate and execute is a command file, a list of actions, one actio
 `{ "schemaVersion": "1.0", "requestId": "...", "command": "camera.path.create", "parameters": { ... } }`. A camera path
 there may give `waypoints` with `position`, `lookAt` and `timeSeconds`, and `durationSeconds`.
 
-Names that run (57): `app.health` → `scene.diagnostics`, `app.state` → `scene.context`, `app.version` → `scene.diagnostics`, `project.open` → `project.open`, `project.save` → `project.save`, `model.list` → `scene.context`, `model.load` → `models.open`, `model.unload` → `models.remove`, `model.visibility` → `visibility.set`, `model.isolate` → `visibility.set`, `geometry.stats` → `scene.diagnostics`, `geometry.performance` → `scene.diagnostics`, `geometry.inspect` → `scene.diagnostics`, `geometry.bounds` → `scene.context`, `selection.find` → `select`, `selection.set` → `select`, `selection.clear` → `select`, `selection.isolate` → `visibility.set`, `material.list` → `scene.context`, `material.assign` → `material.set`, `material.replace` → `material.set`, `material.rule.create` → `material.set`, `material.rule.update` → `material.set`, `material.rule.remove` → `material.reset`, `environment.get` → `scene.context`, `environment.set` → `light.set`, `sun.set` → `light.set`, `sky.set` → `light.set`, `lighting.set` → `light.set`, `exposure.set` → `light.set`, `camera.get` → `scene.context`, `camera.target.set` → `camera.set`, `camera.view.save` → `view.save`, `camera.view.load` → `view.go`, `camera.path.list` → `scene.context`, `camera.path.create` → `video.add`, `camera.path.import` → `video.add`, `camera.path.get` → `video.check`, `camera.path.export` → `video.check`, `camera.path.validate` → `video.check`, `camera.path.edit` → `video.edit`, `camera.path.reverse` → `video.set`, `camera.path.duplicate` → `video.copy`, `camera.path.delete` → `video.remove`, `section.create` → `section.set`, `section.fit` → `section.set`, `section.update` → `section.set`, `section.disable` → `section.clear`, `timeline.get` → `scene.context`, `timeline.create` → `timeline.clear`, `timeline.export` → `render.film`, `render.image` → `render.photo`, `diagnostics.performance` → `scene.diagnostics`, `diagnostics.camera` → `scene.diagnostics`, `diagnostics.geometry` → `scene.diagnostics`, `diagnostics.errors` → `scene.diagnostics`, `diagnostics.scene` → `scene.diagnostics`.
+Names that run (59): `app.health` → `scene.diagnostics`, `app.state` → `scene.context`, `app.version` → `scene.diagnostics`, `project.open` → `project.open`, `project.save` → `project.save`, `model.list` → `scene.context`, `model.load` → `models.open`, `model.unload` → `models.remove`, `model.visibility` → `visibility.set`, `model.isolate` → `visibility.set`, `geometry.stats` → `scene.diagnostics`, `geometry.performance` → `scene.diagnostics`, `geometry.inspect` → `scene.diagnostics`, `geometry.bounds` → `scene.context`, `selection.find` → `select`, `selection.set` → `select`, `selection.clear` → `select`, `selection.isolate` → `visibility.set`, `material.list` → `scene.context`, `material.assign` → `material.set`, `material.replace` → `material.set`, `material.rule.create` → `material.set`, `material.rule.update` → `material.set`, `material.rule.remove` → `material.reset`, `environment.get` → `scene.context`, `environment.set` → `light.set`, `sun.set` → `light.set`, `sky.set` → `light.set`, `lighting.set` → `light.set`, `exposure.set` → `light.set`, `camera.get` → `scene.context`, `camera.target.set` → `camera.set`, `camera.view.save` → `view.save`, `camera.view.load` → `view.go`, `camera.orbit` → `video.move`, `camera.path.list` → `scene.context`, `camera.path.create` → `video.add`, `camera.path.import` → `video.add`, `camera.path.get` → `video.check`, `camera.path.export` → `video.check`, `camera.path.validate` → `video.check`, `camera.path.edit` → `video.edit`, `camera.path.reverse` → `video.set`, `camera.path.duplicate` → `video.copy`, `camera.path.delete` → `video.remove`, `section.create` → `section.set`, `section.fit` → `section.set`, `section.update` → `section.set`, `section.disable` → `section.clear`, `timeline.get` → `scene.context`, `timeline.create` → `timeline.clear`, `timeline.export` → `render.film`, `timeline.reorder` → `timeline.move`, `render.image` → `render.photo`, `diagnostics.performance` → `scene.diagnostics`, `diagnostics.camera` → `scene.diagnostics`, `diagnostics.geometry` → `scene.diagnostics`, `diagnostics.errors` → `scene.diagnostics`, `diagnostics.scene` → `scene.diagnostics`.
 
-Names that are refused with their reason, because the studio does not have the feature as a command yet (34):
-`app.capabilities`, `project.list`, `project.create`, `project.export`, `project.recover`, `model.properties`, `selection.properties`, `material.get`, `material.edit`, `material.preview`, `material.rule.preview`, `weather.set`, `camera.orbit`, `camera.path.preview`, `playback.start`, `playback.pause`, `playback.resume`, `playback.seek`, `playback.stop`, `playback.speed.set`, `timeline.reorder`, `timeline.trim`, `timeline.split`, `timeline.preview`, `render.status`, `render.cancel`, `render.outputs`, `geolocation.get`, `geolocation.set`, `geolocation.preview`, `geolocation.transform`, `evidence.get`, `evidence.export`, `evidence.list`.
+Names that are refused with their reason, because the studio does not have the feature as a command yet (30):
+`app.capabilities`, `project.list`, `project.create`, `project.export`, `project.recover`, `model.properties`, `selection.properties`, `material.get`, `material.edit`, `material.preview`, `material.rule.preview`, `weather.set`, `camera.path.preview`, `playback.start`, `playback.pause`, `playback.resume`, `playback.seek`, `playback.stop`, `playback.speed.set`, `timeline.preview`, `render.status`, `render.cancel`, `render.outputs`, `geolocation.get`, `geolocation.set`, `geolocation.preview`, `geolocation.transform`, `evidence.get`, `evidence.export`, `evidence.list`.
 
 ## The receipt
 
@@ -282,10 +301,9 @@ frames a second has 901 frames: the first frame and 900 after it.
 - element properties
 - weather
 - playing a video in the view by command
-- trimming, splitting and reordering clips by command
 - collision avoidance beyond the walk drawn on a floor plan
 - dragging stops in the 3D view itself (the path editor draws the path from above, the front and the side)
-- dolly, crane and orbit moves as ready-made modes (a video.add with stops makes them)
+- a camera that follows a moving target
 - annotations anchored to the model
 - imported video footage, footage tracking, motion graphics
 - audio, music and narration

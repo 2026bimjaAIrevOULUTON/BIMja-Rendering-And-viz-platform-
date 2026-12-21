@@ -9,7 +9,7 @@ import { MATERIAL_GROUPS, groupOf, lookForName, isColourName } from "./material-
 import { treeKey } from "./model-tree.js";
 import { viewpointCamera } from "./bimja-decode.js";
 import { Mp4Recorder, mp4Support } from "./video-encode.js";
-import { walkTimes, cameraAtTime as cameraAt, pathReport, retimeKeys, reverseKeys } from "./walk-path.js";
+import { walkTimes, cameraAtTime as cameraAt, pathReport, retimeKeys, reverseKeys, moveKeys } from "./walk-path.js";
 
 const $ = (id) => document.getElementById(id);
 const toThree = ([x, y, z]) => new THREE.Vector3(x, z, -y);
@@ -328,6 +328,9 @@ function listWalks() {
 function setGap(w, i, s) { const T = walkTimes(w); w.keys.forEach((k, n) => { k.d = n ? T[n] - T[n - 1] : 0; delete k.t; }); w.keys[i].d = s; }
 /** A video in a line: metres, time, average speed, and for a drawn walk what was drawn. */
 function walkLine(w) { const r = pathReport(w), t = r.seconds >= 120 ? `${Math.floor(r.seconds / 60)} min ${Math.round(r.seconds % 60)} s` : `${r.seconds.toFixed(1)} s`; return `${r.length_m.toLocaleString(undefined, { maximumFractionDigits: 1 })} m in ${t}: ${r.average_speed_m_per_s.toFixed(1)} m/s on average.${r.drawn?.length_m != null ? ` Drawn ${r.drawn.length_m.toFixed(1)} m, steadied ${r.added_by_steadying_m >= 0 ? "+" : ""}${r.added_by_steadying_m.toFixed(1)} m.` : ""}`; }
+/** A ready-made camera move (walk-path.js, moveKeys) from a start view, as a new video. name: default the move's name with a number. */
+export function addMove(kind, { start = currentView(), amount, seconds = 8, name } = {}) { const keys = moveKeys(kind, start, { amount, seconds }); let n = name; if (!n) { const base = kind[0].toUpperCase() + kind.slice(1); let i = 1; while (state.walks.some((w) => w.name.toLowerCase() === `${base} ${i}`.toLowerCase())) i++; n = `${base} ${i}`; } return addWalk({ name: n, keys }); }
+$("moveMake").onclick = () => { try { const raw = $("moveAmount").value.trim(); const w = addMove($("moveKind").value, { amount: raw === "" ? undefined : Number(raw), seconds: Number($("moveSecs").value) || 8 }); info(`${w.name}: ${walkLine(w)} Press Play to see it.`); } catch (e) { info(e.message.replace(/^./, (c) => c.toUpperCase())); } };
 /** A video's stops were changed from outside this file: forget what was worked out from the old ones, list it again, keep it. */
 export function walkEdited(w) { touch(w); listWalks(); saveLocal(); }
 /** Fit a video into `seconds`, run it backwards, or copy it under a new name. Each returns the video. */

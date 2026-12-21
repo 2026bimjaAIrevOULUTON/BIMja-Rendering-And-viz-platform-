@@ -100,3 +100,44 @@ export function editKeys(keys, op) {
     out.forEach((x, a) => { x.d = a ? gaps[a].d : 0; if (a && gaps[a].cut) x.cut = true; else delete x.cut; }); return out; }
   throw new Error("give set, insert, duplicate, remove or to");
 }
+
+// ---------------------------------------------------------------- ready-made camera moves and parts of a path
+export const MOVES = ["orbit", "dolly", "truck", "crane", "pan", "tilt", "static"];
+/**
+ * A ready-made camera move as the stops of a video, starting at `start` ({ position, target, fov }), lasting `seconds`.
+ *   orbit   around the target, `amount` degrees (default 360; negative: the other way), at the start's height and distance
+ *   dolly   towards the target (`amount` metres; negative: away), looking the same way
+ *   truck   sideways (`amount` metres to the right; negative: left), looking the same way
+ *   crane   straight up (`amount` metres; negative: down), still looking at the target
+ *   pan     the camera stays and turns `amount` degrees to the right (negative: left)
+ *   tilt    the camera stays and looks `amount` degrees up (negative: down)
+ *   static  the camera holds the view
+ * z is up, metres. Throws with a plain message when the move cannot be made.
+ */
+export function moveKeys(kind, start, { amount, seconds = 8 } = {}) {
+  if (!MOVES.includes(kind)) throw new Error(`a move is one of ${MOVES.join(", ")}`); if (!(seconds >= 0.5 && seconds <= 3600)) throw new Error("seconds: 0.5 to 3600");
+  const P = start.position.map(Number), Tg = start.target.map(Number), fov = Number(start.fov) || 50, v = [Tg[0] - P[0], Tg[1] - P[1], Tg[2] - P[2]], dist = Math.hypot(...v); if (!(dist > 1e-6)) throw new Error("position and target are the same point");
+  const flat = Math.hypot(v[0], v[1]), key = (position, target, d) => ({ position, target, fov, d }), deg = Math.PI / 180;
+  const def = { orbit: 360, dolly: dist * 0.5, truck: dist * 0.5, crane: dist * 0.5, pan: 45, tilt: 15, static: 0 }[kind], a = amount == null ? def : Number(amount); if (!Number.isFinite(a)) throw new Error("amount: a number");
+  /* a turn is made of stops 30 degrees apart; stops are never closer than 0.1 s, so a fast turn gets fewer, and one too fast to draw (over 90 degrees a stop) is refused: the video is as long as asked */
+  const steps = (ang, least) => { const n = Math.max(least, Math.min(Math.ceil(Math.abs(ang) / 30), Math.floor(seconds / 0.1))); if (Math.abs(ang) / n > 90) throw new Error(`${Math.abs(ang)} degrees in ${seconds} s is too fast: give ${(Math.ceil(Math.abs(ang) / 90) * 0.1).toFixed(1)} s or more`); return n; };
+  if (kind === "static") return [key(P, Tg, 0), key([...P], [...Tg], seconds)];
+  if (kind === "orbit") { if (!(flat > 1e-6)) throw new Error("an orbit needs the camera beside its target, not straight above it"); if (Math.abs(a) < 1 || Math.abs(a) > 3600) throw new Error("orbit: 1 to 3600 degrees"); const n = steps(a, 2), a0 = Math.atan2(P[1] - Tg[1], P[0] - Tg[0]);
+    return Array.from({ length: n + 1 }, (_, i) => { if (!i) return key(P, Tg, 0); const an = a0 + ((a * deg) * i) / n; return key([Tg[0] + Math.cos(an) * flat, Tg[1] + Math.sin(an) * flat, P[2]], [...Tg], i ? seconds / n : 0); }); }
+  if (kind === "dolly") { if (a >= dist - 0.05) throw new Error(`dolly: the target is ${dist.toFixed(1)} m away; give less than that`); const u = v.map((x) => x / dist); return [key(P, Tg, 0), key(P.map((x, i) => x + u[i] * a), [...Tg], seconds)]; }
+  if (kind === "truck") { if (!(flat > 1e-6)) throw new Error("a truck move needs the camera beside its target, not straight above it"); const r = [v[1] / flat, -v[0] / flat, 0]; return [key(P, Tg, 0), key(P.map((x, i) => x + r[i] * a), Tg.map((x, i) => x + r[i] * a), seconds)]; }
+  if (kind === "crane") return [key(P, Tg, 0), key([P[0], P[1], P[2] + a], [...Tg], seconds)];
+  if (kind === "pan") { if (!(flat > 1e-6)) throw new Error("a pan needs a camera that does not look straight up or down"); if (Math.abs(a) > 3600) throw new Error("pan: up to 3600 degrees"); const n = steps(a, 1), a0 = Math.atan2(v[1], v[0]); return Array.from({ length: n + 1 }, (_, i) => { if (!i) return key(P, Tg, 0); const an = a0 - ((a * deg) * i) / n; return key([...P], [P[0] + Math.cos(an) * flat, P[1] + Math.sin(an) * flat, Tg[2]], i ? seconds / n : 0); }); }
+  const e0 = Math.atan2(v[2], flat), e1 = Math.max(-89 * deg, Math.min(89 * deg, e0 + a * deg)), h = flat > 1e-6 ? [v[0] / flat, v[1] / flat] : [1, 0]; // tilt
+  return [key(P, Tg, 0), key([...P], [P[0] + h[0] * Math.cos(e1) * dist, P[1] + h[1] * Math.cos(e1) * dist, P[2] + Math.sin(e1) * dist], seconds)];
+}
+/** The part of a path from `from` to `to` seconds, as stops of its own: it starts and ends exactly where the camera is at those times.
+ * The curve through the stops depends on the stops around them, so the part gets extra stops (four a second) taken from the path itself: it follows the same road as the whole path does. */
+export function sliceKeys(keys, from, to) {
+  const T = walkTimes({ keys }), total = T.at(-1) || 0; from = Math.max(0, Number(from) || 0); to = Math.min(total, to == null ? total : Number(to)); if (!(to - from >= 0.05)) throw new Error(`the part from ${from} s to ${to} s is empty (the path runs ${total.toFixed(2)} s)`);
+  const at = (t) => { const c = cameraAtTime({ keys }, t); return { position: [...c.position], target: [...c.target], fov: c.fov }; }; const out = [{ ...at(from), d: 0 }]; let last = from;
+  const fill = (until) => { const n = Math.floor((until - last) / 0.25 - 1e-9); const t0 = last; for (let j = 1; j <= n; j++) { const t = t0 + ((until - t0) * j) / (n + 1); out.push({ ...at(t), d: t - last }); last = t; } }; /* stops between two kept ones, evenly spaced, none closer than 0.125 s */
+  keys.forEach((k, i) => { if (T[i] <= from + 1e-6 || T[i] >= to - 1e-6) return; if (k.cut) { if (T[i] - last > 1e-6) { fill(T[i] - 1e-9); out.push({ ...at(T[i] - 1e-9), d: T[i] - last }); } out.push({ position: [...k.position], target: [...k.target], fov: k.fov || 50, d: 0, cut: true }); last = T[i]; return; } fill(T[i]); out.push({ position: [...k.position], target: [...k.target], fov: k.fov || 50, d: T[i] - last }); last = T[i]; }); fill(to);
+  /* a cut lands at the same time as the stop before it: the time just before `to` keeps the picture on the right side of a cut at the very end */
+  out.push({ ...at(to - 1e-9), d: to - last }); return out;
+}

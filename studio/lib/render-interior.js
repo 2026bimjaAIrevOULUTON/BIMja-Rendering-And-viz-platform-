@@ -9,7 +9,7 @@
 // The arithmetic is in film.js (tested in Node); the section box itself is cut in render-studio.js (setSection).
 import * as THREE from "three";
 import { runtime, state, renderer, scene, camera, sky, ground, controls, clipPlanes, dirty, aim, currentView, selection, select, info, esc, frameHooks, setSection, setDisplay, modelName } from "./render-studio.js";
-import { walkSig } from "./walk-path.js";
+import { walkSig, sliceKeys } from "./walk-path.js";
 import { setWorkspace, stopPlay, busy, renderFrame, renderFrames, sceneParts, saveLocal, currentWalk, addWalk, removeWalk, viewThumb } from "./render-panels.js";
 import { elementsByModel } from "./model-tree.js";
 import { rayBox, normalizeBox, growBox, assetsInBox, steadyPath, pacePath, clipSeconds, filmLayout, filmAt, clipSection, clipCamera } from "./film.js";
@@ -159,7 +159,18 @@ const clipId = () => `clip-${Date.now().toString(36)}${Math.random().toString(36
 /** Where a clip stands against the video it was made from: "same", "changed" (the video was edited since), "gone" (deleted) or null (a clip with no video behind it). */
 export function clipState(c) { if (!c.source) return null; const w = state.walks.find((x) => x.name === c.source.video); return !w ? "gone" : walkSig(w.keys) === c.source.revision ? "same" : "changed"; }
 /** Take the camera path of a clip again from its video. Returns false when the video is gone or has no path. */
-export function updateClip(c) { const w = c.source && state.walks.find((x) => x.name === c.source.video); if (!w || w.keys.length < 2) return false; c.keys = keysOf(w.keys); delete c._times; delete c._curves; /* the times kept from the last preview belong to the old path */ c.source.revision = walkSig(w.keys); return true; }
+export function updateClip(c) { const w = c.source && state.walks.find((x) => x.name === c.source.video); if (!w || w.keys.length < 2) return false; const base = keysOf(w.keys); let part = base; if (c.part) { try { part = sliceKeys(base, c.part[0], c.part[1]); } catch { delete c.part; } } /* a trimmed clip keeps its part of the new path, where the new path still has it */ c.keys = part; delete c._times; delete c._curves; /* the times kept from the last preview belong to the old path */ c.source.revision = walkSig(w.keys); return true; }
+/** Keep only the part of a clip from `from` to `to` seconds (of the clip as it is now). */
+/* a clip that moves into a section keeps, for a part of it, the boxes the section has at the part's two ends */
+const sectionPart = (c, from, to) => (c.section && c.section.from && c.section.to ? { ...c.section, from: clipSection(c, from), to: clipSection(c, to) } : c.section);
+export function trimClip(c, from, to) { const total = clipSeconds(c); from = Math.max(0, Number(from) || 0); to = Math.min(total, to == null || to === "" ? total : Number(to)); const keys = sliceKeys(c.keys, from, to); c.section = sectionPart(c, from, to); c.keys = keys; delete c._times; delete c._curves; const o = c.part ? c.part[0] : 0; c.part = [o + from, o + to]; listFilm(); saveLocal(); return c; }
+/** Cut a clip in two at `at` seconds. The second part starts with a cut. Returns both. */
+export function splitClip(c, at) { const total = clipSeconds(c), i = film.clips.indexOf(c); at = Number(at); if (i < 0) throw new Error("that clip is not on the timeline"); if (!(at >= 0.05 && at <= total - 0.05)) throw new Error(`split between 0.05 s and ${(total - 0.05).toFixed(2)} s (the clip runs ${total.toFixed(2)} s)`);
+  const first = sectionPart(c, 0, at), rest = sectionPart(c, at, total); const o = c.part ? c.part[0] : 0, second = { ...JSON.parse(JSON.stringify(c)), id: clipId(), name: `${c.name} (2)`, keys: sliceKeys(c.keys, at, total), part: [o + at, o + total], in: "cut", section: rest }; delete second._times; delete second._curves; c.keys = sliceKeys(c.keys, 0, at); c.section = first; delete c._times; delete c._curves; c.part = [o, o + at]; film.clips.splice(i + 1, 0, second); listFilm(); saveLocal(); return [c, second]; }
+/** The same clip again, right after it. */
+export function copyClip(c) { const i = film.clips.indexOf(c); if (i < 0) throw new Error("that clip is not on the timeline"); const d = { ...JSON.parse(JSON.stringify(c)), id: clipId(), name: `${c.name} copy` }; film.clips.splice(i + 1, 0, d); listFilm(); saveLocal(); return d; }
+/** Put a clip at another place in the order (from 0), or take it off (to: null). */
+export function moveClip(c, to) { const i = film.clips.indexOf(c); if (i < 0) throw new Error("that clip is not on the timeline"); film.clips.splice(i, 1); if (to != null) film.clips.splice(Math.max(0, Math.min(film.clips.length, to)), 0, c); listFilm(); saveLocal(); }
 /** A video got a new name: its clips follow it. */
 export function renameSource(from, to) { let n = 0; for (const c of film.clips) if (c.source?.video === from) { c.source.video = to; n++; } if (n) { listFilm(); saveLocal(); } return n; }
 /** Draw the timeline strip again (after clips changed from outside). */
@@ -189,10 +200,17 @@ function listFilm() {
     const [early, late] = d.querySelectorAll(".mv button"); const move = (to) => (e) => { e.stopPropagation(); if (to < 0 || to >= film.clips.length) return; film.clips.splice(to, 0, film.clips.splice(i, 1)[0]); listFilm(); saveLocal(); }; early.onclick = move(i - 1); late.onclick = move(i + 1);
     if (i) d.querySelector(".tl-cut").onclick = () => { c.in = c.in === "fade" ? "cut" : "fade"; c.fade = Number($("filmFade").value) || 1; listFilm(); saveLocal(); };
     box.append(d); });
+  { const s = $("clipSel"), was = s.value; s.textContent = ""; film.clips.forEach((c, i) => s.append(new Option(`${i + 1}. ${c.name} (${clipSeconds(c).toFixed(1)} s)`, String(i)))); if (was && Number(was) < film.clips.length) s.value = was; clipFields(); }
   const behind = film.clips.filter((c) => clipState(c) === "changed").length;
   $("filmTotal").textContent = `${film.clips.length} clip${film.clips.length === 1 ? "" : "s"} · ${lay.total.toFixed(1)} s${behind ? ` · ${behind} made from a video that changed since (⟳ updates)` : ""}`;
 }
 let walksSeen = ""; document.addEventListener("bimja:walks", () => { if (!film.clips.length) return; const now = film.clips.map((c) => clipState(c)).join(); if (now === walksSeen && !film.clips.some((c) => c.linked && clipState(c) === "changed")) return; walksSeen = now; listFilm(); });
+function clipFields() { const c = film.clips[Number($("clipSel").value)]; if (c && document.activeElement !== $("clipTo")) $("clipTo").value = String(Number(clipSeconds(c).toFixed(2))); if (c && document.activeElement !== $("clipFrom")) $("clipFrom").value = "0"; }
+$("clipSel").addEventListener("change", clipFields);
+const clipTool = (fn) => () => { const c = film.clips[Number($("clipSel").value)]; if (!c) { info("Put a clip on the timeline first."); return; } stopFilm(); try { fn(c, Number($("clipFrom").value) || 0, $("clipTo").value === "" ? null : Number($("clipTo").value)); } catch (e) { info(e.message.replace(/^./, (x) => x.toUpperCase())); } };
+$("clipTrim").onclick = clipTool((c, from, to) => { const was = clipSeconds(c); trimClip(c, from, to); info(`${c.name} now runs ${clipSeconds(c).toFixed(1)} s (was ${was.toFixed(1)} s): the part from ${from} s.`); });
+$("clipSplit").onclick = clipTool((c, from) => { const [a, b] = splitClip(c, from); info(`${a.name} is now two clips: ${clipSeconds(a).toFixed(1)} s and ${clipSeconds(b).toFixed(1)} s.`); });
+$("clipCopy").onclick = clipTool((c) => { const d = copyClip(c); info(`${d.name} is on the timeline after ${c.name}.`); });
 $("filmClear").onclick = () => { if (!film.clips.length) return; stopFilm(); film.clips.length = 0; listFilm(); saveLocal(); };
 $("filmFade").addEventListener("change", () => { const f = Number($("filmFade").value) || 1; for (const c of film.clips) if (c.in === "fade") c.fade = f; listFilm(); saveLocal(); });
 /** Put a clip on screen at its local time t: its section box, its display style, its camera. Returns the camera. */
@@ -240,4 +258,4 @@ document.addEventListener("bimja:workspace", (e) => { const m = e.detail.mode; i
 document.addEventListener("bimja:opened", () => { showSection(); if (!Number($("floorZ").value)) $("floorZ").value = modelBounds().min[2].toFixed(2); });
 document.addEventListener("bimja:closed", () => { stopFilm(); closePlan(); setSection(null); film.clips = []; listFilm(); listWalks(); });
 showSection(); listFilm();
-window.bimjaInterior = { renameSource, refreshFilm, clipState, updateClip, syncClips, clipOfWalk, setSection, capturePlan, openPlan, usePath, addClip, renderFilm, playFilm, stopFilm, film, plan: () => plan, line: () => line, steadied: () => steadied, setWorkspace };
+window.bimjaInterior = { trimClip, splitClip, copyClip, moveClip, renameSource, refreshFilm, clipState, updateClip, syncClips, clipOfWalk, setSection, capturePlan, openPlan, usePath, addClip, renderFilm, playFilm, stopFilm, film, plan: () => plan, line: () => line, steadied: () => steadied, setWorkspace };
