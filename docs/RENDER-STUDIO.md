@@ -266,6 +266,15 @@ walk through a room.
 - **Render the film (MP4)**: size, frames a second, quality and the length of the fades. The film is rendered frame by
   frame like a video and saved under Results. The timeline is kept with the project.
 
+## Commands (JSON)
+
+The **{ }** button on the toolbar opens **Commands (JSON)**: import or paste a command file written by an assistant
+(materials, visibility, views, camera paths, section box, timeline, light, renders), read what each action will do, press
+**Run**, and save the receipt. **Save scene context** and **Save command list** give the assistant what it needs to write
+the file. In the Video workspace, **Save path** and **Load path** (beside the strip) keep a camera path as a file to use
+again, in this project or another. The commands, the file format, the receipt and the MCP tools are in
+[STUDIO-COMMANDS.md](STUDIO-COMMANDS.md).
+
 ## Results
 
 Rendered images and videos are listed under **Results** with a small picture, a link and a download button, and are saved in

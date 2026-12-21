@@ -1,0 +1,76 @@
+{
+ "format": "bimja-studio-commands",
+ "version": 1,
+ "name": "Example: materials, light and a short video",
+ "actions": [
+  {
+   "do": "material.set",
+   "select": {
+    "category": "Walls"
+   },
+   "material": "concrete",
+   "note": "every element whose category contains Walls"
+  },
+  {
+   "do": "light.set",
+   "preset": "Golden hour"
+  },
+  {
+   "do": "video.add",
+   "name": "Approach",
+   "keys": [
+    {
+     "position": [
+      -60,
+      -80,
+      25
+     ],
+     "target": [
+      0,
+      0,
+      5
+     ]
+    },
+    {
+     "position": [
+      -20,
+      -30,
+      8
+     ],
+     "target": [
+      0,
+      0,
+      4
+     ],
+     "seconds": 10
+    },
+    {
+     "position": [
+      -6,
+      -10,
+      1.7
+     ],
+     "target": [
+      0,
+      0,
+      1.7
+     ],
+     "seconds": 10
+    }
+   ]
+  },
+  {
+   "do": "video.check",
+   "name": "Approach",
+   "fps": 30
+  },
+  {
+   "do": "render.video",
+   "video": "Approach",
+   "width": 1920,
+   "height": 1080,
+   "fps": 30,
+   "quality": "high"
+  }
+ ]
+}

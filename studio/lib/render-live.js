@@ -23,7 +23,7 @@ export async function applyLive(msg) {
 const agent = agentInfo();
 if (agent?.token && typeof EventSource !== "undefined") {
   const es = new EventSource(`${agent.base}/api/events?page=render&token=${encodeURIComponent(agent.token)}`); let chain = Promise.resolve();
-  es.onmessage = (e) => { let m; try { m = JSON.parse(e.data); } catch { return; } if (m.type !== "bimja") return; chain = chain.then(() => applyLive(m)).catch((err) => info(err.message)); };
+  es.onmessage = (e) => { let m; try { m = JSON.parse(e.data); } catch { return; } if (m.type !== "bimja") { document.dispatchEvent(new CustomEvent("bimja:server", { detail: m })); return; } /* other messages (command files from an assistant: render-commands.js) */ chain = chain.then(() => applyLive(m)).catch((err) => info(err.message)); };
   window.addEventListener("pagehide", () => es.close());
 }
 window.bimjaLive = { applyLive };

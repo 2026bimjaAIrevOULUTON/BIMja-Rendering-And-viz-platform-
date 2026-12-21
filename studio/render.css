@@ -169,3 +169,14 @@ body[data-mode=video] #hud, body[data-mode=video] .rs-info, body[data-mode=film]
 .rs label.grow > output { align-self: flex-end; margin-top: -20px; }
 .rs-right .row > label:not(.grow):not(.check):not(.btn) { display: flex; flex-direction: column; gap: 4px; margin: 0; }
 #matEdit input[type=color] { width: 100%; height: 32px; }
+
+/* commands (JSON): the dialog that imports a command file, shows what it will do and runs it */
+.cmd-dialog textarea { width: 100%; height: 110px; resize: vertical; background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: var(--r-s); padding: 6px 8px; font: 12px/1.4 ui-monospace, Consolas, monospace; box-sizing: border-box; margin: 8px 0; }
+.cmd-dialog .list { max-height: 34vh; }
+.cmd-dialog .item.cmd { cursor: default; align-items: flex-start; }
+.cmd-dialog .item.cmd .grow { white-space: normal; }
+.cmd-dialog .item.cmd .grow small { display: block; }
+.cmd-dialog .item.cmd .mark { width: 14px; text-align: center; font-weight: 700; }
+.cmd-dialog .item.ok .mark { color: #5fc27e; } .cmd-dialog .item.warn .mark { color: var(--sun); } .cmd-dialog .item.bad .mark { color: #ff6b5e; } .cmd-dialog .item.bad { border-color: #7a3a36; } .cmd-dialog .item.skip { opacity: .6; }
+.tl-side { display: grid; gap: 4px; justify-items: stretch; text-align: right; } .tl-side .btn { text-align: center; font-size: 12px; padding: 3px 8px; }
+.tl-side [data-tip]:hover::after { left: auto; right: 0; }

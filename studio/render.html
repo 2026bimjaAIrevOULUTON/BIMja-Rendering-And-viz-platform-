@@ -29,6 +29,7 @@
   <symbol id="i-photo" viewBox="0 0 24 24"><path d="M4 7h3l2-3h6l2 3h3a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1zM12 10a3.500 3.500 0 1 0 0 7 3.500 3.500 0 0 0 0-7z"/></symbol>
   <symbol id="i-video" viewBox="0 0 24 24"><path d="M4 6h11a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1zM16 10l5-3v10l-5-3"/></symbol>
   <symbol id="i-interior" viewBox="0 0 24 24"><path d="M4 20V5l9-2v17M13 6h6v14M2 20h20M9.500 12v1.500"/></symbol>
+  <symbol id="i-json" viewBox="0 0 24 24"><path d="M8 4H7a2 2 0 0 0-2 2v4a2 2 0 0 1-2 2 2 2 0 0 1 2 2v4a2 2 0 0 0 2 2h1M16 4h1a2 2 0 0 1 2 2v4a2 2 0 0 0 2 2 2 2 0 0 0-2 2v4a2 2 0 0 1-2 2h-1"/></symbol>
   <symbol id="i-film" viewBox="0 0 24 24"><path d="M3 5h18v14H3zM3 9h18M3 15h18M7 5v4M12 5v4M17 5v4M7 15v4M12 15v4M17 15v4"/></symbol>
 </svg>
 <header class="top rs-top">
@@ -41,6 +42,7 @@
     <span class="sep"></span>
     <button class="tool" id="tbSave" data-tip="Save project: models, materials, light, views and videos" aria-label="Save project"><svg><use href="#i-save"/></svg></button>
     <button class="tool" id="tbProjects" data-tip="Projects saved on this PC" aria-label="Projects"><svg><use href="#i-project"/></svg></button>
+    <button class="tool" id="tbCommands" data-tip="Commands: import a JSON command file from an assistant, see what it will do, run it" aria-label="Commands (JSON)"><svg><use href="#i-json"/></svg></button>
     <span class="sep"></span>
     <button class="tool" id="frameAll" data-tip="Look at the whole model" aria-label="Whole model"><svg><use href="#i-frame"/></svg></button>
     <button class="tool" data-nav="orbit" aria-pressed="true" data-tip="Orbit: drag turns around the point you grab, the wheel zooms to the pointer, the middle button pans" aria-label="Orbit"><svg><use href="#i-orbit"/></svg></button>
@@ -111,7 +113,9 @@
         <button class="btn quiet" id="tlOrbit" data-tip="A turn around the point you are looking at">Orbit</button>
       </div>
       <div id="tlKeys" class="tl-keys"></div>
-      <div class="tl-total" id="tlTotal"></div>
+      <div class="tl-side"><div class="tl-total" id="tlTotal"></div>
+        <button class="btn small quiet" id="tlSavePath" data-tip="Save this camera path as a file, to use it again here or in another project">Save path</button>
+        <label class="btn small quiet" data-tip="Load a camera path saved before (.json)" tabindex="0">Load path<input type="file" id="tlLoadPath" accept=".json,application/json" hidden></label></div>
     </div>
   </div>
   <aside class="rs-right" id="right">
@@ -241,10 +245,18 @@
   <p class="hint">A project keeps which models are open, the materials, light, views and videos. Saved in the projects folder on this PC.</p>
   <div id="scenes" class="list"></div>
   <div class="row end"><button class="btn quiet" id="projClose">Close</button></div></dialog>
+<dialog id="commands" class="rs-dialog cmd-dialog"><h2>Commands (JSON)</h2>
+  <p class="hint">An assistant (the Creative Studio plugin, or any chat) writes a command file: materials, views, camera paths, section box, timeline, renders. Import it or paste it here. The list shows what each action will do before anything changes.</p>
+  <div class="row"><label class="btn accent" tabindex="0">Import JSON file<input type="file" id="cmdFile" accept=".json,application/json" hidden></label><span class="grow hint" id="cmdFileName"></span><button class="btn quiet" id="cmdContext" data-tip="What is open (models, tree, views, videos, materials) as a file for the assistant">Save scene context</button><button class="btn quiet" id="cmdCatalogue" data-tip="Every command with its fields, as a file for the assistant">Save command list</button></div>
+  <textarea id="cmdText" spellcheck="false" placeholder='{ "format": "bimja-studio-commands", "version": 1, "actions": [ { "do": "light.set", "preset": "Golden hour" } ] }'></textarea>
+  <div id="cmdList" class="list"></div>
+  <p class="hint" id="cmdSummary"></p>
+  <div class="row end"><button class="btn quiet" id="cmdCheck">Check</button><button class="btn quiet" id="cmdReceipt" disabled data-tip="What ran, with results and files, as JSON">Save receipt</button><button class="btn accent" id="cmdRun" disabled>Run</button><button class="btn quiet" id="cmdClose">Close</button></div></dialog>
 <script type="module" src="lib/render-studio.js"></script>
 <script type="module" src="lib/render-tree.js"></script>
 <script type="module" src="lib/render-panels.js"></script>
 <script type="module" src="lib/render-interior.js"></script>
+<script type="module" src="lib/render-commands.js"></script>
 <script type="module" src="lib/render-live.js"></script>
 </body>
 </html>

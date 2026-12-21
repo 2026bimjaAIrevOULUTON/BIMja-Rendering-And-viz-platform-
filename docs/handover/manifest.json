@@ -64,6 +64,14 @@
           "role": "the Interior and Timeline workspaces: section box, what is in the box, the plan a walk is drawn on, clips, the film"
         },
         {
+          "path": "studio/lib/commands.js",
+          "role": "every studio command as JSON: the command file format, the commands with their schemas, the checks (shared with Node and MCP)"
+        },
+        {
+          "path": "studio/lib/render-commands.js",
+          "role": "runs command files in the studio: import or paste, preview, run, receipt; camera paths saved and loaded as files; command files sent by an assistant"
+        },
+        {
           "path": "studio/lib/material-resolve.js",
           "role": "rules and automatic materials per element"
         },

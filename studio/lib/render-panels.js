@@ -42,8 +42,10 @@ function libraryOptions(sel, first) { if (first != null) sel.append(new Option(f
 libraryOptions($("ruleMat"));
 let applying = null; const resolved = new Map(); let usedLibrary = [], usedNav = []; let counts = { rule: 0, nav: 0, named: 0, auto: 0, plain: 0 }; // model -> the last resolve; library and Navisworks-assigned materials in use; where the elements got their material from
 /** Re-apply materials and hiding to every open model (detail cells rebuild; the whole-model overview covers the gap). */
-export async function applyMaterials() {
-  if (applying) clearTimeout(applying); await new Promise((r) => { applying = setTimeout(r, 120); }); applying = null; const used = new Set(state.materials.rules.map((r) => r.material)); const nav = new Set(); const c = { rule: 0, nav: 0, named: 0, auto: 0, plain: 0 };
+export function applyMaterials() { const p = applyNow(); latestApply = p; return p; } // a call that a newer one overtakes ends when the newer one has applied
+let latestApply = null;
+async function applyNow() {
+  if (applying) { clearTimeout(applying.timer); applying.skip(); } const skipped = await new Promise((r) => { applying = { timer: setTimeout(() => r(false), 120), skip: () => r(true) }; }); if (skipped) return latestApply; applying = null; const used = new Set(state.materials.rules.map((r) => r.material)); const nav = new Set(); const c = { rule: 0, nav: 0, named: 0, auto: 0, plain: 0 };
   setNamedLooks(state.materials.auto);
   for (const m of [...resolved.keys()]) if (!runtime.models.includes(m)) resolved.delete(m);
   for (const m of runtime.models) { const els = await runtime.elements(m); const r = resolveModel(m, els, state.materials, register, navId); resolved.set(m, r); for (const p of r.autoPresets) used.add(p); for (const p of r.navMaterials) nav.add(p); for (const k of Object.keys(c)) c[k] += r.counts[k];
@@ -252,6 +254,8 @@ function listRules() {
     d.querySelector(".x").onclick = () => { list.splice(i, 1); listRules(); applyMaterials(); }; hb.append(d); });
   hidden(M.hide, "Hidden"); hidden((M.only ??= []), "Only");
 }
+/** After a change to the material rules or the hide lists made elsewhere (commands): lists drawn again, materials applied. */
+export function rulesChanged() { listRules(); return applyMaterials(); }
 const newMatch = () => ({ field: $("ruleField").value, text: $("ruleText").value.trim() || ($("ruleField").value === "all" ? "*" : "") });
 $("ruleAdd").onclick = () => { const m = newMatch(); if (!m.text) { info("Type what the value contains, or * for everything."); return; } state.materials.rules.push({ ...m, material: $("ruleMat").value, ...($("ruleUseColor").checked ? { change: { color: $("ruleColor").value } } : {}) }); listRules(); applyMaterials(); };
 $("hideAdd").onclick = () => { const m = newMatch(); if (!m.text) return; state.materials.hide.push(m); listRules(); applyMaterials(); };

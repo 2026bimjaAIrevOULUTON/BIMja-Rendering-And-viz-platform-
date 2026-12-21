@@ -63,6 +63,11 @@ Studio tools: `studio_launch` (start the app, or find the running one, and retur
 browser), `studio_status` (running, tabs connected, chat engine), `studio_projects` (ids for `studio_show`, absolute
 folders for the `viz_*` tools) and `studio_show`.
 
+Rendering studio tools (`render.html`, the studio with materials, videos, the timeline and MP4 output):
+`render_studio_commands` (every command with its schema), `render_studio_check`, `render_studio_context` (what is open),
+`render_studio_run` (a command file, with `dry_run` to preview), `render_studio_receipt` and `render_studio_cancel`.
+See [STUDIO-COMMANDS.md](STUDIO-COMMANDS.md).
+
 An app started by `studio_launch` lives inside the MCP server's process and stops when the MCP client disconnects. An
 app started with `npm start` keeps running; the MCP server finds it through `~/.bimja-render/studio.json` (address,
 token, process id; readable only by you; removed when the app stops; `BIMJA_RENDER_STATE` moves it).
