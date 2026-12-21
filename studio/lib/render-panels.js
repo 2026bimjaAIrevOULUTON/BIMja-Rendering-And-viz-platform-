@@ -306,7 +306,9 @@ export const cameraAtTime = (walk, t) => cameraAt(walk, t);
 const touch = (w) => { delete w._curves; delete w._times; };
 const duration = (w) => walkTimes(w).at(-1) || 0;
 const secs = () => Math.max(0.5, Number($("keySecs").value) || 4);
-function thumb() { try { const c = document.createElement("canvas"); c.width = 160; c.height = 90; const s = renderer.domElement; const k = Math.max(160 / s.width, 90 / s.height); c.getContext("2d").drawImage(s, (160 - s.width * k) / 2, (90 - s.height * k) / 2, s.width * k, s.height * k); return c.toDataURL("image/jpeg", 0.6); } catch { return null; } }
+/** What must not be in a picture that is kept (a thumbnail saved with the project): { hide: () => true when it took something out, show: () => {} }. Google's tiles of the live globe are for looking only. */
+export const keepHooks = [];
+function thumb() { const hid = keepHooks.filter((h) => h.hide()); try { if (hid.length) composer.render(); /* the view again, without what may not be kept */ const c = document.createElement("canvas"); c.width = 160; c.height = 90; const s = renderer.domElement; const k = Math.max(160 / s.width, 90 / s.height); c.getContext("2d").drawImage(s, (160 - s.width * k) / 2, (90 - s.height * k) / 2, s.width * k, s.height * k); return c.toDataURL("image/jpeg", 0.6); } catch { return null; } finally { for (const h of hid) h.show(); if (hid.length) dirty(); } }
 function listWalks() {
   const sel = $("walkSel"); sel.textContent = ""; state.walks.forEach((w, i) => sel.append(new Option(`${w.name} (${duration(w).toFixed(1)} s)`, String(i)))); if (walkSel >= state.walks.length) walkSel = state.walks.length - 1; if (walkSel < 0 && state.walks.length) walkSel = 0; sel.value = String(walkSel);
   const box = $("tlKeys"); box.textContent = ""; const w = state.walks[walkSel]; document.dispatchEvent(new CustomEvent("bimja:walks")); /* the timeline marks clips whose video changed */
@@ -380,19 +382,22 @@ export function busy(text) { let o = document.querySelector(".rs-busy"); if (!te
  * Shadow softness). Returns a canvas. The passes are averaged by the browser's own compositing (pass k is drawn over the sum
  * at 1/k), so 4K frames stay quick.
  */
+/** Things to get ready before a final picture is drawn at its size, and to put back after it: { before: async () => {}, after: () => {} } (the live globe waits for its map pictures). */
+export const finalHooks = [];
 export async function renderFrame(width, height, samples) {
   const prev = { pr: renderer.getPixelRatio(), aspect: camera.aspect }; const max = renderer.capabilities.maxTextureSize;
   if (width > max || height > max) throw new Error(`this graphics card draws at most ${max} pixels a side`);
   holdRefine(true); renderer.setPixelRatio(1); composer.setPixelRatio(1); renderer.setSize(width, height, false); composer.setSize(width, height); camera.aspect = width / height; camera.updateProjectionMatrix(); fitShadow(); prepareFinal();
   const out = document.createElement("canvas"); out.width = width; out.height = height; const g = out.getContext("2d"); const soft = softFor(state.display.soft, samples);
   try {
+    for (const h of finalHooks) await h.before?.();
     for (let s = 0; s < samples; s++) { const [jx, jy] = samples > 1 ? pixelShift(s + 1) : [0, 0];
       if (s && soft > 0 && shadowsOn()) { aimSun(s, soft); sun.shadow.needsUpdate = true; } // only where the style draws shadows: X-ray has none, so its shadow map is not drawn again
       camera.setViewOffset(width, height, jx, jy, width, height); composer.render(); g.globalAlpha = 1 / (s + 1); g.drawImage(renderer.domElement, 0, 0, width, height);
       if (s % 4 === 3) await new Promise((r) => setTimeout(r, 0)); }
     g.globalAlpha = 1; if (state.credits?.length) { const t = state.credits.join(" · "), px = Math.max(10, Math.round(height / 72)); g.font = `${px}px system-ui, sans-serif`; const w = g.measureText(t).width + px; g.fillStyle = "rgba(255,255,255,.72)"; g.fillRect(width - w - px * 0.5, height - px * 1.9, w, px * 1.5); g.fillStyle = "#1b2027"; g.textBaseline = "middle"; g.fillText(t, width - w, height - px * 1.15); } /* map data and pictures are shown with their credit, also in what is rendered */
     return out;
-  } finally { camera.clearViewOffset(); aimSun(); shadowDirty(); renderer.setPixelRatio(prev.pr); composer.setPixelRatio(prev.pr); camera.aspect = prev.aspect; resize(); holdRefine(false); }
+  } finally { for (const h of finalHooks) try { h.after?.(); } catch { /* the picture is done either way */ } camera.clearViewOffset(); aimSun(); shadowDirty(); renderer.setPixelRatio(prev.pr); composer.setPixelRatio(prev.pr); camera.aspect = prev.aspect; resize(); holdRefine(false); }
 }
 const toBlob = (c, format) => new Promise((ok) => (format === "jpg" ? c.toBlob(ok, "image/jpeg", 0.95) : c.toBlob(ok, "image/png")));
 const sizeOf = (id) => $(id).value.split("x").map(Number);

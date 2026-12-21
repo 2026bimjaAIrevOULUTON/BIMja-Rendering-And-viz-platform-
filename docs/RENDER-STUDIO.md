@@ -362,6 +362,16 @@ The same panel places the model on the Earth and brings its surroundings in.
 - **Map on the ground.** OpenStreetMap's streets map, or satellite pictures from your own imagery provider: paste the
   tile address they give you (it holds your key and looks like `https://.../{z}/{x}/{y}.jpg?key=...`) and the credit
   line they ask for. The address stays in this browser; it is not saved in the project file.
+- **Live globe under the model.** The real Earth in place of the studio's own sky and ground, streamed while you look.
+  Choose **Streets map (OpenStreetMap)** or **Satellite pictures (my own tile address)** and fly up: the site sits in
+  its district, its country and on the planet, and a site intro comes down onto real map pictures. These two are also
+  in rendered pictures and films. **Google 3D tiles** shows Google's photorealistic 3D city model around the site with
+  your own Google Map Tiles API key (from your Google Cloud account; kept in this browser only). It is for looking
+  only: rendered pictures and films leave Google's tiles out, because Google's terms allow no saving and no tracing.
+  **Model above its ground** raises or lowers the model on the globe. The globe is drawn behind the model, so ground
+  that rises above the model's own ground does not hide it. While it is on, the globe fetches pictures for whatever
+  you look at. Tried on a stand-in map service only: OpenStreetMap's own tiles, a real imagery address and Google's
+  tiles have not been tried from this repository.
 - **What is sent.** Until you press one of these buttons nothing leaves the PC. Pressing them sends the area around
   the site to the map service, which tells it where the site is. On a confidential project, leave them alone.
 - **Credits.** "© OpenStreetMap contributors" (and your imagery credit) shows in the view and is drawn into the

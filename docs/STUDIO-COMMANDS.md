@@ -157,7 +157,7 @@ and the receipt carries a warning that names the models, so that an ambiguous ta
 | `render.video` | Render a video to an MP4 (H.264) and save it on this PC. | `video` (needed), `width`, `height`, `fps`, `quality`, `name` |
 | `site.set` | Where the site is on the Earth, for the site intro. Kept with the project on this PC; nothing is looked up or sent. | `latitude` (needed), `longitude` (needed), `north`, `at` |
 | `site.align` | Work out where the model sits on the Earth from coordinates, and set the site from it. Either survey points known in the model and on the map (two or more also give north; what is left over at each point is reported, so a wrong point or wrong units show), or model_crs when the model itself is drawn in map coordinates (shared coordinates in UTM). Built in: UTM on WGS 84 (EPSG:326xx, 327xx, or "UTM 43N"), EPSG:4326, EPSG:3857; for any other system give the points' latitude and longitude. Nothing is looked up or sent. The model is never moved or scaled. | `points`, `crs`, `model_crs`, `offset`, `north` |
-| `site.context` | The site's surroundings and the map on the ground. surroundings: buildings, roads, water and green from OpenStreetMap as plain massing around the model (kept on this PC after the first request). map: a streets map (OpenStreetMap) or satellite pictures (the tile address the person typed in the studio; it is never given in a command file). Needs the site (site.set or site.align). Running it asks the map service for the area around the site, which tells that service where the site is: say so to the person before running it. Credits are shown in the view and in rendered pictures and films. | `surroundings`, `radius_m`, `map`, `refresh` |
+| `site.context` | The site's surroundings, the map on the ground and the live globe. surroundings: buildings, roads, water and green from OpenStreetMap as plain massing around the model (kept on this PC after the first request). map: a streets map (OpenStreetMap) or satellite pictures (the tile address the person typed in the studio; it is never given in a command file). globe: the real Earth under the model, streamed while the person looks (fly up to see the site in its district and on the planet): streets or imagery put those map pictures on it, also in rendered pictures and films; google is Google's Photorealistic 3D Tiles with the key the person typed in the studio, for looking only (rendered pictures and films leave them out, by Google's terms). Needs the site (site.set or site.align). Running it asks the map service for the area around the site, which tells that service where the site is: say so to the person before running it. Credits are shown in the view and in rendered pictures and films. | `surroundings`, `radius_m`, `map`, `globe`, `lift_m`, `refresh` |
 | `timeline.intro` | Put the site intro at the start of the timeline: the camera comes from the whole Earth down to a view of the model, with the Earth drawn behind it. It ends at a saved view, or at the view on screen. Needs site.set first. A second intro replaces the first. | `view`, `seconds`, `from_km`, `name` |
 | `playback.start` | Play a video, or the whole timeline, in the view (nothing is rendered). Without video and timeline: the video chosen in the Video workspace. | `video`, `timeline`, `from`, `speed`, `paused` |
 | `playback.pause` | Hold what is playing where it is. The person can look around; resume goes on from the same moment. | none |
@@ -309,6 +309,19 @@ off a map. It only does arithmetic: nothing is looked up or sent, and the model 
   on. For satellite pictures the credit line is the one the person typed for their provider, whose terms decide what
   may be rendered and published. Google Earth and Google Maps pictures are not supported: Google's terms do not allow
   saving them, tracing them or films beyond short promotional clips.
+- **The live globe.** `{ "do": "site.context", "globe": "streets" }` puts the model on the real Earth, streamed while
+  the person looks: the map pictures lie on a true globe, so flying up shows the district, the country and the planet
+  with the model in its place, and a site intro (`timeline.intro`) comes down onto real map pictures. `globe:
+  "imagery"` uses the person's own tile address. Both are also in rendered pictures and films (a render waits for the
+  pictures of its view). `globe: "google"` streams Google's Photorealistic 3D Tiles with the Google Map Tiles API key
+  the person typed in the studio (Timeline, Site, Live globe; kept in that browser only, never in a command file or
+  the project): **for looking only**. Rendered pictures and films leave Google's tiles out and show the studio's own
+  ground, the surroundings and the map, because Google's terms allow no saving and no tracing. `lift_m` sets the
+  model above (or, negative, below) the globe's ground; with Google's tiles the ground height under the model is
+  found by itself. `globe: "off"` puts the studio's own sky back. While it is on, the globe fetches pictures for
+  whatever is looked at, so the map service sees where the site is: show the dry run first. The globe is drawn behind
+  the model (it never hides a part of it) by 3d-tiles-renderer (NASA-AMMOS, Apache-2.0), kept in
+  `vendor/3d-tiles-renderer`. `scene.context` returns `site_context.live_globe`.
 - Everything lies flat at the model's ground level (no terrain). Mapped heights are rough; it is a backdrop for
   presentation pictures, not a survey. Moving the site takes the surroundings out (they belong to the old place).
 

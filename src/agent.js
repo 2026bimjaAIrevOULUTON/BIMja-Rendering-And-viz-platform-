@@ -10,7 +10,7 @@ import { writeState, clearState, setLocalStudio } from "./studio.js"; import { b
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), ".."); const STUDIO = join(ROOT, "studio");
 const PKG = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8"));
-const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".json": "application/json", ".png": "image/png", ".jpg": "image/jpeg", ".mp4": "video/mp4", ".webm": "video/webm", ".svg": "image/svg+xml", ".glb": "model/gltf-binary", ".frag": "application/octet-stream", ".hdr": "application/octet-stream", ".bimja": "application/octet-stream", ".mjs": "text/javascript" };
+const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".json": "application/json", ".png": "image/png", ".jpg": "image/jpeg", ".mp4": "video/mp4", ".webm": "video/webm", ".svg": "image/svg+xml", ".glb": "model/gltf-binary", ".frag": "application/octet-stream", ".hdr": "application/octet-stream", ".bimja": "application/octet-stream", ".mjs": "text/javascript", ".wasm": "application/wasm" };
 const THREE_DIRS = [join(ROOT, "node_modules", "three"), join(ROOT, "vendor", "three")]; const THREE_CDN = "https://cdn.jsdelivr.net/npm/three@0.187.0/"; // npm install, else the copy shipped in the zip (scripts/vendor-three.mjs), else the CDN
 const ALLOWED_ORIGINS = [/^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/, /^https:\/\/2026bimjaairevouluton\.github\.io$/i, ...(process.env.BIMJA_RENDER_ORIGINS || "").split(",").filter(Boolean).map((o) => new RegExp(`^${o.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`))];
 
@@ -67,6 +67,9 @@ export function createAgent({ port = 7788, host = "127.0.0.1", token = process.e
         const rel = decodeURIComponent(p.slice("/vendor/three/".length)); const f = THREE_DIRS.map((d) => fileUnder(d, rel)).find((c) => c && existsSync(c) && !statSync(c).isDirectory());
         if (f && existsSync(f) && !statSync(f).isDirectory()) { res.writeHead(200, { "Content-Type": TYPES[extname(f)] || "text/javascript", "Cache-Control": "max-age=3600" }); return createReadStream(f).pipe(res); }
         res.writeHead(302, { Location: THREE_CDN + p.slice("/vendor/three/".length) }); return res.end(); }
+      if (p.startsWith("/vendor/3d-tiles-renderer/")) { /* the 3D tiles renderer of the studio's live globe: node_modules, else the copy shipped in the zip */
+        const rel = decodeURIComponent(p.slice("/vendor/3d-tiles-renderer/".length)); const f = [join(ROOT, "node_modules", "3d-tiles-renderer"), join(ROOT, "vendor", "3d-tiles-renderer")].map((d) => fileUnder(d, rel)).find((c) => c && existsSync(c) && !statSync(c).isDirectory());
+        if (f) { res.writeHead(200, { "Content-Type": TYPES[extname(f)] || "text/javascript", "Cache-Control": "max-age=3600" }); return createReadStream(f).pipe(res); } return send(res, 404, { error: "not found" }); }
       if (!p.startsWith("/api/") && p !== "/mcp") { // the studio itself
         const f = fileUnder(STUDIO, p === "/" ? "index.html" : decodeURIComponent(p.slice(1))); if (!f || !existsSync(f) || statSync(f).isDirectory()) return send(res, 404, "not found", "text/plain");
         res.writeHead(200, { "Content-Type": TYPES[extname(f)] || "application/octet-stream" }); return createReadStream(f).pipe(res);
