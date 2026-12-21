@@ -236,7 +236,7 @@ export function stopFilm() {
   if (p.was.style !== state.display.style) setDisplay({ style: p.was.style }, { quiet: true }); setSection(p.was.section); runtime.plan(true);
 }
 frameHooks.push((now) => { if (!playing) return false; if (playing.paused) { const d = playing.dirty; playing.dirty = false; return !!d; } playing.pos += ((now - playing.clock) / 1000) * playing.speed; playing.clock = now;
-  if (playing.pos >= playing.layout.total) { stopFilm(); return true; } showFilm(); return true; });
+  if (playing.pos >= playing.layout.total) { playing.pos = playing.layout.total; showFilm(); /* the film ends on its last picture, however late this frame came */ stopFilm(); return true; } showFilm(); return true; });
 $("filmPlay").onclick = () => { if (playing) stopFilm(); else playFilm(); };
 /**
  * Render the film as one MP4: every clip with its section box and its display style; a clip that fades in is blended over
