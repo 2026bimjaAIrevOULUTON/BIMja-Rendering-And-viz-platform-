@@ -438,6 +438,6 @@ setScale(1, true); setSun(); setDisplay({}, { quiet: true }); resize(); requestA
 
 // Scripted use (the browser smoke test in CI, and the plugin): open files and wait for detail.
 window.bimjaStudio = { runtime, sun, hemi, controls, frameHooks, materialHooks, selection, select, selectItems, clearSelection, zoomToSelection, openSources, newScene, removeModel, librarySource, aim, frameAll, setSun, setMode, currentView, allViews, state, renderer, scene, camera, composer, dirty, api, THREE,
-  setDisplay, setQuality, STYLES, sky, ground, edge, sharpened: () => accum.count, pointUnder, setSection, clipPlanes };
+  setDisplay, setQuality, STYLES, sky, ground, edge, sharpened: () => accum.count, pointUnder, turnedAbout: () => turn.pivot.toArray(), setSection, clipPlanes };
 const auto = new URLSearchParams(location.search).get("open"); // ?open=<library id>,<library id>: open these from the Library at start
 if (auto && !new URLSearchParams(location.search).get("project")) (async () => { const r = await (await api("/bimja")).json(); const want = auto.split(","); const files = r.files.filter((f) => want.includes(f.id) || want.includes(f.name)); if (files.length) await openSources(files.map((f) => librarySource(f.id, f.name, f.size))); })().catch((e) => info(e.message));
