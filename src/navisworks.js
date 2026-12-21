@@ -127,8 +127,11 @@ function elementMaker(scene, materials) {
   };
 }
 const grow = (b, p) => { for (let c = 0; c < 3; c++) { if (p[c] < b[c]) b[c] = p[c]; if (p[c + 3] > b[c + 3]) b[c + 3] = p[c + 3]; } };
-function exportWarnings(m, count, bbox) {
+export function exportWarnings(m, count, bbox) {
   const warnings = [...(m.warnings || [])]; const span = bbox[3] - bbox[0] + bbox[4] - bbox[1];
+  // the add-in lists every selected item it could not export (issue #10); say so even when its own warning is missing
+  if (m.complete === false && !warnings.some((w) => /omitted|could not be read/.test(String(w))))
+    warnings.push(`the export is not complete: ${m.omitted_count || 0} item(s) omitted and ${m.failed_count || 0} could not be read (see "omitted" in manifest.json)`);
   if (!count) warnings.push("the export has no triangle geometry (was anything selected?)");
   else if (span > 20000) warnings.push(`the model spans ${Math.round(span)} m: check units (manifest says ${m.units?.source || "unknown"}, scale ${m.units?.to_metres ?? "?"})`);
   else if (span < 0.05) warnings.push("the model is smaller than 5 cm: check units");
@@ -202,7 +205,8 @@ export async function streamExport(dir, outDir, { materials = "model", project, 
   if (withFrag) { const idx = { format: PARTS_FORMAT, version: 1, elements: count, triangles, bytes: parts.reduce((s, p) => s + p.bytes, 0), parts }; writeFileSync(join(partsDir, PARTS_INDEX), JSON.stringify(idx, null, 1));
     frag = { index: join(partsDir, PARTS_INDEX), parts: parts.length, bytes: idx.bytes }; }
   else if (fragments) warnings.push("no Fragments: run `npm install` to add @thatopen/fragments and web-ifc, then send again");
-  return { elements: count, triangles, ...(instanced ? { instances: instanced, triangles_stored: stored } : {}), simplify: m.simplify || null, bbox: count ? bbox.map((n) => Math.round(n * 100) / 100) : null, warnings, viewpoints: ex.viewpoints, scene_bytes: sceneBytes, scene_parts: sceneParts.length, fragments: frag, seconds: Math.round((Date.now() - t0) / 100) / 10 };
+  return { elements: count, triangles, ...(instanced ? { instances: instanced, triangles_stored: stored } : {}), simplify: m.simplify || null,
+    ...(m.complete != null ? { complete: m.complete, omitted_count: m.omitted_count || 0 } : {}), ...(m.primitives ? { primitives: m.primitives } : {}), bbox: count ? bbox.map((n) => Math.round(n * 100) / 100) : null, warnings, viewpoints: ex.viewpoints, scene_bytes: sceneBytes, scene_parts: sceneParts.length, fragments: frag, seconds: Math.round((Date.now() - t0) / 100) / 10 };
 }
 
 // ------------------------------------------------------------------ viewpoints -> cameras, shots, jobs
@@ -361,10 +365,11 @@ export async function navisworksStatus(opts = {}) {
 }
 /** Ask the add-in to export the current selection, then convert it. out_dir must be an absolute folder on the Navisworks PC. */
 /** The add-in's simplify settings (navisworks/src/Core/Simplifier.cs) for an export request, only those given. */
-export function simplifyBody({ simplify, min_size_m, detail_m, instances } = {}) {
+export function simplifyBody({ simplify, min_size_m, detail_m, instances, line_width_m } = {}) {
   if (simplify != null && !["none", "light", "strong", "auto"].includes(simplify)) fail("simplify must be none, light, strong or auto");
   for (const [k, v] of Object.entries({ min_size_m, detail_m })) if (v != null && !(Number(v) >= 0 && Number(v) <= 10)) fail(`${k} must be metres between 0 and 10`);
-  const b = {}; if (simplify != null) b.simplify = simplify; if (min_size_m != null) b.min_size_m = Number(min_size_m); if (detail_m != null) b.detail_m = Number(detail_m); if (instances != null) b.instances = !!instances; return b;
+  if (line_width_m != null && !(Number(line_width_m) >= 0.001 && Number(line_width_m) <= 1)) fail("line_width_m must be metres between 0.001 and 1");
+  const b = {}; if (line_width_m != null) b.line_width_m = Number(line_width_m); if (simplify != null) b.simplify = simplify; if (min_size_m != null) b.min_size_m = Number(min_size_m); if (detail_m != null) b.detail_m = Number(detail_m); if (instances != null) b.instances = !!instances; return b;
 }
 const sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
 /** GET /api/export/status: running | done | failed | cancelled for a request id (or the running / last export). */

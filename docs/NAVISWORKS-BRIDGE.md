@@ -38,6 +38,14 @@ Navisworks can save NWD, NWC, DWF/DWFx, FBX and a few others. It has no native I
 | **FBX** | Not used | Needs Autodesk's FBX SDK to read reliably, and loses per-item ids in many cases. |
 | **NWD / NWC** | Not used | Proprietary, readable only through Autodesk software. |
 
+### Lines, points and what was left out
+
+Navisworks hands an item's geometry over as triangles, lines, points and snap points. The add-in keeps all of them except snap points (issue #10): grid lines, setting-out, 2D linework from DWG and survey points used to vanish, and a selection of only lines had nothing to export.
+
+- **Lines** become square rods and **points** small octahedra (1.25 times as wide), `line_width_m` wide (default 0.02 m; `navisworks_send_scene`, `navisworks_export_selection` and `POST /api/export` take `line_width_m`). They go through the export like any other triangles, so the studio, the GLB, IFC, Fragments and Blender all show them, each with its item's id, transform and units. Simplify's `detail_m` does not thin them; repeated parts with lines are read for every copy.
+- Each such node carries `extras.geometry` (`lines`, `points` or `mixed`) and `extras.linework` (`lines`, `points`, `width_m`).
+- **Nothing is left out silently.** `manifest.json` (and the export's result) has `complete` (true when no selected item was omitted and none failed to read), `omitted_count`, `failed_count`, `omitted` (the first 200, each with `name` and `reason`, such as `only snap points`) and `primitives` (lines, points, snap points ignored, zero-length lines dropped, items with lines, points or both, the triangles the rods added). Items left out on purpose by simplify are counted in its own block. The Node converter adds a warning when an export is not complete.
+
 ### Coordinate frames
 
 - **Navisworks model frame:** z-up, in model units. The add-in converts to metres.
@@ -329,7 +337,7 @@ Tested in CI and on Linux:
 - The Node client's transport (error codes, stale bridge file, busy heartbeat, reconcile after a timeout or dropped connection, one export per request id) runs against a stand-in bridge in `tests/navisworks-transport.mjs`.
 - The whole add-in compiles against stand-in Autodesk types (`navisworks/check/`, compile check only).
 - The add-in's tree walk, material finder and geometry read run on an invented model built from those stand-in types (`navisworks/tests/WalkTests.cs`): the same items in the same order, the same model file, material and tree path as the way they were found before, and a repeated part read once with the same meshes as when every copy is read.
-- A GLB written by the C# code is read correctly by Node.
+- A GLB written by the C# code is read correctly by Node, including lines and points turned into rods and markers (`navisworks/tests/LineworkTests.cs`: Navisworks' `Line`, `Point` and `SnapPoint` callbacks on stand-in fragments, a line-only item 5 km from the origin, a mixed item, omitted items with reasons).
 - Navisworks-style exports convert to scene, IFC and Fragments; viz edits apply; render jobs pass the job checks.
 - Blender rendered a viz state with a section box and material overrides, and a walkthrough MP4 from converted viewpoints.
 - Over MCP (stdio), every `viz_*` tool was called once on a sample project, then `viz_render_jobs` and `render_wait` produced a walkthrough MP4 with Blender.
@@ -342,6 +350,7 @@ Not tested yet:
 - The online Studio on GitHub Pages: its deploy fails until Pages is turned on for the repo (Settings → Pages → Source: GitHub Actions).
 - Very large models from a real Navisworks file. The streaming path was measured with the public Schependomlaan sample repeated up to 44 million triangles (see [Heavy models](#heavy-models)), not with a real federated NWD, and the parts have not been opened in a browser yet.
 - The export speed-ups of 0.3.2 in Navisworks itself (see [Export speed](#export-speed)): they were checked against the old way of working on an invented model made of stand-in types, which says the results are the same and the calls are fewer, not how many seconds a real model saves. In particular, that Navisworks lists the fragments of every copy of a shared part in the same order for each copy is assumed; an item for which that does not hold fails its bounding-box check and is read itself.
+- Lines and points from a real Navisworks model (grid lines, DWG linework): whether Navisworks calls `Line` and `Point` for them as the COM documentation says, and whether 2 cm rods read well at the model's scale.
 - Simplify on a real Navisworks file. It was measured on an invented data centre of 302 million triangles (see [Scale test](#scale-test)), not on a real NWD.
 
 ## Licences and third-party terms

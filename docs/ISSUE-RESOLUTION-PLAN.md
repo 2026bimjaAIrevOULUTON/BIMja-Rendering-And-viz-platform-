@@ -53,6 +53,8 @@ Both commits pass all four commands above on Linux (Fragments not installed loca
 
 ## Step 1. Lines and points end to end (#10 = #12 item 5)
 
+> **Status (December 2026):** done on main's current pipeline, which has moved on a long way since the reference branch (simplify, instances, streaming, .bimja). Instead of new line primitives in every downstream format, the add-in turns lines into thin rods and points into small markers itself (`navisworks/src/Core/Linework.cs`), so the .bimja studio files, GLB, IFC, Fragments and Blender need no changes; omitted items are listed with reasons (`complete`, `omitted`, `primitives` in `manifest.json`). Tests: `navisworks/tests/LineworkTests.cs`, `tests/navisworks.mjs`. Details: [NAVISWORKS-BRIDGE.md, Lines, points and what was left out](NAVISWORKS-BRIDGE.md#lines-points-and-what-was-left-out). Still needs the owner's check in Navisworks with a model that has grid lines. The plan below is kept for the record.
+
 **Root cause (main).**
 - `navisworks/src/Navisworks/Geometry.cs`: `PrimitiveCollector.Line` and `Point` ignore what Navisworks sends; only `Triangle` reaches `MeshBuilder`.
 - `navisworks/src/Core/MeshBuilder.cs` stores triangles only, so a line-only item is "empty".
