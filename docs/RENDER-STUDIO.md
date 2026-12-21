@@ -438,6 +438,11 @@ under a name on this PC (`projects/_studio/<name>.json`). **Projects** lists the
 Library when they are still there and tells you which ones to add by hand. The studio also remembers the last settings for
 each set of models in this browser and restores them when the same files are opened again.
 
+**Engineering services.** Clicking an element shows its service and discipline with where they were read from (its
+layer, tree branch, name or source file), or "not classified". Material rules can go by *Engineering service*,
+*Discipline* and *System*. Counting, materials by service and property search are commands:
+[STUDIO-COMMANDS.md](STUDIO-COMMANDS.md) (Engineering services).
+
 **The whole project as one file.** In **Projects**, type a path (or press **Browse** on Windows) and press **Save as
 file**: one `.bimjaapp` file with every open model and everything set in the studio. Keep it in any folder, copy it to
 another PC, and open it there with **Open file**: the exported .bimja files are not needed. The dialog shows the real

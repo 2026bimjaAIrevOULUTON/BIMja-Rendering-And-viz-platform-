@@ -118,6 +118,8 @@ and the receipt carries a warning that names the models, so that an ambiguous ta
 |---|---|---|
 | `scene.context` | What is open: models, views, videos, timeline clips, materials in use, light, display style, section box. tree_depth adds the model tree's branches down to that depth with element counts. | `tree_depth` |
 | `scene.diagnostics` | Measured figures of the studio as it runs: geometry held in detail against the budget, parts loading or failed, draw calls, frame time, memory where the browser tells it, every video with its length in metres and seconds (and for a drawn walk what was drawn against what steadying made), timeline clips against their videos. | none |
+| `scene.inventory` | Count the open models' elements by engineering service, discipline, system, category, class, layer, source file, material or model, with how many have a material rule, the rules that overlap, and what could not be classified. Services are read from names, layers, tree branches and source files (and say from where), not guessed. | `by`, `model`, `top` |
+| `scene.find` | Search the elements' property sets (the ones Navisworks shows, when the export carried them): elements whose property name and value contain the texts, the values found with counts, and a sample. | `property`, `value`, `model`, `limit`, `select` |
 | `message` | Show a short note on the studio's status line. | `text` (needed) |
 | `models.open` | Open .bimja files from the Library on this PC (the projects folder and the Navisworks export folder), by file name. | `files` (needed), `replace` |
 | `models.remove` | Take one open model out of the scene. Materials, light, views and videos stay. | `model` (needed) |
@@ -138,6 +140,7 @@ and the receipt carries a warning that names the models, so that an ambiguous ta
 | `select` | Select elements (they turn red in the view and the tree). Without select: clear the selection. | `select` |
 | `visibility.set` | Hide elements, show hidden ones again, show only some, or show everything. | `select`, `show` (needed) |
 | `material.set` | Give elements a material from the library (names: scene.context, materials.library). Only how the studio draws them changes: the model file and its engineering data stay as they are. color overrides the material's colour. | `select` (needed), `material` (needed), `color` |
+| `material.services` | Give every engineering service found in the open models its material (chilled water blue pipe, fire water red pipe, ducts and cable trays galvanised, and so on), as material rules by service placed before the person's own rules. scene.inventory shows what was read first. | `services`, `materials` |
 | `material.reset` | Undo material.set for a select (the same select as was used), or for everything when all is true. | `select`, `all` |
 | `material.mode` | Automatic materials (the library's look for telling names) or the colours Navisworks gave. | `automatic` (needed) |
 | `light.set` | Sun, sky and ground. | `preset`, `hour`, `day`, `latitude`, `north`, `exposure`, `sun`, `fill`, `haze`, `glow`, `distance_haze`, `ground` |
@@ -345,6 +348,50 @@ Nothing is rendered: the video or the timeline plays in the 3D view, as the Play
 - `playback.status` and every playback row return `playback`: `{ playing: "video" | "timeline", name or clip,
   at_seconds, seconds, paused, speed }`, or `null` when nothing plays. A video that reaches its end stops by itself.
 - A render stops what is playing first.
+
+## Engineering services
+
+A Navisworks export gives every element its name, layer, category, type, branch of the selection tree and source file.
+Service codes and names live there (a layer `M-CHWS-L02`, a branch `Fire Water`). The studio reads them
+(`studio/lib/services.js`) and says for every element where the service was read from. Nothing is guessed: an
+element with no sign of a service stays unclassified, and a two-letter code alone (`SA`, `FW`) is marked to be
+checked. This is a presentation aid, not engineering data.
+
+| Service | id | Material from `material.services` |
+|---|---|---|
+| Chilled water | `chilled_water` | blue pipe |
+| Condenser water | `condenser_water` | green pipe |
+| ELV and controls | `elv` | grey plastic |
+| Fire water | `fire_water` | red pipe |
+| Drainage | `drainage` | pvc |
+| Domestic water | `domestic_water` | copper |
+| Refrigerant | `refrigerant` | copper |
+| Fuel | `fuel` | yellow pipe |
+| Gas and compressed air | `gas` | yellow pipe |
+| HVAC ducts | `hvac_duct` | galvanised |
+| Cable trays | `cable_tray` | galvanised |
+| Electrical | `electrical` | dark equipment |
+| HVAC equipment | `hvac_equipment` | equipment |
+| Racks and IT | `it_racks` | server rack |
+
+- `{ "do": "scene.inventory", "by": "service" }` counts the elements by service (or `discipline`, `system`,
+  `category`, `class`, `layer`, `source`, `material`, `model`): each group with how many elements have a
+  material rule and how many are hidden, where the services were read from (`read_from`), the kinds of elements that
+  could not be classified (`unclassified_kinds`), and under `materials` the elements that two rules with different
+  materials both pick, with the rule that wins.
+- A select takes `service`, `discipline` and `system` like any other field:
+  `{ "do": "material.set", "select": { "service": "chilled water" }, "material": "blue pipe" }`,
+  `{ "do": "visibility.set", "select": { "discipline": "electrical" }, "show": "only" }`.
+  `"service": "unclassified"` picks the elements with none. The same three fields are in the Materials panel's rule list.
+- `{ "do": "material.services" }` gives every service found its material as rules by service. They are placed before
+  the person's own rules, so a rule the person made still wins. `services` limits it; `materials` names another
+  library material for a service. Show the dry run first: it lists the services, counts and materials.
+- `{ "do": "scene.find", "property": "System Name", "value": "CHW" }` searches the property sets Navisworks shows,
+  where the export carried them, and returns the count, the values found with their counts and a sample;
+  `select: true` selects them. The Export BIMja button writes basic properties (name, category, type, layer, material,
+  source, tree), so a model exported that way answers "carries no property sets"; an export with `properties: "all"`
+  (`navisworks_send_scene` or the add-in's local API) carries them. An element that states its own `service`,
+  `system_name` or `system_type` is taken at its word before anything is read from names.
 
 ## The whole project as one file
 

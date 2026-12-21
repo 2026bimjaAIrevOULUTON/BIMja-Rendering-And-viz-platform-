@@ -13,7 +13,7 @@ import { GTAOPass } from "three/addons/postprocessing/GTAOPass.js";
 import { SMAAPass } from "three/addons/postprocessing/SMAAPass.js";
 import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
 import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js";
-import { BimjaRuntime, fileSource, urlSource } from "./bimja-runtime.js";
+import { BimjaRuntime, fileSource, urlSource } from "./bimja-runtime.js"; import { serviceOf, disciplineOf } from "./services.js";
 import { viewpointCamera } from "./bimja-decode.js";
 import { sunDirection } from "./bimja-plan.js";
 import { fileMaterial, forgetFileMaterials, eachMaterial } from "./render-materials.js";
@@ -353,7 +353,7 @@ export async function selectItems(items, { from = "tree" } = {}) {
   if (items.length > 1) { const name = (it) => (it.branch != null ? it.branch.split(" / ").pop() || modelName(it.model) : it.elements.length === 1 ? it.record?.name || it.record?.id || "(no name)" : it.label || `${it.elements.length.toLocaleString()} elements`);
     html = `<dl class="props">${row("Selected", selectionSummary(items).text)}</dl><ul class="picked">${items.slice(0, 12).map((it) => `<li><span>${esc(name(it))}</span><small>${it.elements.length > 1 ? `${it.elements.length.toLocaleString()} elements, ` : ""}${esc(modelName(it.model))}</small></li>`).join("")}${items.length > 12 ? `<li><small>and ${(items.length - 12).toLocaleString()} more</small></li>` : ""}</ul><p class="hint">Ctrl-click adds a part or takes it out. Esc clears the selection.</p>`; }
   else if (last.elements.length > 1) html = `<dl class="props">${row("Selected", `${last.elements.length.toLocaleString()} elements`)}${row("Branch", last.label)}${row("Model", modelName(last.model))}</dl>`;
-  else { html = `<dl class="props">${row("Name", el.name)}${row("Class", el.class)}${row("Category", el.category)}${row("Type", el.type)}${row("Layer", el.layer)}${row("Material", el.material)}${row("Source", el.source)}${row("Tree", Array.isArray(el.path) ? [...el.path].reverse() : el.path)}${row("Id", el.id)}${row("Model", modelName(last.model))}</dl>`;
+  else { html = `<dl class="props">${row("Name", el.name)}${row("Class", el.class)}${row("Category", el.category)}${row("Type", el.type)}${row("Layer", el.layer)}${row("Material", el.material)}${(() => { const sv = serviceOf(el); return row("Service", sv ? `${sv.name} (read from ${sv.from}: ${sv.matched}${sv.confidence === "short code" ? ", a two-letter code: check" : ""})` : "not classified") + row("Discipline", disciplineOf(el)); })()}${row("Source", el.source)}${row("Tree", Array.isArray(el.path) ? [...el.path].reverse() : el.path)}${row("Id", el.id)}${row("Model", modelName(last.model))}</dl>`;
     $("props").innerHTML = html; const props = (await runtime.properties(last.model))[last.elements[0]]; if (selection.items !== items) return;
     if (props) for (const [cat, p] of Object.entries(props)) html += `<details class="props"><summary>${esc(cat)}</summary><dl>${Object.entries(p || {}).map(([k, v]) => row(k, typeof v === "object" ? JSON.stringify(v) : v)).join("")}</dl></details>`; }
   $("props").innerHTML = html;
