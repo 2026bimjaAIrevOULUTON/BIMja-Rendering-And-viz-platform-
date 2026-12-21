@@ -60,7 +60,7 @@ function Write-PackageContents {
     }
     $xml = @(
         '<?xml version="1.0" encoding="utf-8"?>',
-        '<ApplicationPackage SchemaVersion="1.0" AutodeskProduct="Navisworks" ProductType="Application" Name="BIMja Render Studio" Description="Export the Navisworks selection to the BIMja rendering studio" AppVersion="0.3.2" FriendlyVersion="0.3.2" ProductCode="{6A7D7C5E-2B1F-4B7A-9C55-B1A7A0D26F01}" UpgradeCode="{C0E1B7F4-83A2-4C0D-A0D3-5E8F0B1D2A02}">',
+        '<ApplicationPackage SchemaVersion="1.0" AutodeskProduct="Navisworks" ProductType="Application" Name="BIMja Render Studio" Description="Export the Navisworks selection to the BIMja rendering studio" AppVersion="0.3.3" FriendlyVersion="0.3.3" ProductCode="{6A7D7C5E-2B1F-4B7A-9C55-B1A7A0D26F01}" UpgradeCode="{C0E1B7F4-83A2-4C0D-A0D3-5E8F0B1D2A02}">',
         '  <CompanyDetails Name="BIMja" Url="https://github.com/2026bimjaAIrevOULUTON/BIMja-Rendering-And-viz-platform-" />'
     ) + $blocks + '</ApplicationPackage>'
     Set-Content -LiteralPath (Join-Path $bundle "PackageContents.xml") -Value $xml -Encoding UTF8

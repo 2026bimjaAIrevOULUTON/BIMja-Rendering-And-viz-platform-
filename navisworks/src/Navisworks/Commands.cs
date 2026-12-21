@@ -64,20 +64,15 @@ namespace BIMja.NavisworksBridge.Navisworks
 
         // ------------------------------------------------------------------ Connect
 
+        /// <summary>
+        /// Connect: start the local API if it is not running, open the studio, and show the connection window (StatusWindow.cs):
+        /// a resizable window with a live heartbeat, the model, the project, the studio and the last export (issue #11).
+        /// </summary>
         internal static void Connect()
         {
             Bridge.Start();
             var studio = ShowInStudio(null, null, "open");
-            var doc = NwApp.ActiveDocument;
-            MessageBox.Show(
-                "Navisworks: " + (Bridge.Running ? "connected (this PC only)" : Bridge.Status) + "\n" +
-                "Model: " + (doc == null ? "none open" : string.IsNullOrEmpty(doc.FileName) ? doc.Title : Path.GetFileName(doc.FileName)) + "\n" +
-                "Studio: " + studio + "\n\n" +
-                "Next:\n" +
-                "  Export BIMja: writes the selection (or the whole model) as .bimja files.\n" +
-                "  Send / Update: exports again and updates the open studio page.\n" +
-                "  In the studio, Materials > Sync from Navisworks reads this model's materials as they are now.",
-                Title, MessageBoxButtons.OK, MessageBoxIcon.Information);
+            StatusWindow.ShowOrFocus(studio);
         }
 
         // ------------------------------------------------------------------ Export BIMja and Send / Update

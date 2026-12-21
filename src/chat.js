@@ -16,6 +16,29 @@ const LOCAL_URLS = [DEFAULT_URL, "http://127.0.0.1:8000/v1", "http://127.0.0.1:1
 const PREFERRED = [/gpt-oss/i, /qwen3/i, /qwen2\.5/i, /llama3\.[123]/i, /mistral-(small|nemo)/i, /command-r/i, /granite/i];
 const PROJECT = /^[\w][\w.-]{0,63}$/;
 const fail = (m) => { throw Object.assign(new Error(m), { code: "bad_arg" }); };
+/**
+ * The part of a model's answer the person should see. Reasoning models (gpt-oss, Qwen3, DeepSeek-R1) can send their
+ * reasoning inside the text: gpt-oss's Harmony channels (<|channel|>analysis ... <|end|>, then <|channel|>final<|message|>)
+ * when the server does not parse them, or <think> ... </think>. That reasoning is not meant for the person (the gpt-oss
+ * model card says so), so it is taken out; a separate reasoning_content field is never shown either.
+ */
+export function visibleText(content) {
+  let t = String(content ?? "");
+  const final = t.lastIndexOf("<|channel|>final<|message|>");
+  if (final >= 0) t = t.slice(final + "<|channel|>final<|message|>".length);
+  t = t.replace(/<\|channel\|>(?:analysis|commentary)[^]*?(?:<\|end\|>|$)/g, "").replace(/<think>[^]*?(?:<\/think>|$)/gi, "");
+  if (/<\|[a-z]+\|>/.test(t)) t = t.replace(/<\|start\|>\s*assistant/g, "").replace(/<\|(?:start|end|return|message|channel|call)\|>/g, "");
+  return t.trim();
+}
+/** gpt-oss reads its reasoning effort from the system prompt: low keeps a model on a CPU answering in seconds, not minutes. */
+export function withReasoning(model, messages) {
+  if (!/gpt-oss/i.test(String(model || "")) || process.env.BIMJA_CHAT_REASONING === "off") return messages;
+  const level = /^(low|medium|high)$/.test(process.env.BIMJA_CHAT_REASONING || "") ? process.env.BIMJA_CHAT_REASONING : "low";
+  const [first, ...rest] = messages;
+  return first?.role === "system" ? [{ ...first, content: `Reasoning: ${level}\n\n${first.content}` }, ...rest] : [{ role: "system", content: `Reasoning: ${level}` }, ...messages];
+}
+/** An answer with no visible text, only reasoning: the model ran out of tokens while thinking. */
+const emptyAnswer = (msg) => !visibleText(msg.content) && (msg.reasoning_content || msg.reasoning || /<\|channel\|>analysis|<think>/i.test(String(msg.content || "")));
 const local = (u) => { try { return ["127.0.0.1", "localhost", "::1", "[::1]"].includes(new URL(u).hostname); } catch { return false; } };
 
 export function chatConfig(over = {}) {
@@ -36,8 +59,9 @@ async function detect(cfg) {
 export async function findModel(over) { const cfg = chatConfig(over); const d = await detect(cfg); return { cfg: { ...cfg, url: d.url || cfg.url }, found: d, local: local(d.url || cfg.url) }; }
 export function forgetModel() { cache.value = null; }
 export async function askModel(cfg, model, messages, { max_tokens = 1200 } = {}) {
-  const r = await fetch(`${cfg.url}/chat/completions`, { method: "POST", headers: { "Content-Type": "application/json", ...(cfg.key ? { Authorization: `Bearer ${cfg.key}` } : {}) }, signal: AbortSignal.timeout(cfg.timeout_s * 1000), body: JSON.stringify({ model, messages, temperature: 0.2, max_tokens, stream: false }) });
-  if (!r.ok) throw new Error(`HTTP ${r.status} ${(await r.text()).slice(0, 200)}`); const msg = (await r.json()).choices?.[0]?.message; if (!msg) throw new Error("empty answer"); return String(msg.content || "");
+  const r = await fetch(`${cfg.url}/chat/completions`, { method: "POST", headers: { "Content-Type": "application/json", ...(cfg.key ? { Authorization: `Bearer ${cfg.key}` } : {}) }, signal: AbortSignal.timeout(cfg.timeout_s * 1000), body: JSON.stringify({ model, messages: withReasoning(model, messages), temperature: 0.2, max_tokens, stream: false }) });
+  if (!r.ok) throw new Error(`HTTP ${r.status} ${(await r.text()).slice(0, 200)}`); const msg = (await r.json()).choices?.[0]?.message; if (!msg) throw new Error("empty answer");
+  if (emptyAnswer(msg)) throw new Error("the model used its whole answer on reasoning; ask again, or set BIMJA_CHAT_REASONING=low"); return visibleText(msg.content);
 }
 /** Which engine the chat uses and what it costs. */
 export async function chatStatus(over) { const cfg = chatConfig(over); const d = await detect(cfg);
@@ -100,11 +124,13 @@ async function llmTurn(msgs, app, ctx, steps, cfg, model) {
   const convo = [{ role: "system", content: systemPrompt(app, ctx, pc) }, ...msgs];
   for (let round = 0; round < 8; round++) {
     const r = await fetch(`${cfg.url}/chat/completions`, { method: "POST", headers: { "Content-Type": "application/json", ...(cfg.key ? { Authorization: `Bearer ${cfg.key}` } : {}) }, signal: AbortSignal.timeout(cfg.timeout_s * 1000),
-      body: JSON.stringify({ model, messages: convo, tools: fns, tool_choice: "auto", temperature: 0.2, stream: false }) });
+      body: JSON.stringify({ model, messages: withReasoning(model, convo), tools: fns, tool_choice: "auto", temperature: 0.2, stream: false }) });
     if (!r.ok) throw new Error(`HTTP ${r.status} ${(await r.text()).slice(0, 200)}`);
     const msg = (await r.json()).choices?.[0]?.message; if (!msg) throw new Error("empty answer");
-    const calls = msg.tool_calls || []; if (!calls.length) return { reply: (msg.content || "").trim() || "Done.", steps, actions: ctx.actions, project: ctx.project, engine: "llm", model };
-    convo.push({ role: "assistant", content: msg.content || "", tool_calls: calls });
+    const calls = msg.tool_calls || [];
+    if (!calls.length) { if (emptyAnswer(msg)) throw new Error("the model used its whole answer on reasoning; ask again, or set BIMJA_CHAT_REASONING=low");
+      return { reply: visibleText(msg.content) || "Done.", steps, actions: ctx.actions, project: ctx.project, engine: "llm", model }; }
+    convo.push({ role: "assistant", content: visibleText(msg.content), tool_calls: calls });
     for (const c of calls) { let args = {}; try { args = typeof c.function?.arguments === "string" ? JSON.parse(c.function.arguments || "{}") : c.function?.arguments || {}; } catch { args = {}; }
       const res = await runTool(tools, c.function?.name, args, steps); convo.push({ role: "tool", tool_call_id: c.id, name: c.function?.name, content: short(res) }); }
   }

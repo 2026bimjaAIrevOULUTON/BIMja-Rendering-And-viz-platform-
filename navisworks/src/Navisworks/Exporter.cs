@@ -23,6 +23,7 @@ namespace BIMja.NavisworksBridge.Navisworks
         public double? MinSizeM;              // leave out items smaller than this (metres); overrides the preset
         public double? DetailM;               // merge corners closer than this (metres); overrides the preset
         public bool Instances = true;         // repeated parts become instances (lossless)
+        public double LineWidthM = Linework.DefaultWidthM; // lines are exported as rods this wide, points as octahedra (Core/Linework.cs)
         public string Format = "glb";         // glb (model.glb, for Send scene) | bimja (.bimja files for the local rendering studio, see docs/BIMJA-FORMAT.md)
         public string Batches = "whole";      // .bimja only: whole (one file) | models (one file per loaded model / NWC) | items (one file per batch_max_items items)
         public int BatchMaxItems = 200000;
@@ -240,7 +241,8 @@ namespace BIMja.NavisworksBridge.Navisworks
                 if (expected != null && run.Convention != null) { var c0 = run.Convention.Value; matches = m => { double e = MeshBuilder.BoxError(m.WorldBox(c0), expected); measured = e; return e <= 0.02; }; }
                 bool fromMemory = Geometry.Collect(it, mb, run.Shared, matches);
                 t = run.Times.Add("geometry from Navisworks", t);
-                if (mb.Triangles == 0) return;
+                // nothing to show: listed in the manifest with the reason, never left out silently (issue #10)
+                if (mb.IsEmpty) { run.Pipe.Add(new RawItem { Name = l.Name ?? "item " + n, Omitted = mb.SnapPoints > 0 ? "only snap points" : "no triangles, lines or points" }); return; }
                 if (run.Convention == null && expected != null)
                 {
                     run.Convention = mb.BestConvention(expected, out var err);
@@ -303,7 +305,7 @@ namespace BIMja.NavisworksBridge.Navisworks
                 using (var pipe = new ExportPipeline(s, offset, o.MaxTriangles, "the export would store more than {0} triangles after simplifying; select less, use simplify light or strong, or raise max_triangles", times))
                 {
                     // from here the writer thread owns glb and simp, until pipe.Finish() has returned
-                    simp = new Simplifier(glb, so); run.Pipe = pipe; pipe.Begin(simp, warnings);
+                    simp = new Simplifier(glb, so); run.Pipe = pipe; pipe.LineWidthM = o.LineWidthM; pipe.Begin(simp, warnings);
                     for (int n = 0; n < items.Count; n++)
                     {
                         ExportJobs.ThrowIfCancelled(o.Job); if ((n & 31) == 0 && !progress.Update((double)n / items.Count)) throw new ExportCancelledException("export cancelled in Navisworks");
@@ -315,6 +317,7 @@ namespace BIMja.NavisworksBridge.Navisworks
                     if (pipe.Failed > 5) warnings.Add($"{pipe.Failed} items could not be read in total");
                     if (pipe.Mismatched > 0) warnings.Add($"{pipe.Mismatched} items do not line up with their Navisworks bounding box; check them in the viewer");
                     if (simp.ItemsSmall > 0) warnings.Add($"{simp.ItemsSmall:N0} items smaller than {so.MinSizeM * 100:0.#} cm were left out (simplify {so.Preset})");
+                    LineworkWarnings(pipe, warnings);
                 }
             }
             finally { NwApp.EndProgress(); }
@@ -332,13 +335,28 @@ namespace BIMja.NavisworksBridge.Navisworks
                 ["timing"] = times.Report(), ["repeated_parts"] = run.Shared.Report(),
                 ["note"] = "Presentation geometry for visualisation. Not a survey or engineering output.",
             };
+            run.Pipe.Completeness(manifest); // complete, omitted_count, omitted, primitives (issue #10)
             File.WriteAllText(Path.Combine(dir, "manifest.json"), Json.Write(manifest, indent: true), new UTF8Encoding(false));
             File.WriteAllText(Path.Combine(dir, "viewpoints.json"), Json.Write(vps, indent: true), new UTF8Encoding(false));
             return new Dictionary<string, object>
             {
                 ["dir"] = dir, ["items"] = exported, ["triangles"] = triangles, ["triangles_stored"] = simp.TrianglesWritten, ["instanced"] = simp.ItemsInstanced, ["left_out_small"] = simp.ItemsSmall,
                 ["simplify"] = so.Preset, ["viewpoints"] = ((List<object>)vps["viewpoints"]).Count, ["warnings"] = warnings, ["timing"] = times.Report(), ["repeated_parts"] = run.Shared.Report(),
+                ["complete"] = manifest["complete"], ["omitted_count"] = manifest["omitted_count"], ["primitives"] = manifest["primitives"],
             };
+        }
+
+        /// <summary>What the person must hear about lines, points and omitted items (issue #10): added to the export's warnings.</summary>
+        static void LineworkWarnings(ExportPipeline pipe, List<object> warnings)
+        {
+            if (pipe.Lines > 0 || pipe.Points > 0)
+                warnings.Add($"{pipe.Lines:N0} lines and {pipe.Points:N0} points kept as {pipe.LineWidthM * 100:0.#} cm rods and markers ({pipe.ItemsWithLines:N0} items with lines, {pipe.ItemsWithPoints:N0} with points)");
+            if (pipe.LinesZeroLength > 0) warnings.Add($"{pipe.LinesZeroLength:N0} lines of zero length were left out");
+            if (pipe.OmittedCount > 0)
+            {
+                var first = string.Join(", ", pipe.Omitted.Take(3).Select(x => { var d = (Dictionary<string, object>)x; return $"{d["name"]} ({d["reason"]})"; }));
+                warnings.Add($"{pipe.OmittedCount:N0} selected items had nothing to export and are listed under 'omitted' in manifest.json: {first}{(pipe.OmittedCount > 3 ? ", ..." : "")}");
+            }
         }
 
         /// <summary>The top of an item's tree: the loaded model (NWC, NWD, DWG ...) it belongs to.</summary>
@@ -504,7 +522,8 @@ namespace BIMja.NavisworksBridge.Navisworks
             string addIn = typeof(Exporter).Assembly.GetName().Version.ToString(), navisworks = NavisworksVersion;
             var progress = NwApp.BeginProgress("BIMja: exporting .bimja");
             BimjaWriter open = null; // the file the writer thread has open: closed here when the export stops early
-            var pipe = new ExportPipeline(s, offset, o.MaxTriangles, "a .bimja file would store more than {0} triangles after simplifying; use batches, simplify light or strong, or raise max_triangles", times);
+            var pipe = new ExportPipeline(s, offset, o.MaxTriangles, "a .bimja file would store more than {0} triangles after simplifying; use batches, simplify light or strong, or raise max_triangles", times) { LineWidthM = o.LineWidthM };
+            long allOmitted = 0;
             try
             {
                 run.Pipe = pipe;
@@ -531,7 +550,8 @@ namespace BIMja.NavisworksBridge.Navisworks
                         try
                         {
                             if (simp.ItemsSmall > 0) batchWarnings.Add($"{simp.ItemsSmall:N0} items smaller than {so.MinSizeM * 100:0.#} cm were left out (simplify {so.Preset})");
-                            if (pipe.Exported == 0) { warnings.Add($"{name}: nothing with triangles, no file written"); return; }
+                            LineworkWarnings(pipe, batchWarnings); allOmitted += pipe.OmittedCount;
+                            if (pipe.Exported == 0) { warnings.Add($"{name}: nothing with triangles, lines or points, no file written"); warnings.AddRange(batchWarnings.Select(x => (object)$"{name}: {x}")); return; }
                             var manifest = new Dictionary<string, object>
                             {
                                 ["source"] = new Dictionary<string, object> { ["from"] = "navisworks", ["file"] = source, ["navisworks"] = navisworks, ["add_in"] = addIn, ["units"] = units, ["to_metres"] = s },
@@ -541,6 +561,7 @@ namespace BIMja.NavisworksBridge.Navisworks
                                 ["viewpoints"] = vps["viewpoints"], ["simplify"] = simp.Report(), ["warnings"] = batchWarnings, ["properties"] = o.Properties,
                             };
                             if (info.Count > 0) manifest["material_info"] = info;
+                            pipe.Completeness(manifest);
                             long t = StageTimes.Now; var stats = w.Save(file, manifest); times.Add("writing the file", t);
                             allTriangles += pipe.Triangles; allItems += pipe.Exported; warnings.AddRange(batchWarnings.Select(x => (object)$"{name}: {x}"));
                             files.Add(new Dictionary<string, object> { ["file"] = file, ["name"] = name, ["items"] = pipe.Exported, ["triangles"] = pipe.Triangles, ["stats"] = stats });
@@ -556,6 +577,7 @@ namespace BIMja.NavisworksBridge.Navisworks
             if (pipe.Mismatched > 0) warnings.Add($"{pipe.Mismatched} items do not line up with their Navisworks bounding box; check them in the studio");
             result["dir"] = dir; result["set"] = set; result["items"] = allItems; result["triangles"] = allTriangles; result["viewpoints"] = ((List<object>)vps["viewpoints"]).Count;
             result["timing"] = times.Report(); result["repeated_parts"] = run.Shared.Report();
+            result["complete"] = allOmitted == 0 && pipe.Failed == 0; result["omitted_count"] = allOmitted;
             return result;
         }
 
