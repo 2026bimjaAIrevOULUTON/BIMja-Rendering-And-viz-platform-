@@ -53,6 +53,8 @@ Both commits pass all four commands above on Linux (Fragments not installed loca
 
 ## Step 1. Lines and points end to end (#10 = #12 item 5)
 
+> **Status (December 2026):** done on main's current pipeline, which has moved on a long way since the reference branch (simplify, instances, streaming, .bimja). Instead of new line primitives in every downstream format, the add-in turns lines into thin rods and points into small markers itself (`navisworks/src/Core/Linework.cs`), so the .bimja studio files, GLB, IFC, Fragments and Blender need no changes; omitted items are listed with reasons (`complete`, `omitted`, `primitives` in `manifest.json`). Tests: `navisworks/tests/LineworkTests.cs`, `tests/navisworks.mjs`. Details: [NAVISWORKS-BRIDGE.md, Lines, points and what was left out](NAVISWORKS-BRIDGE.md#lines-points-and-what-was-left-out). Still needs the owner's check in Navisworks with a model that has grid lines. The plan below is kept for the record.
+
 **Root cause (main).**
 - `navisworks/src/Navisworks/Geometry.cs`: `PrimitiveCollector.Line` and `Point` ignore what Navisworks sends; only `Triangle` reaches `MeshBuilder`.
 - `navisworks/src/Core/MeshBuilder.cs` stores triangles only, so a line-only item is "empty".
@@ -81,7 +83,7 @@ Both commits pass all four commands above on Linux (Fragments not installed loca
 
 ## Step 2. Three branded ribbon actions (#11 = #12 item 6)
 
-> Update (add-in 0.3.0, issue #32): the add-in now has its own **BIMja** tab with four buttons with icons (Connect, Export BIMja, Send / Update, Project; `navisworks/src/Navisworks/Ribbon.cs`, `navisworks/src/Ribbon/`), built in three fallback stages so that an API difference never costs the buttons. The owner asked for these four in issue #32, so the three-button design below is superseded for the buttons; the status window, heartbeat and the remaining points of this step are still open.
+> Update (add-in 0.3.0, issue #32): the add-in now has its own **BIMja** tab with four buttons with icons (Connect, Export BIMja, Send / Update, Project; `navisworks/src/Navisworks/Ribbon.cs`, `navisworks/src/Ribbon/`), built in three fallback stages so that an API difference never costs the buttons. The owner asked for these four in issue #32, so the three-button design below is superseded for the buttons. Update (December 2026): **Connect** now opens the connection window described in point 6 (`navisworks/src/Navisworks/StatusWindow.cs`): resizable, live heartbeat at `/api/ping` every 2 s off the main thread, model, units, selection, project folder, studio, last export and its completeness, versions, *Open studio*, *Copy diagnostics* (redacted, `Core/Diagnostics.cs`), *Restart connection*; tests in `navisworks/tests/ConnectionTests.cs`. Points 7 and 8 are covered by Send / Update and Connect, which already export and open the studio. What is left is the owner's check in Navisworks (point "Windows, Navisworks 2026" below, with four buttons instead of three).
 
 **Root cause (main).** `navisworks/src/Navisworks/Plugins.cs` registers two `AddInPlugin` commands, *BIMja: Connect* and *BIMja: Send / Update scene*, which Navisworks puts on the generic *Tool add-ins* tab without icons. Feedback is a `MessageBox`. There is no status view, no heartbeat, and no way to open the studio from Navisworks. The automatic bridge start (`BridgePlugin`, an `EventWatcherPlugin`) is correct and must stay.
 

@@ -115,7 +115,7 @@ namespace BIMja.NavisworksBridge.Core
             var local = new float[m.Positions.Length];
             for (int i = 0; i < local.Length; i += 3) { local[i] = (float)(m.Positions[i] - box[0]); local[i + 1] = (float)(m.Positions[i + 1] - box[1]); local[i + 2] = (float)(m.Positions[i + 2] - box[2]); }
             var idx = m.Indices; TrianglesBeforeDetail += tris;
-            if (_o.DetailM > 0 && Size(box) > 3 * _o.DetailM)
+            if (_o.DetailM > 0 && !m.KeepDetail && Size(box) > 3 * _o.DetailM)
             {
                 Cluster(local, idx, _o.DetailM, out var cp, out var ci);
                 if (ci.Length >= 3) { local = cp; idx = ci; }

@@ -13,7 +13,7 @@ using BIMja.NavisworksBridge.Core;
 
 namespace BIMja.NavisworksBridge.Navisworks
 {
-    /// <summary>Receives Navisworks' primitives for one fragment and passes triangles to the MeshBuilder.</summary>
+    /// <summary>Receives Navisworks' primitives for one fragment and passes triangles, lines and points to the MeshBuilder.</summary>
     sealed class PrimitiveCollector : InwSimplePrimitivesCB
     {
         public MeshBuilder Target;
@@ -23,9 +23,19 @@ namespace BIMja.NavisworksBridge.Navisworks
             var a = (Array)(object)v1.coord; var b = (Array)(object)v2.coord; var c = (Array)(object)v3.coord;
             if (ComNumbers.Floats(a, _nine, 0, 3) && ComNumbers.Floats(b, _nine, 3, 3) && ComNumbers.Floats(c, _nine, 6, 3)) Target.Triangle(_nine);
         }
-        public void Line(InwSimpleVertex v1, InwSimpleVertex v2) { }
-        public void Point(InwSimpleVertex v1) { }
-        public void SnapPoint(InwSimpleVertex v1) { }
+        readonly float[] _six = new float[6];
+        // lines and points are kept too (issue #10): grid lines, setting-out and 2D linework are often nothing else
+        public void Line(InwSimpleVertex v1, InwSimpleVertex v2)
+        {
+            var a = (Array)(object)v1.coord; var b = (Array)(object)v2.coord;
+            if (ComNumbers.Floats(a, _six, 0, 3) && ComNumbers.Floats(b, _six, 3, 3)) Target.Line(_six);
+        }
+        public void Point(InwSimpleVertex v1)
+        {
+            var a = (Array)(object)v1.coord;
+            if (ComNumbers.Floats(a, _six, 0, 3)) Target.Point(_six[0], _six[1], _six[2]);
+        }
+        public void SnapPoint(InwSimpleVertex v1) => Target.SnapPoint();
     }
 
     static class Geometry
@@ -39,7 +49,7 @@ namespace BIMja.NavisworksBridge.Navisworks
         }
 
         /// <summary>
-        /// Collect the triangles of one item (no children) into a MeshBuilder.
+        /// Collect the triangles, lines and points of one item (no children) into a MeshBuilder.
         /// shared: parts that repeat are read once and placed from there (null: read every item itself).
         /// matches: asked about an item placed from `shared`; false means it does not match Navisworks' box, and it is read itself.
         /// Returns true when the item was placed from `shared` (not read from Navisworks).
@@ -76,7 +86,8 @@ namespace BIMja.NavisworksBridge.Navisworks
                 frag.GenerateSimplePrimitives(nwEVertexProperty.eNORMAL, cb);
             }
             // the other copies of this part: keep what was read, with their matrices, so they are not read again
-            if (others != null && mine.Count > 0 && shared.Room(mb.Triangles))
+            // (a part with lines or points is not kept: SharedGeometry keeps triangles only, and its copies are read themselves)
+            if (others != null && mine.Count > 0 && !mb.HasLinework && shared.Room(mb.Triangles))
             {
                 var copies = new List<KeyValuePair<PathKey, double[][]>>();
                 foreach (var kv in others)

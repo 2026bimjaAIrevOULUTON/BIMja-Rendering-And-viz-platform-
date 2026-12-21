@@ -3,7 +3,7 @@
 // The pavilion is an invented model. Set BIMJA_REQUIRE_FRAGMENTS=1 to fail when @thatopen/fragments is not installed.
 import assert from "node:assert/strict"; import http from "node:http"; import { mkdtempSync, readFileSync, writeFileSync, mkdirSync, existsSync } from "node:fs"; import { tmpdir } from "node:os"; import { join } from "node:path";
 import { writeGlb, readGlbMeshes, parseGlb } from "../src/glb.js";
-import { classify, exportToScene, viewpointCamera, viewpointsToShots, importExport, bridgeInfo, exportSelection, navisworksStatus, rotate, lookRotation } from "../src/navisworks.js";
+import { classify, exportToScene, viewpointCamera, viewpointsToShots, importExport, bridgeInfo, exportSelection, navisworksStatus, rotate, lookRotation, exportWarnings, simplifyBody } from "../src/navisworks.js";
 import { sceneToIfc, stepStr, stepNum, ifcGuid } from "../src/ifc.js"; import { fragmentsAvailable, fragmentsSummary } from "../src/fragments.js";
 import { checkJob, estimate } from "../src/job.js";
 
@@ -77,5 +77,15 @@ srv.close(); assert.equal((await navisworksStatus({ env })).connected, false);
 // The add-in's own GLB writer (C#), when CI has just run navisworks/tests: Node must read what Navisworks will write.
 let csharp = "";
 if (process.env.BIMJA_CSHARP_GLB) { const m = readGlbMeshes(readFileSync(process.env.BIMJA_CSHARP_GLB)).meshes; assert.deepEqual(m.map((x) => [x.name, x.extras.id, x.color, x.opacity]), [['Wall "A"', "w1", "#cc3333", 1], ["Glass", "g1", "#99cce6", 0.3]]);
-  assert.equal(Math.max(...m[0].positions.filter((_, i) => i % 3 === 1)), 3, "C# writer turns z-up into y-up"); csharp = ", C# GLB read"; }
-console.log(`navisworks OK: GLB round trip, ${s.elements.length} elements, ${shots.stills.length} stills + ${shots.paths.length} walkthrough, IFC, fragments: ${frag}, bridge client (${seen.length} calls)${csharp}`);
+  assert.equal(Math.max(...m[0].positions.filter((_, i) => i % 3 === 1)), 3, "C# writer turns z-up into y-up"); csharp = ", C# GLB read";
+  // lines and points from the add-in (issue #10): the grid line arrives as a rod, says it was a line, and keeps its 21 m
+  const lw = join(process.env.BIMJA_CSHARP_GLB, "..", "linework", "model.glb");
+  if (existsSync(lw)) { const g = readGlbMeshes(readFileSync(lw)).meshes; const grid = g.find((x) => x.name === "grid 1"); assert.ok(grid, "grid line read");
+    assert.equal(grid.extras.geometry, "lines"); assert.equal(g.find((x) => x.name === "kerb").extras.geometry, "mixed"); assert.equal(g.length, 4);
+    const zs = grid.positions.filter((_, i) => i % 3 === 2); assert.ok(Math.abs(Math.max(...zs) - Math.min(...zs) - 21) < 1e-3, "grid line length"); csharp += ", C# lines and points read"; } }
+// Lines, points and omitted items (issue #10): an incomplete export is said to be one; the rod width is checked
+assert.match(exportWarnings({ complete: false, omitted_count: 2, failed_count: 0 }, 3, [0, 0, 0, 10, 10, 3]).join("\n"), /not complete: 2 item\(s\) omitted/);
+assert.deepEqual(exportWarnings({ complete: false, omitted_count: 2, warnings: ["2 selected items had nothing to export and are listed under 'omitted' in manifest.json: a, b"] }, 3, [0, 0, 0, 10, 10, 3]).length, 1);
+assert.deepEqual(exportWarnings({ complete: true }, 3, [0, 0, 0, 10, 10, 3]), []);
+assert.equal(simplifyBody({ line_width_m: 0.05 }).line_width_m, 0.05); assert.throws(() => simplifyBody({ line_width_m: 0 }), /line_width_m/); assert.throws(() => simplifyBody({ line_width_m: 5 }), /line_width_m/);
+console.log(`navisworks OK: GLB round trip, ${s.elements.length} elements, ${shots.stills.length} stills + ${shots.paths.length} walkthrough, IFC, fragments: ${frag}, bridge client (${seen.length} calls), incomplete exports reported${csharp}`);
