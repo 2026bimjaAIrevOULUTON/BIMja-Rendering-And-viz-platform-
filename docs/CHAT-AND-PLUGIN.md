@@ -60,6 +60,38 @@ presses Run (`src/studio-chat.js`, `studio/lib/render-chat.js`; routes `GET /api
   With a local server nothing leaves the PC. With `BIMJA_CHAT_URL` set to a service, that service receives them: on
   client projects keep to a local model. The browser never talks to the model server; the app does.
 
+### A gpt-oss-20b model already downloaded on the PC
+
+For a model folder that is already on the PC (for example gpt-oss-20b with its own Python and Transformers), nothing
+has to be wired into BIMja: start the model server yourself, on this PC only, and both chats find it.
+
+1. Start it bound to 127.0.0.1, with a short context to begin with (an example; flags differ between Transformers
+   versions, `transformers serve --help` lists them):
+
+   ```powershell
+   & '<model PC folder>\Runtime\Scripts\transformers.exe' serve '<model PC folder>\Models\gpt-oss-20b' --host 127.0.0.1 --port 8000 --device cpu
+   ```
+
+   Keep it on `127.0.0.1` and leave CORS off: only the BIMja app (also on this PC) talks to it, never the browser and
+   never the network.
+2. Check that it loaded and answers: `http://127.0.0.1:8000/health`, then `http://127.0.0.1:8000/v1/models` (the id
+   it lists is the one BIMja uses; set `BIMJA_CHAT_MODEL` only to pick another).
+3. Start BIMja (`START-RENDERING-STUDIO.cmd` or `bimja-render serve`) and open the chat: it says "Language model" and
+   the model's id. `GET /api/chat/status` says the same.
+
+What BIMja does for gpt-oss: it asks for low reasoning effort (`Reasoning: low` in the system prompt;
+`BIMJA_CHAT_REASONING=medium`, `high` or `off` changes that), and it never shows the model's reasoning, whether the
+server parses gpt-oss's Harmony channels or sends them inside the text (`<|channel|>analysis ...`, also `<think>`).
+An answer that is only reasoning is reported as such and the built-in commands answer instead.
+
+Speed: gpt-oss-20b needs about 16 GB of memory. A laptop GPU with 8 GB cannot hold it, so it runs on the CPU, which
+can take minutes per answer; `BIMJA_CHAT_TIMEOUT` (seconds, default 240) is how long the app waits. Short plain
+phrases ("go to hero", "sun 6pm") never wait for the model. If it is too slow, Ollama with `gpt-oss:20b` (or
+`qwen3:8b` on smaller PCs) usually answers faster on the same machine.
+
+Tool calls: the web app's chat sends the viz, render and studio tools as OpenAI tool definitions; a server that does
+not support tool calls still answers in text. The rendering studio's chat asks for plain JSON and needs no tool calls.
+
 ## Live commands (`studio_show`)
 
 Every open tab listens on `GET /api/events?token=…` (server-sent events). A `show` command can carry `project` (open it

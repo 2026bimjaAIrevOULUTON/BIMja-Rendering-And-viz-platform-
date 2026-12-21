@@ -14,7 +14,8 @@ const llm = http.createServer(async (req, res) => { let b = ""; for await (const
   if (req.url === "/v1/models") return json({ data: [{ id: "nomic-embed-text" }, { id: "llama3.2:3b" }, { id: "gpt-oss:20b" }] });
   if (fail) return json({ error: "down" }, 500); const body = JSON.parse(b); seen.push({ body, auth: req.headers.authorization });
   if (!body.messages.some((m) => m.role === "tool")) return json({ choices: [{ message: { role: "assistant", content: "", tool_calls: [{ id: "c1", type: "function", function: { name: "studio_show", arguments: JSON.stringify({ viewpoint: "hero" }) } }] } }] });
-  return json({ choices: [{ message: { role: "assistant", content: "Here is the Hero view." } }] }); });
+  // gpt-oss through a server that does not parse its Harmony channels (`transformers serve`): the reasoning must not reach the person
+  return json({ choices: [{ message: { role: "assistant", content: "<|channel|>analysis<|message|>The person wants the hero view; it was shown.<|end|><|start|>assistant<|channel|>final<|message|>Here is the Hero view.<|return|>" } }] }); });
 await new Promise((ok) => llm.listen(0, "127.0.0.1", ok)); const llmUrl = `http://127.0.0.1:${llm.address().port}/v1`;
 
 const agent = createAgent({ port: 0, token: "chat-test-token", projectsRoot: projects, outRoot: join(tmp, "renders"), state: true, chat: { mode: "commands" } }); const link = await agent.listen(); const base = link.split("/#")[0];
@@ -70,7 +71,7 @@ r = await (await fetch(`${base2}/api/chat`, { method: "POST", headers: H, body: 
 assert.equal(r.engine, "llm"); assert.equal(r.reply, "Here is the Hero view."); assert.deepEqual(r.steps.map((s) => [s.tool, s.ok]), [["studio_show", true]]); assert.deepEqual(r.actions, [{ type: "show", viewpoint: "Hero" }]);
 const sent = seen[0]; assert.equal(sent.auth, "Bearer secret-key"); assert.equal(sent.body.model, "gpt-oss:20b"); const offered = sent.body.tools.map((t) => t.function.name);
 assert.ok(offered.includes("viz_set_material") && offered.includes("studio_show") && !offered.includes("render_cloud_start") && !offered.includes("render_wait") && !offered.some((n) => n.startsWith("navisworks_")));
-assert.match(sent.body.messages[0].content, /project "pavilion" is open|has project "pavilion" open/); assert.equal(seen[1].body.messages.at(-1).role, "tool");
+assert.match(sent.body.messages[0].content, /project "pavilion" is open|has project "pavilion" open/); assert.match(sent.body.messages[0].content, /^Reasoning: low\n/, "gpt-oss is asked for low reasoning effort"); assert.equal(seen[1].body.messages.at(-1).role, "tool");
 fail = true; r = await (await fetch(`${base2}/api/chat`, { method: "POST", headers: H, body: JSON.stringify({ messages: [{ role: "user", content: "projects" }] }) })).json(); assert.equal(r.engine, "commands"); assert.match(r.reply, /did not answer/);
 agent2.server.close(); llm.close(); es.body.cancel().catch(() => {}); await new Promise((ok) => { agent.server.closeAllConnections?.(); agent.server.close(ok); });
 assert.ok(!existsSync(process.env.BIMJA_RENDER_STATE), "state file removed when the app stops");
@@ -92,5 +93,10 @@ const outside = mkdtempSync(join(tmpdir(), "bimja-plugin-")); cpSync("plugin", j
 const p1 = await stdio([launcher], { ...env, BIMJA_RENDER_HOME: ROOT, CLAUDE_PROJECT_DIR: "" }, outside); await p1.call("initialize", {}); assert.ok((await p1.call("tools/list", {})).result.tools.some((t) => t.name === "studio_launch")); await p1.close();
 const p2 = await stdio([launcher], { ...env, BIMJA_RENDER_HOME: "${user_config.studio_dir}", CLAUDE_PROJECT_DIR: "" }, outside); await p2.call("initialize", {}); const tl = (await p2.call("tools/list", {})).result.tools;
 assert.deepEqual(tl.map((t) => t.name), ["studio_setup"]); assert.match(JSON.stringify((await p2.call("tools/call", { name: "studio_setup", arguments: {} })).result.structuredContent.steps), /git clone/); await p2.close();
-console.log("chat OK: built-in commands (open, viewpoint, walkthrough, sun, mode, material, hide, render), live tab commands, MCP over HTTP, model tool calls + fallback, studio_launch over stdio, plugin launcher");
+// reasoning is never shown (issue #49: a local gpt-oss-20b served by `transformers serve`)
+{ const { visibleText, withReasoning } = await import("../src/chat.js");
+  assert.equal(visibleText("<think>which view?</think>\nOpened Hero."), "Opened Hero."); assert.equal(visibleText("Plain answer"), "Plain answer");
+  assert.equal(visibleText("<|channel|>analysis<|message|>cut off while thinking"), ""); assert.equal(visibleText("assistant mode is on"), "assistant mode is on");
+  assert.equal(withReasoning("qwen3:8b", [{ role: "user", content: "hi" }]).length, 1); assert.equal(withReasoning("openai/gpt-oss-20b", [{ role: "user", content: "hi" }])[0].content, "Reasoning: low"); }
+console.log("chat OK: built-in commands (open, viewpoint, walkthrough, sun, mode, material, hide, render), live tab commands, MCP over HTTP, model tool calls + fallback, reasoning kept out of replies, studio_launch over stdio, plugin launcher");
 process.exit(0);
