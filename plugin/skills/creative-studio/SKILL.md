@@ -35,7 +35,8 @@ their clone of the repository and lets you steer it while they watch.
    read it before explaining a long or odd camera path. A walk at walking speed across a site runs for many minutes;
    `video.set {name, duration}` fits the same path into a film length. `video.move` makes an orbit, dolly, truck,
    crane, pan, tilt or static shot as a video; `timeline.trim`, `timeline.split`, `timeline.copy`, `timeline.move` and
-   `timeline.remove` cut and order clips. Say an action was done only when its receipt
+   `timeline.remove` cut and order clips. `playback.start` (then pause, seek, speed, stop) plays a video or the
+   timeline in the view without rendering: use it to show the person a path before a long render. Say an action was done only when its receipt
    row says `ok`. Details: docs/STUDIO-COMMANDS.md.
 
 The app also has its own chat box (bottom right) that does the same from the browser, with a free local model through

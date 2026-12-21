@@ -89,7 +89,7 @@
       <p class="hint">Pick the style on the bar over the model (keys 1 to 5). When you stop moving, the picture sharpens: edges come out clean and the shadows get the soft edge of a real sun. Photos and videos are rendered the same way. The whole model is always drawn; full detail fills in near the camera within the triangle budget.</p>
     </details>
   </aside>
-  <div class="rs-view"><canvas id="view"></canvas><pre id="hud">no model</pre><p id="info" class="rs-info"></p>
+  <div class="rs-view"><canvas id="view"></canvas><canvas id="pathOver" hidden></canvas><pre id="hud">no model</pre><p id="info" class="rs-info"></p>
     <div class="viewbar" role="toolbar" aria-label="Display style and light">
       <div class="styles" id="styleBar" role="group" aria-label="Display style"></div>
       <select id="lightQuick" aria-label="Light" data-tip="Light: time of day, sun and sky in one choice. Fine-tune it in Photo or Video."></select>
@@ -198,6 +198,7 @@
       <div class="row"><label class="grow">Amount<input type="number" id="moveAmount" step="1" placeholder="auto" data-tip="Degrees or metres; negative goes the other way; empty picks a usual amount"></label><label class="grow">Seconds<input type="number" id="moveSecs" value="8" min="0.5" max="3600" step="0.5"></label></div>
       <button class="btn" id="moveMake" data-tip="Make this move, starting at the view on screen, as a new video">Make this camera move</button>
       <details id="pathEdit" class="path-edit" hidden><summary>Edit the camera path</summary>
+        <label class="check" data-tip="Draws the path and its stops over the 3D view while this editor is open. Drag a stop to move it along the ground; hold Shift to change its height. It is a drawing over the view, never part of a photo or video"><input type="checkbox" id="pathIn3d" checked> Show and drag the stops in the 3D view</label>
         <div class="row"><label class="grow">Seen from<select id="pathPlane"><option value="top">Above (x, y)</option><option value="front">The front (x, height)</option><option value="side">The side (y, height)</option></select></label></div>
         <canvas id="pathMap" data-tip="The camera path and its stops; the frame is the model. Click a stop to choose it, drag it to move it"></canvas>
         <div class="row"><button class="btn small" id="stopPrev" data-tip="The stop before">◀</button><span class="grow path-no" id="stopNo"></span><button class="btn small" id="stopNext" data-tip="The next stop">▶</button></div>

@@ -64,6 +64,13 @@ export const COMMANDS = [
   cmd("timeline.clear", "Take every clip off the timeline."),
   cmd("render.photo", "Render an image and save it on this PC (renders folder).", { view: str("a saved view to render (default: the view on screen)"), ...size, format: { type: "string", enum: ["jpg", "png"] }, samples: num("passes per image, more is cleaner (default 8)", 1, 64), name: str("file name without extension", 60) }, [], { slow: true }),
   cmd("render.video", "Render a video to an MP4 (H.264) and save it on this PC.", { video: str("video name", 80), ...size, fps: num("frames a second (default 30)", 1, 120), quality: { type: "string", enum: ["standard", "high", "best"] }, name: str("file name without extension", 60) }, ["video"], { slow: true }),
+  cmd("playback.start", "Play a video, or the whole timeline, in the view (nothing is rendered). Without video and timeline: the video chosen in the Video workspace.", { video: str("video name", 80), timeline: bool("true: play the timeline instead of a video"), from: num("start at this many seconds (default 0)", 0, 36000), speed: num("times the normal pace (default 1)", 0.1, 16), paused: bool("true: show that moment and hold") }),
+  cmd("playback.pause", "Hold what is playing where it is. The person can look around; resume goes on from the same moment."),
+  cmd("playback.resume", "Go on playing after a pause."),
+  cmd("playback.seek", "Move what is playing (or paused) to a time.", { seconds: num("seconds from the start", 0, 36000) }, ["seconds"]),
+  cmd("playback.speed", "Play faster or slower.", { speed: num("times the normal pace", 0.1, 16) }, ["speed"]),
+  cmd("playback.stop", "Stop playing. A timeline that played puts the section box and the display style back."),
+  cmd("playback.status", "What is playing: video or timeline, the moment it is at, its length, paused or not, the speed."),
   cmd("render.film", "Render the whole timeline to one MP4 and save it on this PC.", { ...size, fps: num("frames a second (default 30)", 1, 120), quality: { type: "string", enum: ["standard", "high", "best"] }, name: str("file name without extension", 60) }, [], { slow: true }),
 ];
 const BY_NAME = new Map(COMMANDS.map((c) => [c.name, c]));
@@ -72,7 +79,7 @@ export const commandNamed = (name) => BY_NAME.get(name) || null;
 /** What the studio can and cannot do through commands, for an assistant that plans a production. */
 export const CAPABILITIES = {
   supported: ["several models in one scene", "model tree and selects by id, tree branch, name, category, class, layer, material, source file", "visibility", "library materials and colours as studio overrides (the model file is never changed)", "saved views and Navisworks viewpoints", "camera paths (videos) with timed stops and cuts", "section box", "timeline of clips with cuts and fades", "display styles", "sun, sky and ground", "JPG and PNG images", "MP4 (H.264) videos and films", "projects saved on this PC", "receipts for every run"],
-  not_yet: ["globe and geographic placement", "element properties", "weather", "playing a video in the view by command", "collision avoidance beyond the walk drawn on a floor plan", "dragging stops in the 3D view itself (the path editor draws the path from above, the front and the side)", "a camera that follows a moving target", "annotations anchored to the model", "imported video footage, footage tracking, motion graphics", "audio, music and narration", "more than one video track"],
+  not_yet: ["globe and geographic placement", "element properties", "weather", "collision avoidance beyond the walk drawn on a floor plan", "dragging stops in the 3D view itself (the path editor draws the path from above, the front and the side)", "a camera that follows a moving target", "annotations anchored to the model", "imported video footage, footage tracking, motion graphics", "audio, music and narration", "more than one video track"],
   units: "metres, z up, the model's own frame (as exported from Navisworks)",
 };
 
@@ -104,6 +111,7 @@ function extra(a) {
   if (a.do === "section.set") { sel(false); if ((a.box == null) === (a.select == null)) out.push({ path: "box", message: "give a box or a select (one of them)" }); else if (a.box && a.box.min?.some?.((v, i) => !(v < a.box.max?.[i]))) out.push({ path: "box", message: "min must be below max on every axis" }); }
   if (a.do === "video.add" && (a.keys == null) === (a.views == null)) out.push({ path: "keys", message: "give keys or views (one of them)" });
   if (a.do === "video.edit" && ["set", "insert", "hold", "remove", "to"].filter((k) => a[k] != null && a[k] !== false).length !== 1) out.push({ path: "set", message: "give one of set, insert, hold, remove: true or to" });
+  if (a.do === "playback.start" && a.video != null && a.timeline) out.push({ path: "video", message: "give video or timeline: true, not both" });
   if (a.do === "video.move") { sel(false); if ([a.start, a.view].filter((x) => x != null).length > 1) out.push({ path: "start", message: "give start or view, not both" }); }
   if (a.do === "timeline.trim" && a.from == null && a.to == null) out.push({ path: "from", message: "give from, to or both" });
   if (a.do === "video.set" && a.duration == null && a.reverse !== true && a.rename == null) out.push({ path: "duration", message: "give duration, reverse: true or rename" });
@@ -154,10 +162,10 @@ export const OTHER_NAMES = new Map([
   also("material.get", null, READ), also("material.edit", null, "editing a library material's look is not a command yet; material.set takes a colour"), also("material.preview", null, "run the file with dry_run: it says what each action would change"), also("material.rule.preview", null, "run the file with dry_run: it says how many elements each select picks"),
   also("environment.get", "scene.context"), also("environment.set", "light.set"), also("sun.set", "light.set"), also("sky.set", "light.set"), also("lighting.set", "light.set"), also("exposure.set", "light.set"), also("weather.set", null, "weather is not there yet"),
   also("camera.get", "scene.context"), also("camera.target.set", "camera.set"), also("camera.view.save", "view.save"), also("camera.view.load", "view.go"), also("camera.orbit", "video.move", "", { kind: "orbit" }),
-  also("camera.path.list", "scene.context"), also("camera.path.create", "video.add"), also("camera.path.import", "video.add"), also("camera.path.get", "video.check", "", { keys: true }), also("camera.path.export", "video.check", "", { keys: true }), also("camera.path.validate", "video.check"), also("camera.path.edit", "video.edit"), also("camera.path.reverse", "video.set", "", { reverse: true }), also("camera.path.duplicate", "video.copy"), also("camera.path.delete", "video.remove"), also("camera.path.preview", null, "playing in the view is not a command yet; video.check gives the figures, render.video the film"),
-  ...["start", "pause", "resume", "seek", "stop", "speed.set"].map((n) => also(`playback.${n}`, null, "playing in the view is not a command yet")),
+  also("camera.path.list", "scene.context"), also("camera.path.create", "video.add"), also("camera.path.import", "video.add"), also("camera.path.get", "video.check", "", { keys: true }), also("camera.path.export", "video.check", "", { keys: true }), also("camera.path.validate", "video.check"), also("camera.path.edit", "video.edit"), also("camera.path.reverse", "video.set", "", { reverse: true }), also("camera.path.duplicate", "video.copy"), also("camera.path.delete", "video.remove"), also("camera.path.preview", "playback.start"),
+  also("playback.speed.set", "playback.speed"),
   also("section.create", "section.set"), also("section.fit", "section.set"), also("section.update", "section.set"), also("section.disable", "section.clear"),
-  also("timeline.get", "scene.context"), also("timeline.create", "timeline.clear"), also("timeline.export", "render.film"), also("timeline.reorder", "timeline.move"), also("timeline.preview", null, "playing in the view is not a command yet"),
+  also("timeline.get", "scene.context"), also("timeline.create", "timeline.clear"), also("timeline.export", "render.film"), also("timeline.reorder", "timeline.move"), also("timeline.preview", "playback.start", "", { timeline: true }),
   also("render.image", "render.photo"), also("render.status", null, "ask for the receipt of the run: GET /api/v1/jobs/<id>, or render_studio_receipt"), also("render.cancel", null, "POST /api/v1/jobs/<id>/cancel, or render_studio_cancel"), also("render.outputs", null, "the receipt of a run lists its outputs"),
   ...["get", "set", "preview", "transform"].map((n) => also(`geolocation.${n}`, null, "geographic placement is not there yet")),
   ...["performance", "camera", "geometry", "errors", "scene"].map((n) => also(`diagnostics.${n}`, "scene.diagnostics")),
