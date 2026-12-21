@@ -66,7 +66,8 @@ download Microsoft's C# compiler package (Microsoft.Net.Compilers.Toolset, about
    Hidden line, Illustration, X-ray; keys 1 to 5) and the light; when you stop moving, the picture sharpens by itself.
    Drag turns the model around the point you grab, the wheel zooms towards the pointer, the middle button pans. In the
    model tree, Ctrl-click and Shift-click select several rows (also across models): **Change material** then gives
-   them all one material. Outputs go to the `renders` folder here. The studio's own guide: [docs/RENDER-STUDIO.md](docs/RENDER-STUDIO.md).
+   them all one material. **Interior** cuts the model with a section box and turns a line you draw on the floor plan
+   into a steady walk; **Timeline** puts videos, section moves and walks one after another into one MP4. Outputs go to the `renders` folder here. The studio's own guide: [docs/RENDER-STUDIO.md](docs/RENDER-STUDIO.md).
 
 The other buttons on the **BIMja** tab:
 

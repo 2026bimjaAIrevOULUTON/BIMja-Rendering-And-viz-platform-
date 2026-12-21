@@ -15,12 +15,12 @@ const $ = (id) => document.getElementById(id);
 const toThree = ([x, y, z]) => new THREE.Vector3(x, z, -y);
 const run = (f) => async (...a) => { try { await f(...a); } catch (e) { info(e.message); busy(null); console.warn(e); } };
 
-// ---------------------------------------------------------------- workspaces: Materials, Photo, Video
+// ---------------------------------------------------------------- workspaces: Materials, Photo, Video, Interior, Timeline (the last two: render-interior.js)
 export function setWorkspace(mode) {
-  if (!["materials", "photo", "video"].includes(mode)) mode = "materials"; document.body.dataset.mode = mode; state.workspace = mode;
+  if (!["materials", "photo", "video", "interior", "film"].includes(mode)) mode = "materials"; document.body.dataset.mode = mode; state.workspace = mode;
   for (const b of document.querySelectorAll(".modes [data-mode]")) b.setAttribute("aria-selected", String(b.dataset.mode === mode));
   for (const p of document.querySelectorAll("[data-modes]")) p.hidden = !p.dataset.modes.split(" ").includes(mode);
-  $("matEdit").hidden = mode !== "materials" || !editing; if (mode === "video") listWalks(); try { localStorage.setItem("bimja-studio:workspace", mode); } catch {} dirty();
+  $("matEdit").hidden = mode !== "materials" || !editing; if (mode === "video") listWalks(); try { localStorage.setItem("bimja-studio:workspace", mode); } catch {} document.dispatchEvent(new CustomEvent("bimja:workspace", { detail: { mode } })); dirty();
 }
 for (const b of document.querySelectorAll(".modes [data-mode]")) b.onclick = () => setWorkspace(b.dataset.mode);
 
@@ -318,6 +318,13 @@ function listWalks() {
 }
 /** Set the seconds between key i-1 and key i (keys saved with absolute times are converted to gaps first). */
 function setGap(w, i, s) { const T = walkTimes(w); w.keys.forEach((k, n) => { k.d = n ? T[n] - T[n - 1] : 0; delete k.t; }); w.keys[i].d = s; }
+/** The video chosen in the Video workspace, or undefined. */
+export const currentWalk = () => state.walks[walkSel];
+/** Add a video made elsewhere (an interior walk) to the list and choose it. */
+export function addWalk(walk) { const i = state.walks.findIndex((w) => w.name === walk.name); if (i >= 0) state.walks[i] = walk; else state.walks.push(walk); walkSel = i >= 0 ? i : state.walks.length - 1; listWalks(); saveLocal(); return walk; }
+export function removeWalk(walk) { const i = state.walks.indexOf(walk); if (i < 0) return; state.walks.splice(i, 1); walkSel = state.walks.length - 1; listWalks(); saveLocal(); }
+/** A small picture of the view on screen (for a card on a strip). */
+export const viewThumb = () => thumb();
 function ensureWalk() { if (walkSel < 0 || !state.walks[walkSel]) { state.walks.push({ name: `Video ${state.walks.length + 1}`, keys: [] }); walkSel = state.walks.length - 1; } return state.walks[walkSel]; }
 $("walkSel").onchange = (e) => { walkSel = Number(e.target.value); listWalks(); };
 $("walkNew").onclick = () => { const name = (prompt("Name for the video", `Video ${state.walks.length + 1}`) || "").trim(); if (!name) return; state.walks.push({ name, keys: [] }); walkSel = state.walks.length - 1; listWalks(); saveLocal(); };
@@ -337,14 +344,14 @@ frameHooks.push((now) => { if (!playing) return false; const t = (now - playing.
 const base = () => agentInfo().base, auth = () => (agentInfo().token ? { Authorization: `Bearer ${agentInfo().token}` } : {});
 const outLink = (u) => `${base()}${u}${agentInfo().token ? `?token=${encodeURIComponent(agentInfo().token)}` : ""}`;
 let cancelled = false;
-function busy(text) { let o = document.querySelector(".rs-busy"); if (!text) { o?.remove(); return; } if (!o) { o = document.createElement("div"); o.className = "rs-busy"; document.querySelector(".rs-view").append(o); } o.textContent = text; }
+export function busy(text) { let o = document.querySelector(".rs-busy"); if (!text) { o?.remove(); return; } if (!o) { o = document.createElement("div"); o.className = "rs-busy"; document.querySelector(".rs-view").append(o); } o.textContent = text; }
 /**
  * One frame at width x height in the display style on screen, with `samples` passes averaged. Each pass is shifted a little
  * inside its pixels (clean edges) and lit from another point of the sun's disc (the soft shadow edge of a real sun: Display,
  * Shadow softness). Returns a canvas. The passes are averaged by the browser's own compositing (pass k is drawn over the sum
  * at 1/k), so 4K frames stay quick.
  */
-async function renderFrame(width, height, samples) {
+export async function renderFrame(width, height, samples) {
   const prev = { pr: renderer.getPixelRatio(), aspect: camera.aspect }; const max = renderer.capabilities.maxTextureSize;
   if (width > max || height > max) throw new Error(`this graphics card draws at most ${max} pixels a side`);
   holdRefine(true); renderer.setPixelRatio(1); composer.setPixelRatio(1); renderer.setSize(width, height, false); composer.setSize(width, height); camera.aspect = width / height; camera.updateProjectionMatrix(); fitShadow(); prepareFinal();
@@ -380,16 +387,25 @@ export async function renderStill({ width, height, samples, save = true, name = 
  * frames are kept as PNG files.
  */
 export async function renderVideo({ walk = state.walks[walkSel], fps = Number($("fps").value), width, height, samples, name, quality = $("vidQuality").value } = {}) {
-  if (!walk || walk.keys.length < 2) throw new Error("a video needs two views or more: add them in the strip under the model"); [width, height] = width ? [width, height] : sizeOf("vidSize"); samples ??= quality === "best" ? 8 : quality === "high" ? 4 : 2; name ||= walk.name;
-  const dur = duration(walk), frames = Math.max(2, Math.round(dur * fps) + 1); cancelled = false; $("progress").hidden = $("cancel").hidden = false; $("progress").value = 0; stopPlay();
+  if (!walk || walk.keys.length < 2) throw new Error("a video needs two views or more: add them in the strip under the model"); [width, height] = width ? [width, height] : sizeOf("vidSize");
+  stopPlay(); return renderFrames({ name: name || walk.name, seconds: duration(walk), fps, width, height, samples, quality, frame: (f) => { aim(cameraAt(walk, f / fps)); } });
+}
+/**
+ * Render frames into one MP4: the loop behind a video and a film. frame(f, { width, height, samples }) sets up frame f (the
+ * camera, and whatever else changes); when it returns a canvas that is the frame, otherwise the view is rendered once every
+ * cell it needs is in detail.
+ */
+export async function renderFrames({ name, seconds, fps, width, height, samples, quality = "high", frame }) {
+  samples ??= quality === "best" ? 8 : quality === "high" ? 4 : 2; const dur = seconds;
+  const frames = Math.max(2, Math.round(dur * fps) + 1); cancelled = false; $("progress").hidden = $("cancel").hidden = false; $("progress").value = 0;
   const here = await mp4Support(width, height, fps, quality); let rec = null, session = null; const t0 = performance.now();
   try {
     if (here) rec = await Mp4Recorder.start({ width, height, fps, quality });
     else { session = await (await fetch(`${base()}/api/render-studio/video`, { method: "POST", headers: { "Content-Type": "application/json", ...auth() }, body: JSON.stringify({ name, fps }) })).json(); if (!session.session) throw new Error(session.error || "this browser cannot write MP4 itself, and the studio server did not start a video"); }
     let lastFrame = null;
-    for (let f = 0; f < frames; f++) { if (cancelled) throw new Error("Video cancelled."); aim(cameraAt(walk, f / fps)); busy(`Frame ${f + 1} of ${frames}: loading detail...`); await runtime.settle(30000);
+    for (let f = 0; f < frames; f++) { if (cancelled) throw new Error("Video cancelled."); busy(`Frame ${f + 1} of ${frames}: loading detail...`); let c = await frame(f, { width, height, samples });
       const left = f ? ((performance.now() - t0) / f) * (frames - f) / 1000 : 0; busy(`Frame ${f + 1} of ${frames}${f ? ` · about ${left > 90 ? `${Math.round(left / 60)} min` : `${Math.round(left)} s`} left` : ""}`);
-      const c = await renderFrame(width, height, samples); lastFrame = c; $("progress").value = (f + 1) / frames;
+      if (!c) { await runtime.settle(30000); c = await renderFrame(width, height, samples); } lastFrame = c; $("progress").value = (f + 1) / frames;
       if (rec) await rec.add(c); else { const r = await fetch(`${base()}/api/render-studio/video/${session.session}/frame/${f + 1}`, { method: "POST", headers: { "Content-Type": "image/png", ...auth() }, body: await toBlob(c, "png") }); if (!r.ok) throw new Error((await r.json()).error); } }
     if (rec) { busy("Writing the MP4..."); const v = await rec.finish(); rec = null; const saved = await saveOnPc(v.blob, name, "mp4"); if (!saved) download(v.blob, `${name}.mp4`); addOutput(`${name}.mp4`, saved, v.blob, lastFrame, `${dur.toFixed(1)} s`);
       return { frames, fps, width, height, encoded: true, how: "browser", codec: v.codec, bytes: v.bytes, duration_s: v.duration_s, ...(saved || {}) }; }
@@ -418,16 +434,19 @@ const fileName = () => (runtime.models.length ? `${($("title").textContent || "i
 
 // ---------------------------------------------------------------- projects (saved on this PC) and the last state per set of models
 const FORMAT = "bimja-studio-scene";
-export function sceneState() { return { format: FORMAT, version: 2, files: runtime.models.map((m) => ({ name: m.name, size: m.source.size, batch: m.manifest.batch, ...(m.source.library ? { library: m.source.library } : {}) })), workspace: state.workspace, camera: currentView(), sun: state.sun, light: state.light, display: state.display, materials: state.materials, views: state.views, walks: state.walks.map(({ name, keys }) => ({ name, keys })) }; }
+/** Other workspaces keep their part of a scene here: { save: () => fields of the scene, load: (scene) => void } (render-interior.js: the section box, the film). */
+export const sceneParts = [];
+export function sceneState() { return { ...Object.assign({}, ...sceneParts.map((p) => p.save())), format: FORMAT, version: 2, files: runtime.models.map((m) => ({ name: m.name, size: m.source.size, batch: m.manifest.batch, ...(m.source.library ? { library: m.source.library } : {}) })), workspace: state.workspace, camera: currentView(), sun: state.sun, light: state.light, display: state.display, materials: state.materials, views: state.views, walks: state.walks.map(({ name, keys, interior }) => ({ name, keys, ...(interior ? { interior } : {}) })) }; }
 export function useScene(s) {
   if (s.format !== FORMAT) throw new Error("not a studio project"); Object.assign(state.sun, s.sun || {}); const M = { auto: true, rules: [], nav: [], hide: [], only: [], edits: {}, ...(s.materials || {}) }; for (const k of Object.keys(state.materials)) delete state.materials[k]; Object.assign(state.materials, M); setEdits(state.materials.edits, dirty); setSynced(state.materials.synced);
   state.views = s.views || []; state.walks = s.walks || []; walkSel = state.walks.length - 1; editing = null; $("matEdit").hidden = true;
   $("autoMat").checked = state.materials.auto; $("time").value = state.sun.hour; $("day").value = state.sun.day; $("lat").value = state.sun.lat; $("north").value = state.sun.north;
   setDisplay(s.display || {}, { replace: true, quiet: true }); // a project saved before the display styles opens as Realistic: the picture it had
   setLight({ preset: null, ...(s.light || {}) }); listRules(); listWalks(); listViews(); if (s.camera) aim(s.camera); showFov(); applyMaterials();
+  for (const p of sceneParts) p.load(s); // a project saved before these existed: no section box, an empty timeline
 }
 const localKey = () => runtime.models.length ? `bimja-studio:${runtime.models.map((m) => m.manifest.batch?.set || m.name).sort().join("|")}` : null;
-let saveTimer = null; function saveLocal() { const k = localKey(); if (!k) return; clearTimeout(saveTimer); saveTimer = setTimeout(() => { try { localStorage.setItem(k, JSON.stringify(sceneState())); } catch { /* storage full (large texture pictures): the project file still holds everything */ } }, 400); }
+let saveTimer = null; export function saveLocal() { const k = localKey(); if (!k) return; clearTimeout(saveTimer); saveTimer = setTimeout(() => { try { localStorage.setItem(k, JSON.stringify(sceneState())); } catch { /* storage full (large texture pictures): the project file still holds everything */ } }, 400); }
 document.addEventListener("bimja:views", saveLocal); document.addEventListener("bimja:display", saveLocal);
 let pendingScene = null; // a project being opened: applied when its models are open
 document.addEventListener("bimja:opened", (ev) => {
@@ -465,4 +484,4 @@ listRules(); listWalks(); listMaterials();
   if (project) (async () => { let sources = []; const want = (q.get("open") || "").split(",").filter(Boolean);
     if (want.length) { try { const lib = (await (await api("/bimja")).json()).files; const seen = new Set(); sources = lib.filter((f) => (want.includes(f.id) || want.includes(f.name)) && !seen.has(f.name) && seen.add(f.name)).map((f) => librarySource(f.id, f.name, f.size)); } catch { /* no Library: the saved project still opens */ } }
     await openProjectOr(project, sources); })().catch((e) => info(e.message)); }
-window.bimjaRender = { renderStill, renderVideo, cameraAtTime, applyMaterials, setLight, setDisplay, useScene, sceneState, openProject, setWorkspace, editMaterial, pickMaterial, syncFromNavisworks, state, LIGHT };
+window.bimjaRender = { renderStill, renderVideo, renderFrames, cameraAtTime, applyMaterials, setLight, setDisplay, useScene, sceneState, openProject, setWorkspace, editMaterial, pickMaterial, syncFromNavisworks, state, LIGHT };

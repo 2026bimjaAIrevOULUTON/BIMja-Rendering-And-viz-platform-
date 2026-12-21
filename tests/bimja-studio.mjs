@@ -242,4 +242,53 @@ try {
   ok(taps(1) === "1" && taps(2) === "-1,1" && taps(3) === "-1,1,2" && taps(4) === "-2,-1,1,2" && taps(9) === "-2,-1,1,2" && taps(0) === "1", "a line n pixels wide compares n neighbours along each axis");
   ok(Math.abs(halton(1, 2) - 0.5) < 1e-12 && Math.abs(halton(2, 2) - 0.25) < 1e-12 && Math.abs(halton(3, 3) - 1 / 9) < 1e-12, "Halton numbers");
   console.log("  display styles OK"); }
-console.log(`bimja studio OK: ${checks} checks (cell planning, caches, batch offsets, sun, library, range reads, host-app handler, materials, model tree, video path, MP4 writer, render routes, live link from Navisworks, material sync, display styles)`);
+// the interior walkthrough and the film (film.js): section box arithmetic, the assets in a box, a drawn line steadied on a plan
+// with walls, a door and a column, the pacing of the camera, and clips laid out on one timeline with cuts and fades.
+{ const F = await import("../studio/lib/film.js"); const { cameraAtTime } = await import("../studio/lib/walk-path.js"); const near = (a, b, e = 1e-9) => Math.abs(a - b) <= e;
+  ok(F.normalizeBox({ min: [5, 0, 3], max: [1, 4, 3] }).min.join() === "1,0,2.9" && F.normalizeBox({ min: [5, 0, 3], max: [1, 4, 3] }).max.join() === "5,4,3.1", "a box is put in order and is never thinner than 0.2 m");
+  ok(F.normalizeBox(null) === null && F.normalizeBox({ min: [0, 0, "x"], max: [1, 1, 1] }) === null, "no box from nonsense");
+  const A = { min: [0, 0, 0], max: [10, 10, 10] }, B = { min: [4, 4, 0], max: [6, 8, 3] }; const mid = F.lerpBox(A, B, 0.5); ok(mid.min.join() === "2,2,0" && mid.max.join() === "8,9,6.5", "a box half way between two boxes");
+  ok(F.easeInOut(0) === 0 && F.easeInOut(1) === 1 && near(F.easeInOut(0.5), 0.5) && F.easeInOut(0.1) < 0.1 && F.easeInOut(0.9) > 0.9 && F.easeInOut(-3) === 0, "ease in and out");
+  const hit = F.rayBox([-5, 5, 1], [1, 0, 0], A); ok(hit && near(hit[0], 5) && near(hit[1], 15), "a ray enters and leaves the box"); ok(F.rayBox([5, 5, 5], [0, 0, 1], A)[0] === 0, "a ray from inside starts at 0");
+  ok(F.rayBox([-5, 20, 1], [1, 0, 0], A) === null && F.rayBox([-5, 5, 1], [-1, 0, 0], A) === null, "a ray that misses, or points away");
+  // assets: a rack inside, a wall mostly inside, a wall that only touches, a flat panel inside, something far away
+  const els = [{ bbox: [1, 1, 0, 2, 2, 2], category: "Equipment", name: "Rack" }, { bbox: [0, 0, 0, 10, 0.2, 3], class: "IfcWall" }, { bbox: [9.9, -40, 0, 10.1, 40, 3], class: "IfcWall" }, { bbox: [3, 3, 1, 4, 3, 2], category: "Equipment" }, { bbox: [50, 50, 0, 51, 51, 1], category: "Equipment" }, {}];
+  const inBox = F.assetsInBox(els, { min: [0, 0, 0], max: [10, 10, 3] }); ok(inBox.total === 3 && inBox.groups[0].label === "Equipment" && inBox.groups[0].elements.join() === "0,3" && inBox.groups[1].label === "IfcWall" && inBox.groups[1].elements.join() === "1", "assets in the box, by what they are; a wall passing a corner is left out");
+  ok(F.assetsInBox(els, { min: [100, 100, 0], max: [110, 110, 3] }, [100, 100, 0]).total === 3, "a model that stands elsewhere in the scene");
+  // a plan 12 m x 8 m, 0.1 m cells: two rooms with a wall between them at x = 6 (0.2 m thick), a door (leaf drawn shut) at y 3.5..4.5, a column
+  const cell = 0.1, w = 120, h = 80, blocked = new Uint8Array(w * h); const fill = (x0, y0, x1, y1) => { for (let j = Math.round(y0 / cell); j < Math.round(y1 / cell); j++) for (let i = Math.round(x0 / cell); i < Math.round(x1 / cell); i++) blocked[j * w + i] = 1; };
+  fill(0, 0, 12, 0.2); fill(0, 7.8, 12, 8); fill(0, 0, 0.2, 8); fill(11.8, 0, 12, 8); fill(5.9, 0, 6.1, 3.5); fill(5.9, 4.5, 6.1, 8); fill(5.9, 3.5, 6, 4.5); fill(2.8, 3.8, 3.2, 4.2);
+  const grid = { x0: 0, y0: 0, cell, w, h, blocked }; const field = F.clearanceField(grid);
+  ok(field[40 * w + 30] === 0 && near(field[40 * w + 20], 0.8, 0.11) && near(field[10 * w + 90], 0.9, 0.11), "clearance: 0 in a column, the distance to the nearest wall elsewhere");
+  ok(F.resample([[0, 0], [1, 0], [1, 1]], 0.5).length === 5 && F.resample([[0, 0], [0, 0], [3, 0]], 1).length === 4, "a line resampled at even steps");
+  // drawn by hand: hugging the south wall, clipping the column, through the door, a sharp corner in the second room
+  const drawn = [[1, 0.45], [2.6, 3.9], [5, 4.1], [7, 3.9], [9, 4], [9.2, 6.8]]; const st = F.steadyPath(drawn, grid);
+  const cross = st.points.findIndex((p, i) => i && st.points[i - 1][0] < 6 && p[0] >= 6), doorY = (st.points[cross - 1][1] + st.points[cross][1]) / 2;
+  ok(st.through === 1 && st.inside === 0 && doorY > 3.7 && doorY < 4.3, "the path goes through the door, near its middle, and through nothing else");
+  ok(st.points.every((p) => Math.abs(p[0] - 6) < 0.8 || field[Math.floor(p[1] / cell) * w + Math.floor(p[0] / cell)] >= 0.3), "it keeps clear of walls and walks around the column"); ok(st.tight > 0.3 && st.moved > 0.1 && st.moved <= 1.0, "it moved, but stays near the drawn line");
+  const turn = (P, i) => { const a = Math.atan2(P[i][1] - P[i - 1][1], P[i][0] - P[i - 1][0]), b = Math.atan2(P[i + 1][1] - P[i][1], P[i + 1][0] - P[i][0]); let d = Math.abs(b - a); if (d > Math.PI) d = 2 * Math.PI - d; return d; };
+  let worst = 0; for (let i = 1; i < st.points.length - 1; i++) worst = Math.max(worst, turn(st.points, i)); ok(worst < 0.35, "no sharp corners are left (the drawn line had a 90 degree one)");
+  ok(F.steadyPath([[1, 1], [5, 1]], null).points.length === 21 && F.steadyPath([[1, 1]], grid).points.length === 1, "without a plan the line is only smoothed; one point is no path");
+  const wall = F.steadyPath([[1, 6], [5.3, 6.6], [5.95, 7], [6.4, 6.4], [10, 6]], grid); ok(wall.through === 1 && wall.inside === 0, "a line drawn through a thin wall is followed, and the wall is counted so the person can be told");
+  const thick = F.steadyPath([[1, 6], [10, 6]], grid, { thin: 0.1 }); ok(thick.through === 0 && thick.inside > 0.1, "something too thick to be a door is reported as inside");
+  const start = F.steadyPath([[3, 4], [3, 6.5]], grid); ok(start.inside === 0 && start.through === 0, "a line that starts inside a column starts beside it");
+  // pacing
+  const paced = F.pacePath(st.points, { z: 4.6, speed: 1.1 }); const K = paced.keys;
+  ok(K.length > 8 && K[0].d === 0 && K.every((k) => k.position[2] === 4.6 && k.target[2] === 4.6 && k.fov === 60) && near(K.reduce((s, k) => s + k.d, 0), paced.duration, 1e-6), "keys at eye height; their gaps add up to the duration");
+  ok(paced.duration > paced.length / 1.1 && paced.duration < paced.length / 1.1 + 12, "walking speed, with time lost to turns and to starting and stopping");
+  ok(K[1].d > K[Math.floor(K.length / 2)].d * 1.3 && K.at(-1).d > K[Math.floor(K.length / 2)].d * 1.3, "it starts and ends gently");
+  let top = 0; for (let t = 0; t < paced.duration - 0.1; t += 0.1) { const a = cameraAtTime({ keys: K }, t).position, b = cameraAtTime({ keys: K }, t + 0.1).position; top = Math.max(top, Math.hypot(b[0] - a[0], b[1] - a[1]) / 0.1); } ok(top < 1.1 * 1.25, "never much faster than the walking speed");
+  const look = (t) => { const c = cameraAtTime({ keys: K }, t); return Math.atan2(c.target[1] - c.position[1], c.target[0] - c.position[0]); }; let spin = 0; for (let t = 0; t < paced.duration - 0.2; t += 0.2) { let d = Math.abs(look(t + 0.2) - look(t)); if (d > Math.PI) d = 2 * Math.PI - d; spin = Math.max(spin, (d / 0.2) * 180 / Math.PI); } ok(spin < 40 * 1.6, `the view turns at a calm pace (${spin.toFixed(0)} degrees a second at most)`);
+  ok(F.pacePath([[0, 0]], {}).keys.length === 0 && F.pacePath([[0, 0], [0.3, 0]], {}).keys.length >= 2, "short paths");
+  // the film
+  const key = (x, d) => ({ position: [x, 0, 1.6], target: [x + 5, 0, 1.6], fov: 50, d }); const c1 = { name: "Arrive", kind: "video", keys: [key(0, 0), key(10, 6)] }, c2 = { name: "Cut open", kind: "section", in: "fade", fade: 2, keys: [key(10, 0), key(12, 4)], section: { from: A, to: B } }, c3 = { name: "Room", kind: "interior", keys: [key(20, 0), key(26, 10)], section: { from: null, to: B } };
+  ok(F.clipSeconds(c1) === 6 && F.clipSeconds({ keys: [] }) === 0, "seconds of a clip"); const lay = F.filmLayout([c1, c2, c3]);
+  ok(lay.total === 18 && lay.at[1].start === 4 && lay.at[1].fade === 2 && lay.at[2].start === 8 && lay.at[2].fade === 0, "clips one after another; a fade starts over the end of the clip before");
+  ok(F.filmLayout([{ ...c2 }, c1]).at[0].fade === 0 && F.filmLayout([c1, { ...c2, fade: 30 }]).at[1].fade === 2, "the first clip cannot fade in; a fade is never longer than half a clip");
+  const f1 = F.filmAt([c1, c2, c3], 3, lay), f2 = F.filmAt([c1, c2, c3], 5, lay), f3 = F.filmAt([c1, c2, c3], 7, lay), f4 = F.filmAt([c1, c2, c3], 8, lay), f5 = F.filmAt([c1, c2, c3], 99, lay);
+  ok(f1.a.index === 0 && f1.a.t === 3 && f1.b === null && f2.a.index === 0 && f2.b.index === 1 && f2.b.t === 1 && f2.b.weight === 0.5 && f3.a.index === 1 && f3.a.t === 3 && f3.b === null && f4.a.index === 2 && f4.a.t === 0 && f5.a.index === 2 && f5.a.t === 10, "what is on screen at a time: one clip, or two during a fade");
+  ok(F.filmAt([], 1) === null && F.clipSection(c1, 2) === null && F.clipSection(c3, 5) === B, "no cut without a section; a fixed section box");
+  const s0 = F.clipSection(c2, 0), s2 = F.clipSection(c2, 2), s4 = F.clipSection(c2, 4); ok(s0.max.join() === "10,10,10" && s2.max.join() === "8,9,6.5" && s4.max.join() === "6,8,3", "the section box closes in over the clip");
+  ok(F.clipCamera(c1, 3).position[0] > 4 && F.clipCamera(c1, 3).position[0] < 6, "the camera of a clip");
+  console.log("  interior walkthrough and film OK"); }
+console.log(`bimja studio OK: ${checks} checks (cell planning, caches, batch offsets, sun, library, range reads, host-app handler, materials, model tree, video path, MP4 writer, render routes, live link from Navisworks, material sync, display styles, interior walkthrough and film)`);

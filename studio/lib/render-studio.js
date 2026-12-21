@@ -21,6 +21,7 @@ import { EdgePass, Accumulator, createStyleMaterials } from "./render-modes.js";
 import { STYLES, STYLE_ORDER, TONES, AMBIENT, normalizeDisplay, outlineOn, refineSamples, pixelShift, sunDisc } from "./display-styles.js";
 import { fileMaterialName } from "./material-resolve.js";
 import { toggleItem, elementsByModel, selectionSummary } from "./model-tree.js";
+import { normalizeBox, rayBox } from "./film.js";
 
 const $ = (id) => document.getElementById(id); export const info = (t) => { $("info").textContent = t || ""; };
 export const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
@@ -131,6 +132,21 @@ function materialFor(model, id) {
 
 // ---------------------------------------------------------------- the runtime
 export const runtime = new BimjaRuntime({ scene, camera, materialFor, onChange: shadowDirty, budget: 15_000_000 });
+
+// ---------------------------------------------------------------- section box: only what is inside it is drawn
+// One list of planes shared by every material that draws the model: its own materials, the style materials, the overview,
+// the selection, and the drawings behind the outlines and the ambient occlusion. The planes cut the sun's shadows with the
+// model, so with a roof cut away the sun reaches the rooms. The sky and the ground are not cut. No box: the list is empty.
+export const clipPlanes = [];
+const clip = (m) => { if (m && m.clippingPlanes !== clipPlanes) { m.clippingPlanes = clipPlanes; m.clipShadows = true; } return m; };
+{ const drawn = runtime.drawn.bind(runtime); runtime.drawn = (m, overview) => clip(drawn(m, overview)); for (const m of [runtime.highlightMaterial, runtime.overviewMaterial, edge.normalMaterial, gtao.normalMaterial]) clip(m); }
+const SIDES = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]].map((n) => new THREE.Plane(new THREE.Vector3(...n), 0));
+/** Cut the model with a box ({ min, max } in the model frame: metres, z up), or with nothing (null). */
+export function setSection(box) {
+  const b = normalizeBox(box), had = clipPlanes.length > 0; state.section = b;
+  if (b) { const c = [-b.min[0], b.max[0], -b.min[2], b.max[2], b.max[1], -b.min[1]]; SIDES.forEach((p, i) => { p.constant = c[i]; }); if (!had) clipPlanes.push(...SIDES); } else clipPlanes.length = 0;
+  renderer.localClippingEnabled = !!b; shadowDirty(); document.dispatchEvent(new CustomEvent("bimja:section"));
+}
 
 // ---------------------------------------------------------------- display styles: Realistic, White model, Hidden line, Illustration, X-ray
 // A style changes what the parts are drawn with (their own materials, matte white, flat white, a see-through glow), whether
@@ -341,7 +357,9 @@ export function clearSelection() { runtime.clearHighlight(); Object.assign(selec
 /** A click in the view selects the part under the pointer; with Ctrl (or Shift, or Cmd) it is added to the selection, or taken out of it. */
 async function pickAt(e) {
   const r = canvas.getBoundingClientRect(); const ray = new THREE.Raycaster(); ray.setFromCamera(new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1), camera);
-  const add = e.ctrlKey || e.metaKey || e.shiftKey, hit = runtime.pick(ray); if (!hit) { if (!add) clearSelection(); return; } await select(hit.model, [hit.element], { from: "view", material: hit.material, add });
+  const add = e.ctrlKey || e.metaKey || e.shiftKey;
+  if (state.section) { const io = rayBox(fromThree(ray.ray.origin), fromThree(ray.ray.direction), state.section); if (!io) { if (!add) clearSelection(); return; } ray.near = io[0]; ray.far = io[1]; } // only what the section box shows can be clicked
+  const hit = runtime.pick(ray); if (!hit) { if (!add) clearSelection(); return; } await select(hit.model, [hit.element], { from: "view", material: hit.material, add });
 }
 addEventListener("keydown", (e) => { if (e.key === "Escape" && selection.items.length && !e.target.closest("input, select, textarea, dialog") && !document.querySelector("dialog[open]")) clearSelection(); });
 /** Look at the selection (the boxes of every selected part). */
@@ -420,6 +438,6 @@ setScale(1, true); setSun(); setDisplay({}, { quiet: true }); resize(); requestA
 
 // Scripted use (the browser smoke test in CI, and the plugin): open files and wait for detail.
 window.bimjaStudio = { runtime, sun, hemi, controls, frameHooks, materialHooks, selection, select, selectItems, clearSelection, zoomToSelection, openSources, newScene, removeModel, librarySource, aim, frameAll, setSun, setMode, currentView, allViews, state, renderer, scene, camera, composer, dirty, api, THREE,
-  setDisplay, setQuality, STYLES, sky, ground, edge, sharpened: () => accum.count, pointUnder };
+  setDisplay, setQuality, STYLES, sky, ground, edge, sharpened: () => accum.count, pointUnder, setSection, clipPlanes };
 const auto = new URLSearchParams(location.search).get("open"); // ?open=<library id>,<library id>: open these from the Library at start
 if (auto && !new URLSearchParams(location.search).get("project")) (async () => { const r = await (await api("/bimja")).json(); const want = auto.split(","); const files = r.files.filter((f) => want.includes(f.id) || want.includes(f.name)); if (files.length) await openSources(files.map((f) => librarySource(f.id, f.name, f.size))); })().catch((e) => info(e.message));

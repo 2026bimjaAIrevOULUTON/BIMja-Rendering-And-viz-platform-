@@ -28,6 +28,8 @@
   <symbol id="i-material" viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 0 18c1.500 0 2-1 2-2s-.5-1.500.5-2.500 5.500.5 5.500-4.500a9 9 0 0 0-8-9zM7.500 11a1 1 0 1 0 0 .01M10.500 7a1 1 0 1 0 0 .01M15 7.500a1 1 0 1 0 0 .01"/></symbol>
   <symbol id="i-photo" viewBox="0 0 24 24"><path d="M4 7h3l2-3h6l2 3h3a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1zM12 10a3.500 3.500 0 1 0 0 7 3.500 3.500 0 0 0 0-7z"/></symbol>
   <symbol id="i-video" viewBox="0 0 24 24"><path d="M4 6h11a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1zM16 10l5-3v10l-5-3"/></symbol>
+  <symbol id="i-interior" viewBox="0 0 24 24"><path d="M4 20V5l9-2v17M13 6h6v14M2 20h20M9.500 12v1.500"/></symbol>
+  <symbol id="i-film" viewBox="0 0 24 24"><path d="M3 5h18v14H3zM3 9h18M3 15h18M7 5v4M12 5v4M17 5v4M7 15v4M12 15v4M17 15v4"/></symbol>
 </svg>
 <header class="top rs-top">
   <div class="brand"><strong>BIMja</strong> Rendering Studio</div>
@@ -50,6 +52,8 @@
     <button role="tab" data-mode="materials" aria-selected="true" data-tip="Material editor: colours, textures, automatic materials"><svg><use href="#i-material"/></svg>Materials</button>
     <button role="tab" data-mode="photo" data-tip="Photo: set a view and render JPG or PNG images"><svg><use href="#i-photo"/></svg>Photo</button>
     <button role="tab" data-mode="video" data-tip="Video: move from view to view and render an MP4"><svg><use href="#i-video"/></svg>Video</button>
+    <button role="tab" data-mode="interior" data-tip="Interior walkthrough: a section box, what is inside it, and a walk drawn on the plan"><svg><use href="#i-interior"/></svg>Interior</button>
+    <button role="tab" data-mode="film" data-tip="Timeline: clips from Video and Interior one after another, rendered as one MP4"><svg><use href="#i-film"/></svg>Timeline</button>
   </nav>
 </header>
 <main class="rs-main">
@@ -87,6 +91,17 @@
     <div class="viewbar" role="toolbar" aria-label="Display style and light">
       <div class="styles" id="styleBar" role="group" aria-label="Display style"></div>
       <select id="lightQuick" aria-label="Light" data-tip="Light: time of day, sun and sky in one choice. Fine-tune it in Photo or Video."></select>
+    </div>
+    <div id="plan" class="plan" hidden>
+      <div class="plan-bar"><b>Draw the walk</b><span class="grow" id="planNote">Click along the way you want to walk. Rough is fine: the path is steadied for you.</span>
+        <button class="btn small" id="planUndo" data-tip="Take away the last point">Undo point</button><button class="btn small" id="planClear" data-tip="Start the line again">Clear</button>
+        <button class="btn small accent" id="planDone" data-tip="Steady this line and keep it as a walk">Use this path</button><button class="btn small quiet" id="planClose">Close</button></div>
+      <div class="plan-box"><canvas id="planCanvas"></canvas></div>
+    </div>
+    <div id="film" class="timeline film" data-modes="film" hidden>
+      <div class="tl-buttons"><button class="btn" id="filmPlay" data-tip="Play the whole film in the view">▶ Play</button><button class="btn quiet" id="filmClear" data-tip="Take every clip off the timeline">Clear</button></div>
+      <div id="filmClips" class="tl-keys"></div>
+      <div class="tl-total" id="filmTotal"></div>
     </div>
     <div id="timeline" class="timeline" data-modes="video" hidden>
       <div class="tl-buttons">
@@ -173,9 +188,39 @@
       <div class="row"><label class="grow">Size<select id="vidSize"><option value="1920x1080">1920 × 1080 (Full HD)</option><option value="2560x1440">2560 × 1440</option><option value="3840x2160">3840 × 2160 (4K)</option><option value="1080x1920">1080 × 1920 (portrait)</option><option value="1280x720">1280 × 720 (draft)</option></select></label>
         <label>Quality<select id="vidQuality"><option value="standard">Standard</option><option value="high" selected>High</option><option value="best">Best</option></select></label></div>
       <button class="btn primary" id="renderVideo">Render MP4 video</button>
+      <button class="btn" id="walkToFilm" data-tip="Put this video on the Timeline as a clip, with the display style and the section box as they are now">Add this video to the timeline</button>
       <p class="hint" id="vidNote">Add views in the strip under the model: the camera moves smoothly from one to the next.</p>
     </section>
-    <section data-modes="photo video" hidden>
+    <!-- ================= Interior walkthrough -->
+    <section data-modes="interior" hidden>
+      <h2>Section box</h2>
+      <div class="row wrap"><button class="btn small" id="secSel" data-tip="A box around what is selected (a room, a floor, a branch of the model tree), with a little room around it">Fit to selection</button><button class="btn small" id="secAll" data-tip="A box around the whole model: then move its sides in">Whole model</button><button class="btn small quiet" id="secOff" data-tip="Draw the whole model again">Off</button></div>
+      <div id="secSides" class="sides"></div>
+      <p class="hint" id="secNote">Select a room, a floor or a branch in the model tree, then <b>Fit to selection</b>: only what is inside the box is drawn. Lower <b>Top</b> to look into the rooms from above.</p>
+    </section>
+    <section data-modes="interior" hidden>
+      <h2>In the box</h2>
+      <div id="assets" class="list"><p class="hint">With a section box on, this lists what is inside it. Click a line to select those parts.</p></div>
+    </section>
+    <section data-modes="interior" hidden>
+      <h2>Walk</h2>
+      <div class="row"><label class="grow">Floor level (m)<input type="number" id="floorZ" step="0.05" value="0"></label><button class="btn small" id="floorPick" data-tip="Then click the floor in the view: its level is taken">Pick floor</button></div>
+      <div class="row"><label class="grow">Eye height (m)<input type="number" id="eyeH" value="1.6" min="0.3" max="3" step="0.05"></label><label class="grow">Speed (m/s)<input type="number" id="walkSpeed" value="1.1" min="0.2" max="6" step="0.1"></label></div>
+      <button class="btn accent" id="planOpen" data-tip="Shows the floor from above, cut at eye height. Click along the way to walk.">Draw the walk on the plan</button>
+      <div id="interiorWalks" class="list"></div>
+      <div class="row"><label class="grow">Move into the section (s)<input type="number" id="secMoveSecs" value="5" min="1" max="60" step="0.5"></label><button class="btn small" id="secMoveAdd" data-tip="A clip in which the section box closes in from the whole model to the box as it is now, while the camera moves from the end of the clip before to the view on screen">Add to timeline</button></div>
+      <p class="hint">A walk is steadied: it keeps clear of walls, walks around columns and furniture, goes through doors, turns before a corner and starts and stops gently.</p>
+    </section>
+    <!-- ================= Timeline -->
+    <section data-modes="film" hidden>
+      <h2>Timeline</h2>
+      <div class="row"><label class="grow">Size<select id="filmSize"><option value="1920x1080">1920 × 1080 (Full HD)</option><option value="2560x1440">2560 × 1440</option><option value="3840x2160">3840 × 2160 (4K)</option><option value="1080x1920">1080 × 1920 (portrait)</option><option value="1280x720">1280 × 720 (draft)</option></select></label>
+        <label>Frames a second<select id="filmFps"><option>24</option><option selected>30</option><option>60</option></select></label></div>
+      <div class="row"><label class="grow">Quality<select id="filmQuality"><option value="standard">Standard</option><option value="high" selected>High</option><option value="best">Best</option></select></label><label class="grow">Fade (s)<input type="number" id="filmFade" value="1" min="0.2" max="5" step="0.1"></label></div>
+      <button class="btn primary" id="renderFilm">Render the film (MP4)</button>
+      <p class="hint" id="filmNote">Clips come from <b>Video</b> (Add this video to the timeline) and from <b>Interior</b> (walks and moves into a section). Each clip keeps its camera move, its section box and its display style.</p>
+    </section>
+    <section data-modes="photo video interior film" hidden>
       <h2>Results</h2>
       <progress id="progress" max="1" value="0" hidden></progress><button class="btn small quiet" id="cancel" hidden>Cancel</button>
       <div id="outputs" class="list"><p class="hint">Rendered images and videos appear here, and are saved on this PC.</p></div>
@@ -199,6 +244,7 @@
 <script type="module" src="lib/render-studio.js"></script>
 <script type="module" src="lib/render-tree.js"></script>
 <script type="module" src="lib/render-panels.js"></script>
+<script type="module" src="lib/render-interior.js"></script>
 <script type="module" src="lib/render-live.js"></script>
 </body>
 </html>
