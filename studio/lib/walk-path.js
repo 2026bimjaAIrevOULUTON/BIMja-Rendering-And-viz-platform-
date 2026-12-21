@@ -91,7 +91,7 @@ export function editKeys(keys, op) {
     if (s.fov != null) { if (!(s.fov >= 5 && s.fov <= 120)) throw new Error("fov: 5 to 120 degrees"); k.fov = Number(s.fov); } if (s.cut != null && i) { if (s.cut) k.cut = true; else { delete k.cut; if (!(k.d > 0)) k.d = 4; } }
     if (s.seconds != null) { if (!i) throw new Error("the first stop has no seconds before it"); if (!(s.seconds >= 0.05 && s.seconds <= 3600)) throw new Error("seconds: 0.05 to 3600"); if (!k.cut) k.d = Number(s.seconds); } delete k.thumb; return out; }
   if ("insert" in op) { let k = op.insert;
-    if (k) { k = { position: p3(k.position, "position"), target: p3(k.target, "target"), fov: Number(k.fov) || out[i].fov || 50, d: Number(k.seconds) > 0 ? Number(k.seconds) : 4 }; if (k.position.every((v, a) => v === k.target[a])) throw new Error("position and target are the same point"); }
+    if (k) { k = { position: p3(k.position, "position"), target: p3(k.target, "target"), fov: Number(k.fov) || out[i].fov || 50, d: k.cut ? 0 : Number(k.seconds) > 0 ? Number(k.seconds) : 4, ...(k.cut ? { cut: true } : {}) }; if (k.position.every((v, a) => v === k.target[a])) throw new Error("position and target are the same point"); }
     else { if (i >= n - 1 || out[i + 1].cut) throw new Error(`stop ${i + 1} has no move after it to put a stop on: give the new stop's position and target`); const c = cameraAtTime({ keys }, (T[i] + T[i + 1]) / 2); k = { position: [...c.position], target: [...c.target], fov: c.fov, d: out[i + 1].d / 2 }; out[i + 1].d /= 2; }
     out.splice(i + 1, 0, k); return out; }
   if (op.duplicate) { const k = out[i]; out.splice(i + 1, 0, { position: [...k.position], target: [...k.target], fov: k.fov || 50, d: 2 }); return out; }

@@ -15,7 +15,7 @@ function road(w) { const k = w.keys, T = walkTimes(w); if (k.length > 300) retur
 function fit(w) {
   const c = $("pathMap"), r = c.getBoundingClientRect(), dpr = Math.min(devicePixelRatio || 1, 2); c.width = Math.max(2, Math.round(r.width * dpr)); c.height = Math.max(2, Math.round(r.height * dpr)); const [a, b] = axes();
   let lo = [Infinity, Infinity], hi = [-Infinity, -Infinity]; const add = (p) => { lo = [Math.min(lo[0], p[a]), Math.min(lo[1], p[b])]; hi = [Math.max(hi[0], p[a]), Math.max(hi[1], p[b])]; };
-  for (const k of w.keys) add(k.position); const box = state.modelBox && !state.modelBox.isEmpty() ? [state.modelBox.min.toArray(), state.modelBox.max.toArray()] : null; if (box) { add(box[0]); add(box[1]); }
+  for (const k of w.keys) add(k.position); const mb = state.modelBox, box = mb && !mb.isEmpty() ? [[mb.min.x, -mb.max.z, mb.min.y], [mb.max.x, -mb.min.z, mb.max.y]] : null; /* the model box is in the view frame (y up): the path is in the model frame (metres, z up) */ if (box) { add(box[0]); add(box[1]); }
   const W = Math.max(1e-3, hi[0] - lo[0]), H = Math.max(1e-3, hi[1] - lo[1]), pad = 14 * dpr, k = Math.min((c.width - 2 * pad) / W, (c.height - 2 * pad) / H);
   return { c, dpr, k, a, b, box, x: (v) => (c.width - W * k) / 2 + (v - lo[0]) * k, y: (v) => (c.height + H * k) / 2 - (v - lo[1]) * k, back: (px, py) => [lo[0] + (px - (c.width - W * k) / 2) / k, lo[1] + ((c.height + H * k) / 2 - py) / k] };
 }
