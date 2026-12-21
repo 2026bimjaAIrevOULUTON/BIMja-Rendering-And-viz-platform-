@@ -1,0 +1,100 @@
+{
+ "format": "bimja-studio-commands",
+ "version": 1,
+ "name": "Example: lay an invented site plan over the invented data centre",
+ "requires": {
+  "models": [
+   "Invented data centre"
+  ]
+ },
+ "actions": [
+  {
+   "do": "overlay.add",
+   "path": "C:\\BIMja\\bimja-render\\examples\\site-plan-invented.png",
+   "name": "Site plan",
+   "opacity": 0.6,
+   "note": "change the path to where the picture is on this PC; examples/site-plan-invented.png is an invented plan"
+  },
+  {
+   "do": "overlay.align",
+   "name": "Site plan",
+   "points": [
+    {
+     "name": "North-west corner",
+     "image": [
+      100,
+      100
+     ],
+     "model": [
+      -2.5,
+      142.5
+     ]
+    },
+    {
+     "name": "North-east corner",
+     "image": [
+      700,
+      80
+     ],
+     "model": [
+      222.5,
+      150
+     ]
+    },
+    {
+     "name": "South-east corner",
+     "image": [
+      650,
+      520
+     ],
+     "model": [
+      203.75,
+      -15
+     ]
+    },
+    {
+     "name": "Gate",
+     "image": [
+      120,
+      480
+     ],
+     "model": [
+      5,
+      0
+     ]
+    },
+    {
+     "name": "Yard centre (check only)",
+     "image": [
+      400,
+      300
+     ],
+     "model": [
+      110,
+      67.5
+     ],
+     "check": true
+    }
+   ],
+   "note": "places known in the picture (pixels from its top left) and in the model (metres); the check point is measured, not used"
+  },
+  {
+   "do": "overlay.set",
+   "name": "Site plan",
+   "elevation": 16,
+   "note": "above the roofs, so the plan can be compared with the model from above"
+  },
+  {
+   "do": "overlay.list",
+   "name": "Site plan",
+   "compare": true,
+   "note": "read the placement back and look straight down on it"
+  },
+  {
+   "do": "overlay.set",
+   "name": "Site plan",
+   "approve": true,
+   "note": "only after the person has compared it and agreed"
+  }
+ ]
+}

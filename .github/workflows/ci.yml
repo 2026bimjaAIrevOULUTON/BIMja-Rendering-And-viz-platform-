@@ -45,6 +45,8 @@ jobs:
         run: BIMJA_CSHARP_BIMJA="$RUNNER_TEMP/nw/test.bimja" node tests/bimja.mjs
       - name: Rendering studio in headless Chrome (three.js from node_modules, WebGL through SwiftShader)
         run: BIMJA_CHROME="$(command -v google-chrome || command -v chromium)" BIMJA_SHOTS="$RUNNER_TEMP/shots" node tests/studio-browser.mjs
+      - name: Reference pictures placed from control points, and the example command files, in the real studio page
+        run: BIMJA_CHROME="$(command -v google-chrome || command -v chromium)" BIMJA_SHOTS="$RUNNER_TEMP/shots" node tests/site-overlay.mjs
       - uses: actions/upload-artifact@v4
         if: always()
         with:

@@ -1,0 +1,99 @@
+{
+ "format": "bimja-studio-commands",
+ "version": 1,
+ "name": "Example: a self-contained walkthrough of the invented data centre",
+ "requires": {
+  "models": [
+   "Invented data centre"
+  ]
+ },
+ "actions": [
+  {
+   "do": "view.save",
+   "name": "Example start",
+   "position": [
+    -60,
+    -70,
+    45
+   ],
+   "target": [
+    110,
+    70,
+    5
+   ],
+   "note": "the camera is written out here, so the file needs no view saved before"
+  },
+  {
+   "do": "video.add",
+   "name": "Example approach",
+   "keys": [
+    {
+     "position": [
+      -60,
+      -70,
+      45
+     ],
+     "target": [
+      110,
+      70,
+      5
+     ]
+    },
+    {
+     "position": [
+      20,
+      -45,
+      25
+     ],
+     "target": [
+      110,
+      70,
+      4
+     ],
+     "seconds": 6
+    },
+    {
+     "position": [
+      110,
+      -30,
+      12
+     ],
+     "target": [
+      110,
+      70,
+      4
+     ],
+     "seconds": 6
+    },
+    {
+     "position": [
+      200,
+      -20,
+      20
+     ],
+     "target": [
+      110,
+      70,
+      4
+     ],
+     "seconds": 6
+    }
+   ]
+  },
+  {
+   "do": "video.check",
+   "name": "Example approach",
+   "fps": 30,
+   "note": "length, frames, fastest move, stops outside the model"
+  },
+  {
+   "do": "view.go",
+   "name": "Example start"
+  },
+  {
+   "do": "playback.start",
+   "video": "Example approach",
+   "note": "plays in the view; nothing is rendered"
+  }
+ ]
+}
