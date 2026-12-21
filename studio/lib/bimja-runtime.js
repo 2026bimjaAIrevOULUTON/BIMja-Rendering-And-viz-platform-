@@ -52,7 +52,8 @@ export class BimjaRuntime {
     const r = await openBimjaReader(source.read, source.size, browserInflate); const m = r.manifest;
     const model = { id: `m${this.nextId++}`, name: source.name, source, reader: r, manifest: m, group: new THREE.Group(), cells: [], elements: null, properties: null };
     model.group.name = source.name; this.root.add(model.group); this.models.push(model);
-    const shift = batchShift(this.models.map((x) => x.manifest)); this.models.forEach((x, k) => x.group.position.set(...shift[k]));
+    if (this.models.length === 1 || !this.origin) this.origin = [...(m.origin_offset_m || [0, 0, 0])]; // the scene's frame: where the first model stands. It stays when that model is removed, so views, videos and the section box keep their place
+    this.place();
     const ov = decodeOverview(await r.chunk(m.overview?.chunk || "overview")); const byCell = new Map(ov.map((o) => [o.cell, o]));
     for (const info of m.cells) {
       const cell = { key: `${model.id}:${info.id}`, model, info, bbox: info.bbox, triangles: info.triangles, state: "overview", detail: null, overview: null, lastUsed: 0, box3: null };
@@ -72,11 +73,15 @@ export class BimjaRuntime {
     const k = this.models.indexOf(model); if (k < 0) return; for (const c of model.cells) { this.dropHighlight(c); if (c.state === "detail") { this.stats.detail--; this.stats.triangles -= c.drawn || 0; } c.state = "gone"; }
     this.worker.postMessage({ type: "forget", model: model.id }); model.group.traverse((o) => { if (o.geometry) o.geometry.dispose(); if (o.isInstancedMesh) o.dispose(); }); this.root.remove(model.group);
     this.models.splice(k, 1); this.highlight.delete(model); this.queue = this.queue.filter((c) => c.model !== model); this.stats.cells -= model.cells.length; this.stats.overview -= model.cells.reduce((n, c) => n + (c.overview ? c.overview.geometry.index.count / 3 : 0), 0);
-    const shift = batchShift(this.models.map((x) => x.manifest)); this.models.forEach((x, i) => { x.group.position.set(...shift[i]); for (const c of x.cells) c.box3 = null; });
-    this.onChange(); this.plan(true);
+    if (!this.models.length) this.origin = null;
+    this.place(); this.onChange(); this.plan(true);
   }
+  /** Put every model where it stands in the scene's frame (models exported with different origin offsets line up). */
+  place() { if (!this.models.length) return; const shift = batchShift(this.models.map((x) => x.manifest), this.origin || undefined); this.models.forEach((x, i) => { x.group.position.set(...shift[i]); for (const c of x.cells) c.box3 = null; }); }
+  /** Use a frame saved with a project ([x, y, z], an origin offset in metres): what was saved in it (views, videos, section box) is in place again whichever model is opened first. */
+  setOrigin(o) { if (!Array.isArray(o) || o.length !== 3 || !o.every(Number.isFinite) || !this.models.length) return false; if (this.origin && o.every((v, i) => Math.abs(v - this.origin[i]) < 1e-6)) return false; this.origin = [...o]; this.place(); this.onChange(); this.plan(true); return true; }
   /** Remove every model. */
-  clear() { for (const m of [...this.models]) this.remove(m); this.queue = []; this.stats = { cells: 0, detail: 0, loading: 0, triangles: 0, overview: 0, errors: 0 }; this.onChange(); }
+  clear() { for (const m of [...this.models]) this.remove(m); this.origin = null; this.queue = []; this.stats = { cells: 0, detail: 0, loading: 0, triangles: 0, overview: 0, errors: 0 }; this.onChange(); }
 
   /** The models' box in three's frame. */
   box() { const b = new THREE.Box3(); this.root.updateMatrixWorld(true); for (const m of this.models) for (const c of m.cells) b.union(this.cellBox(c)); return b; }
@@ -91,9 +96,9 @@ export class BimjaRuntime {
     this.camera.updateMatrixWorld(); this.frustum.setFromProjectionMatrix(new THREE.Matrix4().multiplyMatrices(this.camera.projectionMatrix, this.camera.matrixWorldInverse));
     const all = this.models.filter((m) => m.group.visible).flatMap((m) => m.cells.map((c) => { const s = m.group.position; return { key: c.key, cell: c, bbox: [c.bbox[0] + s.x, c.bbox[1] + s.y, c.bbox[2] + s.z, c.bbox[3] + s.x, c.bbox[4] + s.y, c.bbox[5] + s.z], triangles: c.triangles, state: c.state }; }));
     const byKey = new Map(all.map((x) => [x.key, x.cell]));
-    const { want, drop } = planCells(all, this.cameraModel(), { budget: this.budget, inView: (b) => this.frustum.intersectsBox(toThree(b)) });
+    const { want, drop } = planCells(all, this.cameraModel(), { budget: this.budget, inView: (b) => this.frustum.intersectsBox(toThree(b)), finalView: this.final > 0 });
     for (const k of drop) this.unload(byKey.get(k));
-    this.queue = want.map((k) => byKey.get(k));
+    this.queue = want.map((k) => byKey.get(k)).filter((c) => !(c.retryAt > now)); // a cell that failed to load waits before it is tried again
     this.pump();
   }
 
@@ -111,7 +116,9 @@ export class BimjaRuntime {
       const g = this.buildDetail(m, batches); g.userData = { cell: c }; c.detail = g; c.drawn = batches.triangles;
       m.group.add(g); if (c.overview) c.overview.visible = false; // the swap: detail in, overview out, same frame
       c.state = "detail"; this.stats.detail++; this.stats.triangles += batches.triangles; this.buildHighlight(c); this.onChange();
-    } catch (e) { console.warn("bimja cell", c.key, e); this.stats.errors++; if (c.state === "loading") c.state = "overview"; }
+      c.fails = 0;
+    } catch (e) { console.warn("bimja cell", c.key, e); this.stats.errors++; c.fails = (c.fails || 0) + 1;
+      if (c.state === "loading") { if (c.fails >= 3) { c.state = "failed"; this.stats.failed = (this.stats.failed || 0) + 1; this.onChange(); } else { c.state = "overview"; c.retryAt = performance.now() + 500 * 2 ** c.fails; } } } // three tries, then it stays as its overview and is not asked for again (retryFailed)
     finally { this.loading--; this.stats.loading = this.loading; this.pump(); }
   }
 
@@ -181,6 +188,16 @@ export class BimjaRuntime {
   async elements(model) { if (!model.elements) model.elements = await model.reader.json("elements"); return model.elements; }
   async properties(model) { if (!model.properties) model.properties = await model.reader.json("properties"); return model.properties; }
 
+  /** Try again the cells that failed to load (after the file is back, or when the person asks). */
+  retryFailed() { let n = 0; for (const m of this.models) for (const c of m.cells) { if (c.state === "failed") { c.state = "overview"; n++; } c.fails = 0; c.retryAt = 0; } this.stats.failed = 0; if (n) this.plan(true); return n; }
+  /** For a picture being rendered (count up before, down after): every cell in view is wanted in detail, however small it looks. */
+  setFinal(on) { this.final = Math.max(0, (this.final || 0) + (on ? 1 : -1)); this.plan(true); }
+  /** How complete the picture on screen is: the cells in view, how many are in detail, drawn simplified (their overview: over the detail budget, or too small to matter), still loading, or failed to load. */
+  readiness() {
+    this.camera.updateMatrixWorld(); this.frustum.setFromProjectionMatrix(new THREE.Matrix4().multiplyMatrices(this.camera.projectionMatrix, this.camera.matrixWorldInverse)); const r = { in_view: 0, detail: 0, simplified: 0, loading: 0, failed: 0 };
+    for (const m of this.models) if (m.group.visible) for (const c of m.cells) { if (!this.frustum.intersectsBox(this.cellBox(c))) continue; r.in_view++; if (c.state === "detail") r.detail++; else if (c.state === "failed") r.failed++; else if (c.state === "loading" || this.queue.includes(c)) r.loading++; else r.simplified++; }
+    return { ...r, complete: r.detail === r.in_view };
+  }
   /** Wait until nothing is loading or queued (for scripted renders: every cell the camera needs is in detail). */
-  async settle(timeoutMs = 120000) { const t0 = performance.now(); this.plan(true); while ((this.loading || this.queue.length) && performance.now() - t0 < timeoutMs) { await new Promise((r) => setTimeout(r, 50)); this.plan(true); } return !this.loading && !this.queue.length; }
+  async settle(timeoutMs = 120000) { const t0 = performance.now(); const waiting = () => this.loading || this.queue.length || this.models.some((m) => m.cells.some((c) => c.retryAt > performance.now() && c.state === "overview")); this.plan(true); while (waiting() && performance.now() - t0 < timeoutMs) { await new Promise((r) => setTimeout(r, 50)); this.plan(true); } return !waiting(); }
 }

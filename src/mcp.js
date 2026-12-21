@@ -6,7 +6,7 @@ import { autoShots, viewsFor } from "../studio/lib/shots.js"; import { chooseRen
 import { navisworksStatus, bridgeCall, bridgeExport, exportStatus, cancelExport, viewpointsToShots, viewpointCamera, exportSelection, importExport, simplifyBody } from "./navisworks.js";
 import { NAVISWORKS_WALKTHROUGH_TOOLS } from "./navisworks-walkthrough.js"; import { NAVISWORKS_AUTO_TOOLS } from "./navisworks-auto.js";
 import * as viz from "./viz.js"; import { usdStatus, usdToExport } from "./usd.js"; import { inspectGltf } from "./gltf-import.js"; import { NAVISWORKS_RENDER_TOOLS } from "./navisworks-render.js";
-import { STUDIO_TOOLS } from "./studio.js";
+import { STUDIO_TOOLS } from "./studio.js"; import { RENDER_STUDIO_TOOLS } from "./studio-commands.js";
 import { NAVISWORKS_REVIEW_TOOLS } from "./navisworks-review.js"; import { NAVISWORKS_PATH_TOOLS } from "./navisworks-paths.js"; import { NAVISWORKS_SCENE_TOOLS } from "./navisworks-scene.js";
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), ".."); const PKG = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8"));
 
@@ -88,6 +88,7 @@ export const TOOLS = [
   ...NAVISWORKS_PATH_TOOLS, // camera paths along a selected road, a redline or a plan image: src/navisworks-paths.js
   ...NAVISWORKS_SCENE_TOOLS, // components, sets, preview colours, data centre showcase, UI automation: src/navisworks-scene.js
 ];
+TOOLS.push(...RENDER_STUDIO_TOOLS); // command files for the rendering studio (render.html): src/studio-commands.js
 TOOLS.push(...STUDIO_TOOLS); // the web app: launch it and steer what the person sees (src/studio.js)
 
 const runningJobs = () => [...jobs.values()].filter((r) => ["starting", "rendering", "encoding"].includes(r.status)).length;

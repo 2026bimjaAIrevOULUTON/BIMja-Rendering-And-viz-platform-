@@ -266,6 +266,30 @@ walk through a room.
 - **Render the film (MP4)**: size, frames a second, quality and the length of the fades. The film is rendered frame by
   frame like a video and saved under Results. The timeline is kept with the project.
 
+## What a render checks
+
+Before an image or a video frame is rendered, the studio waits until the parts the picture shows are loaded, and for a
+render it asks for **every** part in view in full detail, also the far ones that the moving view draws simplified. The
+result then says how complete the picture was:
+
+- Every part in view in full detail: nothing is said.
+- Some parts drawn simplified because the detail budget is full: the Results list and the receipt say how many
+  ("12 of 340 parts in view drawn simplified"). Raise **Detail budget** in Display and render again.
+- A part of the file that could not be read: it is tried three times, then left as its simplified shape, and the box in
+  the corner, the Results list and the receipt say so. Nothing keeps retrying in the background.
+
+Removing a model leaves the others exactly where they are, also when the removed one was opened first: saved views,
+videos and the section box keep their place. The scene's frame is saved with the project.
+
+## Commands (JSON)
+
+The **{ }** button on the toolbar opens **Commands (JSON)**: import or paste a command file written by an assistant
+(materials, visibility, views, camera paths, section box, timeline, light, renders), read what each action will do, press
+**Run**, and save the receipt. **Save scene context** and **Save command list** give the assistant what it needs to write
+the file. In the Video workspace, **Save path** and **Load path** (beside the strip) keep a camera path as a file to use
+again, in this project or another. The commands, the file format, the receipt and the MCP tools are in
+[STUDIO-COMMANDS.md](STUDIO-COMMANDS.md).
+
 ## Results
 
 Rendered images and videos are listed under **Results** with a small picture, a link and a download button, and are saved in

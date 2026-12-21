@@ -13,18 +13,19 @@ export const boxRadius = (b) => Math.hypot(b[3] - b[0], b[4] - b[1], b[5] - b[2]
  * cells: [{ key, bbox, triangles, state: "overview" | "loading" | "detail", lastUsed }]
  * camera: point in the model frame. inView(bbox) -> boolean. budget: placed triangles to hold in detail (the GPU's share).
  * minSize: cells that look smaller than this (radius / distance) stay as overview.
+ * finalView: for a picture that is being rendered: every cell in view is wanted in detail however small it looks (the budget still holds).
  * Returns { want: keys to load, best first; drop: keys whose detail may be removed, least useful first; keep: Set of keys in the detail set; used: triangles of the set }.
  */
-export function planCells(cells, camera, { inView = () => true, budget = 15_000_000, minSize = 0.004, outOfViewWeight = 0.25, hold = 1.3 } = {}) {
-  const scored = cells.map((c) => { const d = boxDistance(c.bbox, camera), r = boxRadius(c.bbox); const size = r / Math.max(d, r * 0.25, 0.5);
-    return { c, score: size * (inView(c.bbox) ? 1 : outOfViewWeight), size }; }).sort((a, b) => b.score - a.score);
+export function planCells(cells, camera, { inView = () => true, budget = 15_000_000, minSize = 0.004, outOfViewWeight = 0.25, hold = 1.3, finalView = false } = {}) {
+  const scored = cells.map((c) => { const d = boxDistance(c.bbox, camera), r = boxRadius(c.bbox); const size = r / Math.max(d, r * 0.25, 0.5); const view = inView(c.bbox);
+    return { c, score: size * (view ? 1 : outOfViewWeight), size, view }; }).sort((a, b) => b.score - a.score);
   const keep = new Set(); let used = 0;
-  for (const s of scored) { if (s.size < minSize) break; if (used + s.c.triangles > budget && keep.size) continue; keep.add(s.c.key); used += s.c.triangles; }
+  for (const s of scored) { if (s.size < minSize) { if (!finalView) break; if (!s.view) continue; } if (used + s.c.triangles > budget && keep.size) continue; keep.add(s.c.key); used += s.c.triangles; }
   const want = scored.filter((s) => keep.has(s.c.key) && s.c.state === "overview").map((s) => s.c.key);
   // detail outside the set is kept while the held triangles stay under budget * hold (moving back and forth reloads nothing), then let go, worst first
   let held = 0; for (const c of cells) if (c.state === "detail" || c.state === "loading") held += c.triangles;
   const drop = []; const loose = scored.filter((s) => !keep.has(s.c.key) && s.c.state === "detail").reverse();
-  for (const s of loose) { if (held <= budget * hold && s.size >= minSize) break; drop.push(s.c.key); held -= s.c.triangles; }
+  for (const s of loose) { if (held <= budget * hold && (s.size >= minSize || (finalView && s.view))) break; drop.push(s.c.key); held -= s.c.triangles; }
   return { want, drop, keep, used };
 }
 
@@ -38,7 +39,7 @@ export class ByteCache {
 }
 
 /** Offsets that line up batches exported with different origin offsets: each model moves by (its offset - the first model's). */
-export function batchShift(manifests) { const ref = manifests[0]?.origin_offset_m || [0, 0, 0]; return manifests.map((m) => { const o = m.origin_offset_m || [0, 0, 0]; return [o[0] - ref[0], o[1] - ref[1], o[2] - ref[2]]; }); }
+export function batchShift(manifests, ref = manifests[0]?.origin_offset_m || [0, 0, 0]) { return manifests.map((m) => { const o = m.origin_offset_m || [0, 0, 0]; return [o[0] - ref[0], o[1] - ref[1], o[2] - ref[2]]; }); }
 
 /**
  * Sun direction in the model frame (x east, y north, z up) for a latitude, day of the year and local solar hour, turned by

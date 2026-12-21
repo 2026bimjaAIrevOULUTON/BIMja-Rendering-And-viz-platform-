@@ -21,6 +21,15 @@ their clone of the repository and lets you steer it while they watch.
 5. Renders: `viz_render_jobs` writes the jobs and an estimate. Tell the person the frames and time and get their yes
    before `render_start`. Cloud renders (`render_cloud_start`) run on GitHub under their account: ask first.
 
+6. The rendering studio (`render.html`: materials, views, camera paths, section box, timeline, JPG, PNG and MP4) is
+   driven with command files, plain JSON. `render_studio_commands` lists every command with its schema and what is not
+   supported yet; `render_studio_context` says what the person has open (models, categories, tree branches, views with
+   positions, videos, material names). Write the file, call `render_studio_run` with `dry_run: true`, show the person
+   what each action will do and any warning, then run it. Before a render say the frames and the size. A long render
+   answers `running` with an id for `render_studio_receipt`; `render_studio_cancel` stops it. Without MCP, give the
+   person the JSON as a `.json` file: they import it with the **{ }** button (Commands) in the studio. A camera path is
+   a file with one `video.add`. Details: docs/STUDIO-COMMANDS.md.
+
 The app also has its own chat box (bottom right) that does the same from the browser, with a free local model through
 Ollama or built-in commands. If `studio_setup` is the only tool, the repository isn't found yet: give the person its steps.
 

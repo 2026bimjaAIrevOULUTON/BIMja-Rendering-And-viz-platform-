@@ -221,7 +221,9 @@ function followShift(model, stood) {
 }
 /** Do added models reach well outside what was there (more than a tenth of its size on some side)? Then the whole scene is framed again. */
 function reachesOutside(before, now) { if (!before || before.isEmpty()) return true; const m = before.getSize(new THREE.Vector3()).length() * 0.1; return now.min.x < before.min.x - m || now.min.y < before.min.y - m || now.min.z < before.min.z - m || now.max.x > before.max.x + m || now.max.y > before.max.y + m || now.max.z > before.max.z + m; }
-/** Take one model out of the scene. */
+/** Use the frame a project was saved in (bimja-runtime.js, setOrigin): its views, videos and section box are in place whichever model opened first. */
+export function useFrame(o) { if (!runtime.setOrigin(o)) return false; state.modelBox = runtime.box(); placeGround(); fitShadow(true); fitDepth(); return true; }
+/** Take one model out of the scene. The others stay where they are: the scene keeps its frame. */
 export function removeModel(model) { if (selection.items.some((it) => it.model === model)) clearSelection(); const stays = runtime.models.find((m) => m !== model), stood = stays?.group.position.clone(); runtime.remove(model); followShift(stays, stood); for (const k of [...fileMats.keys()]) if (k.startsWith(`${model.id}:`)) fileMats.delete(k);
   if (runtime.models.length) { state.modelBox = runtime.box(); placeGround(); fitShadow(true); } listModels(); listViews(); setTitle(); info(`Removed ${modelName(model)}.`); document.dispatchEvent(new CustomEvent("bimja:opened", { detail: { added: true, removed: true } })); }
 export const modelName = (m) => m.manifest.batch?.name || m.manifest.document?.title || m.name.replace(/\.bimja$/i, "");
@@ -419,7 +421,7 @@ function refineStep(now) {
 }
 function showHud() {
   const s = runtime.stats, n = refineSamples(quality); const sharp = !n || !runtime.models.length ? "" : accum.count >= n ? "\npicture sharp" : refine.stop ? "" : accum.count ? `\nsharpening ${accum.count} of ${n}` : "";
-  $("hud").textContent = runtime.models.length ? `cells   ${s.detail} of ${s.cells} in detail${s.loading ? `, ${s.loading} loading` : ""}\ndetail  ${(s.triangles / 1e6).toFixed(1)}M triangles\noverview ${(s.overview / 1e6).toFixed(2)}M triangles\nmodels  ${runtime.models.length}${s.errors ? `\nerrors  ${s.errors}` : ""}${sharp}` : "no model";
+  $("hud").textContent = runtime.models.length ? `cells   ${s.detail} of ${s.cells} in detail${s.loading ? `, ${s.loading} loading` : ""}\ndetail  ${(s.triangles / 1e6).toFixed(1)}M triangles\noverview ${(s.overview / 1e6).toFixed(2)}M triangles\nmodels  ${runtime.models.length}${s.failed ? `\nfailed  ${s.failed} part${s.failed === 1 ? "" : "s"} did not load (drawn simplified)` : s.errors ? `\nerrors  ${s.errors}` : ""}${sharp}` : "no model";
 }
 function loop(now) {
   requestAnimationFrame(loop); const dt = Math.min(0.1, (now - lastT) / 1000); const raw = now - lastT; lastT = now;
