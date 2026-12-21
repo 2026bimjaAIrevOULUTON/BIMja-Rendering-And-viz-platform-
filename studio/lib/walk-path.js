@@ -72,3 +72,31 @@ export function pathReport(walk) {
   return { name: walk.name, revision: walkSig(walk.keys), kind: w ? "walk drawn on a plan" : "stops", stops: walk.keys.length, length_m: r3(length), seconds: r3(seconds), average_speed_m_per_s: seconds > 0 ? r3(length / seconds) : 0, units: "metres", up: "z",
     ...(w ? { drawn: { points: w.drawn?.length || 0, length_m: drawn == null ? null : r3(drawn) }, added_by_steadying_m: drawn == null ? null : r3(length - drawn), floor_m: w.floor ?? null, eye_height_m: w.eye ?? null, timing: w.timing || "walking speed", ...(w.timing === "film length" ? { asked_seconds: w.seconds } : { walking_speed_m_per_s: w.speed ?? null }), went_around_obstacles: "the steadied line stays within 0.9 m of the drawn one" } : {}) };
 }
+
+// ---------------------------------------------------------------- editing the stops of a video
+/**
+ * One edit of a video's stops, as a new list (the given one is not changed). `stop`, `to` count from 1. op is one of
+ *   { stop, set: { position?, target?, fov?, seconds?, cut? } }   change a stop (seconds: from the stop before)
+ *   { stop, insert: key | null }   a new stop after `stop`: the key given ({ position, target, fov?, seconds? }), or halfway along the move to the next stop
+ *   { stop, duplicate: true }      the same stop again right after it (a hold of `seconds`, default 2)
+ *   { stop, remove: true }         take it out; the move around it takes the time of both moves
+ *   { stop, to }                   move it to another place in the order; the seconds between places stay where they are
+ * Throws with a plain message when the edit cannot be made.
+ */
+export function editKeys(keys, op) {
+  const n = keys.length, T = walkTimes({ keys }); const out = keys.map((k, i) => { const { t: _t, ...rest } = k; return { ...rest, position: [...k.position], target: [...k.target], d: i ? (k.cut ? 0 : T[i] - T[i - 1]) : 0 }; });
+  const i = Math.round(Number(op.stop)) - 1; if (!(i >= 0 && i < n)) throw new Error(`stop ${op.stop}: the video has stops 1 to ${n}`);
+  const p3 = (v, what) => { if (!Array.isArray(v) || v.length !== 3 || !v.every(Number.isFinite)) throw new Error(`${what}: three numbers [x, y, z]`); return v.map(Number); };
+  if (op.set) { const s = op.set, k = out[i]; if (s.position) k.position = p3(s.position, "position"); if (s.target) k.target = p3(s.target, "target"); if (k.position.every((v, a) => v === k.target[a])) throw new Error("position and target are the same point");
+    if (s.fov != null) { if (!(s.fov >= 5 && s.fov <= 120)) throw new Error("fov: 5 to 120 degrees"); k.fov = Number(s.fov); } if (s.cut != null && i) { if (s.cut) k.cut = true; else { delete k.cut; if (!(k.d > 0)) k.d = 4; } }
+    if (s.seconds != null) { if (!i) throw new Error("the first stop has no seconds before it"); if (!(s.seconds >= 0.05 && s.seconds <= 3600)) throw new Error("seconds: 0.05 to 3600"); if (!k.cut) k.d = Number(s.seconds); } delete k.thumb; return out; }
+  if ("insert" in op) { let k = op.insert;
+    if (k) { k = { position: p3(k.position, "position"), target: p3(k.target, "target"), fov: Number(k.fov) || out[i].fov || 50, d: Number(k.seconds) > 0 ? Number(k.seconds) : 4 }; if (k.position.every((v, a) => v === k.target[a])) throw new Error("position and target are the same point"); }
+    else { if (i >= n - 1 || out[i + 1].cut) throw new Error(`stop ${i + 1} has no move after it to put a stop on: give the new stop's position and target`); const c = cameraAtTime({ keys }, (T[i] + T[i + 1]) / 2); k = { position: [...c.position], target: [...c.target], fov: c.fov, d: out[i + 1].d / 2 }; out[i + 1].d /= 2; }
+    out.splice(i + 1, 0, k); return out; }
+  if (op.duplicate) { const k = out[i]; out.splice(i + 1, 0, { position: [...k.position], target: [...k.target], fov: k.fov || 50, d: 2 }); return out; }
+  if (op.remove) { if (n <= 2) throw new Error("a video keeps two stops or more"); const [gone] = out.splice(i, 1); if (i === 0) { out[0].d = 0; delete out[0].cut; } else if (out[i] && !out[i].cut && !gone.cut) out[i].d += gone.d; else if (out[i] && gone.cut && !out[i].cut) { /* the stop a cut jumped to is gone: the cut now jumps to the next one */ out[i].cut = true; out[i].d = 0; } return out; }
+  if (op.to != null) { const j = Math.round(Number(op.to)) - 1; if (!(j >= 0 && j < n)) throw new Error(`to ${op.to}: the video has places 1 to ${n}`); const gaps = out.map((k) => ({ d: k.d, cut: k.cut })); const [k] = out.splice(i, 1); out.splice(j, 0, k);
+    out.forEach((x, a) => { x.d = a ? gaps[a].d : 0; if (a && gaps[a].cut) x.cut = true; else delete x.cut; }); return out; }
+  throw new Error("give set, insert, duplicate, remove or to");
+}

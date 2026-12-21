@@ -194,6 +194,15 @@
       <p class="hint" id="walkStats"></p>
       <div class="row"><label class="grow">Whole length (s)<input type="number" id="walkLen" min="1" max="7200" step="1" data-tip="The same camera path in this many seconds: every move keeps its share of the time"></label><button class="btn small" id="walkLenSet" data-tip="Fit this video into the seconds on the left">Set length</button></div>
       <div class="row"><button class="btn small" id="walkRev" data-tip="Run this camera path backwards">Reverse</button><button class="btn small" id="walkDup" data-tip="A copy of this video under a new name">Duplicate</button></div>
+      <details id="pathEdit" class="path-edit" hidden><summary>Edit the camera path</summary>
+        <div class="row"><label class="grow">Seen from<select id="pathPlane"><option value="top">Above (x, y)</option><option value="front">The front (x, height)</option><option value="side">The side (y, height)</option></select></label></div>
+        <canvas id="pathMap" data-tip="The camera path and its stops; the frame is the model. Click a stop to choose it, drag it to move it"></canvas>
+        <div class="row"><button class="btn small" id="stopPrev" data-tip="The stop before">◀</button><span class="grow path-no" id="stopNo"></span><button class="btn small" id="stopNext" data-tip="The next stop">▶</button></div>
+        <div class="row three"><label>Camera x<input type="number" id="stopX" step="0.5"></label><label>y<input type="number" id="stopY" step="0.5"></label><label>height<input type="number" id="stopZ" step="0.1"></label></div>
+        <div class="row three"><label>Looks at x<input type="number" id="stopTX" step="0.5"></label><label>y<input type="number" id="stopTY" step="0.5"></label><label>height<input type="number" id="stopTZ" step="0.1"></label></div>
+        <div class="row"><label class="grow">Lens (degrees)<input type="number" id="stopFov" min="5" max="120" step="1"></label><label class="grow">Seconds from the stop before<input type="number" id="stopSecs" min="0.05" step="0.5"></label></div>
+        <div class="row wrap"><button class="btn small" id="stopGo" data-tip="Show this stop in the view">Go to</button><button class="btn small" id="stopHere" data-tip="Make this stop the view on screen">Use the view</button><button class="btn small" id="stopInsert" data-tip="A new stop after this one: halfway to the next, or the view on screen after the last">Insert</button><button class="btn small" id="stopDup" data-tip="Hold here: the same stop again, 2 seconds later">Hold</button><button class="btn small" id="stopEarlier" data-tip="One place earlier in the order">Earlier</button><button class="btn small" id="stopLater" data-tip="One place later in the order">Later</button><button class="btn small quiet" id="stopDel" data-tip="Remove this stop">Remove</button></div>
+      </details>
       <button class="btn primary" id="renderVideo">Render MP4 video</button>
       <button class="btn" id="walkToFilm" data-tip="Put this video on the Timeline as a clip, with the display style and the section box as they are now">Add this video to the timeline</button>
       <p class="hint" id="vidNote">Add views in the strip under the model: the camera moves smoothly from one to the next.</p>
@@ -262,6 +271,7 @@
 <script type="module" src="lib/render-panels.js"></script>
 <script type="module" src="lib/render-interior.js"></script>
 <script type="module" src="lib/render-commands.js"></script>
+<script type="module" src="lib/render-path-editor.js"></script>
 <script type="module" src="lib/render-live.js"></script>
 </body>
 </html>

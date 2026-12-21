@@ -178,5 +178,7 @@ body[data-mode=video] #hud, body[data-mode=video] .rs-info, body[data-mode=film]
 .cmd-dialog .item.cmd .grow small { display: block; }
 .cmd-dialog .item.cmd .mark { width: 14px; text-align: center; font-weight: 700; }
 .cmd-dialog .item.ok .mark { color: #5fc27e; } .cmd-dialog .item.warn .mark { color: var(--sun); } .cmd-dialog .item.bad .mark { color: #ff6b5e; } .cmd-dialog .item.bad { border-color: #7a3a36; } .cmd-dialog .item.skip { opacity: .6; }
+.path-edit { margin: 6px 0; } .path-edit summary { cursor: pointer; font-weight: 600; padding: 4px 0; } .path-edit canvas { display: block; width: 100%; height: 190px; border-radius: 6px; background: #10151c; cursor: crosshair; touch-action: none; margin: 4px 0; }
+.path-edit .path-no { text-align: center; font-size: 12px; opacity: .85; align-self: center; } .path-edit .row.three { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; } .path-edit .row.three input { width: 100%; min-width: 0; } .path-edit .row.wrap { flex-wrap: wrap; gap: 4px; }
 .tl-side { display: grid; gap: 4px; justify-items: stretch; text-align: right; } .tl-side .btn { text-align: center; font-size: 12px; padding: 3px 8px; }
 .tl-side [data-tip]:hover::after { left: auto; right: 0; }
