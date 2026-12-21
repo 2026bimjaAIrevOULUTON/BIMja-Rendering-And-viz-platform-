@@ -9,9 +9,9 @@
 // The arithmetic is in film.js (tested in Node); the section box itself is cut in render-studio.js (setSection).
 import * as THREE from "three";
 import { runtime, state, renderer, scene, camera, sky, ground, controls, clipPlanes, dirty, aim, currentView, selection, select, info, esc, frameHooks, setSection, setDisplay, modelName } from "./render-studio.js";
-import { setWorkspace, busy, renderFrame, renderFrames, sceneParts, saveLocal, currentWalk, addWalk, removeWalk, viewThumb } from "./render-panels.js";
+import { setWorkspace, stopPlay, busy, renderFrame, renderFrames, sceneParts, saveLocal, currentWalk, addWalk, removeWalk, viewThumb } from "./render-panels.js";
 import { elementsByModel } from "./model-tree.js";
-import { normalizeBox, growBox, assetsInBox, steadyPath, pacePath, clipSeconds, filmLayout, filmAt, clipSection, clipCamera } from "./film.js";
+import { rayBox, normalizeBox, growBox, assetsInBox, steadyPath, pacePath, clipSeconds, filmLayout, filmAt, clipSection, clipCamera } from "./film.js";
 
 const $ = (id) => document.getElementById(id);
 const toThree = ([x, y, z]) => new THREE.Vector3(x, z, -y);
@@ -138,6 +138,7 @@ $("planUndo").onclick = () => { line.pop(); steady(); }; $("planClear").onclick 
 // the floor level, picked in the view
 let pickFloor = false; $("floorPick").onclick = () => { pickFloor = !pickFloor; $("floorPick").classList.toggle("on", pickFloor); info(pickFloor ? "Click the floor in the view." : ""); };
 $("view").addEventListener("click", (e) => { if (!pickFloor) return; pickFloor = false; $("floorPick").classList.remove("on"); const r = e.target.getBoundingClientRect(), ray = new THREE.Raycaster(); ray.setFromCamera(new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1), camera);
+  if (state.section) { const o = ray.ray.origin, d = ray.ray.direction, io = rayBox([o.x, -o.z, o.y], [d.x, -d.z, d.y], state.section); if (!io) { info("Nothing there: click a floor inside the section box."); return; } ray.near = io[0]; ray.far = io[1]; } // only what the section box shows: not a roof or a floor above that it has cut away
   const hit = runtime.pick(ray); if (!hit) { info("Nothing there: click a floor that is drawn in detail."); return; } $("floorZ").value = hit.point.y.toFixed(2); saveLocal(); info(`Floor level ${hit.point.y.toFixed(2)} m.`); });
 for (const id of ["floorZ", "eyeH", "walkSpeed"]) $(id).addEventListener("change", saveLocal);
 function listWalks() {
@@ -201,7 +202,7 @@ $("filmPlay").onclick = () => { if (playing) stopFilm(); else playFilm(); };
  * the end of the clip before, picture by picture. The scene is put back as it was afterwards.
  */
 export async function renderFilm({ clips = film.clips, name = "Film", fps = Number($("filmFps").value), width, height, quality = $("filmQuality").value, samples } = {}) {
-  if (!clips.length) throw new Error("the timeline is empty: add clips from Video or Interior"); stopFilm(); [width, height] = width ? [width, height] : $("filmSize").value.split("x").map(Number);
+  if (!clips.length) throw new Error("the timeline is empty: add clips from Video or Interior"); stopFilm(); stopPlay(); /* also a preview still running in Video: it would move the camera between frames */ [width, height] = width ? [width, height] : $("filmSize").value.split("x").map(Number);
   const layout = filmLayout(clips), was = { section: state.section, style: state.display.style, view: currentView() }; quiet++;
   const shot = async (p, o) => { showClip(clips[p.index], p.t, { settle: true }); await runtime.settle(30000); return renderFrame(o.width, o.height, o.samples); };
   try { return await renderFrames({ name, seconds: layout.total, fps, width, height, quality, samples, frame: async (f, o) => { const at = filmAt(clips, f / fps, layout), a = await shot(at.a, o); if (!at.b || at.b.weight <= 0) return a;
@@ -212,6 +213,7 @@ $("renderFilm").onclick = run(async () => { const r = await renderFilm({ name: `
 
 // ---------------------------------------------------------------- with the scene: saved in projects, restored with the model
 sceneParts.push({
+  quiet: () => { stopFilm(); closePlan(); },
   save: () => ({ section: state.section, interior: { floor: Number($("floorZ").value) || 0, ...walkOptions() }, film: { clips: film.clips.map((c) => ({ ...c })) } }),
   load: (s) => { stopFilm(); closePlan(); setSection(normalizeBox(s.section)); const i = s.interior || {}; $("floorZ").value = String(Number.isFinite(i.floor) ? i.floor : modelBounds().min[2].toFixed(2)); $("eyeH").value = String(i.eye || 1.6); $("walkSpeed").value = String(i.speed || 1.1);
     film.clips = Array.isArray(s.film?.clips) ? s.film.clips.filter((c) => Array.isArray(c?.keys) && c.keys.length >= 2).map((c) => ({ ...c, section: c.section?.to ? { from: normalizeBox(c.section.from), to: normalizeBox(c.section.to) } : null })) : []; showSection(); listAssets(); listWalks(); listFilm(); },
