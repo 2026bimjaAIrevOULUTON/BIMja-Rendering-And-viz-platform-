@@ -257,7 +257,7 @@
         <label>Credit line for those pictures<input type="text" id="ctxCredit" maxlength="120" placeholder="as your provider asks, for example © Provider"></label>
         <p class="hint" id="ctxNote">Nothing is fetched until you press a button here.</p>
         <p class="hint"><b>Live globe.</b> The real Earth under the model, streamed while you look: fly up to see the site in its district and on the planet. It fetches pictures for what you look at, so the map service sees where the site is.</p>
-        <label>Live globe under the model<select id="earthSrc"><option value="off">Off</option><option value="streets">Streets map (OpenStreetMap)</option><option value="imagery">Satellite pictures (my own tile address)</option><option value="google">Google 3D tiles (my own Google key, for looking only)</option></select></label>
+        <label>Live globe under the model<select id="earthSrc"><option value="off">Off</option><option value="streets">Streets map (OpenStreetMap)</option><option value="nasa">NASA daily satellite from afar, streets map near (no key)</option><option value="imagery">Satellite pictures (my own tile address)</option><option value="google">Google 3D tiles (my own Google key, for looking only)</option></select></label>
         <div class="row"><label class="grow">Google Map Tiles API key<input type="password" id="earthKey" autocomplete="off" spellcheck="false" placeholder="your own key" data-tip="From your own Google Cloud account, with the Map Tiles API turned on. Kept in this browser only, never in the project or a command file. Google's terms: nothing saved, nothing traced, so rendered pictures and films leave these tiles out"></label><label>Model above its ground (m)<input type="number" id="earthLift" step="0.5" value="0" data-tip="Raise or lower the model on the globe"></label></div>
         <p class="hint" id="earthNote">Off.</p>
       </details>
@@ -282,8 +282,12 @@
   <div class="row end"><button class="btn quiet" id="mpClose">Close</button></div></dialog>
 <dialog id="projects" class="rs-dialog"><h2>Projects on this PC</h2>
   <div class="row"><input type="text" id="sceneName" placeholder="Project name"><button class="btn accent" id="sceneSave">Save</button></div>
-  <p class="hint">A project keeps which models are open, the materials, light, views and videos. Saved in the projects folder on this PC.</p>
+  <p class="hint">A project keeps which models are open, the materials, light, views and videos. Saved in the projects folder on this PC (it points at the exported model files; the one file below holds them).</p>
   <div id="scenes" class="list"></div>
+  <h3>The whole project as one file (.bimjaapp)</h3>
+  <div class="row"><input type="text" id="appPath" class="grow" placeholder="C:\Projects\Campus.bimjaapp" spellcheck="false"><button class="btn quiet" id="appBrowse" data-tip="Choose the folder and file name in a Windows window">Browse</button><button class="btn accent" id="appSave" data-tip="Write every open model and everything set into this one file">Save as file</button><button class="btn quiet" id="appOpen">Open file</button></div>
+  <p class="hint" id="appNote"></p><button class="btn quiet" id="appReplace" hidden>Replace that file</button>
+  <div id="appRecent" class="list"></div>
   <div class="row end"><button class="btn quiet" id="projClose">Close</button></div></dialog>
 <dialog id="commands" class="rs-dialog cmd-dialog"><h2>Commands (JSON)</h2>
   <p class="hint">An assistant (the Creative Studio plugin, or any chat) writes a command file: materials, views, camera paths, section box, timeline, renders. Import it or paste it here. The list shows what each action will do before anything changes.</p>

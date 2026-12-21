@@ -317,6 +317,7 @@ Unless noted below, the BIMja-owned source code and accompanying documentation i
 - The Navisworks add-in builds against Autodesk's Navisworks API DLLs from your own Navisworks install. They are not part of this repository, and their use follows Autodesk's terms.
 - The studio's globe uses the land outline of [Natural Earth](https://www.naturalearthdata.com/) (1:110m, public domain), kept in `studio/lib/globe-land.js`.
 - The studio's live globe is drawn by [3d-tiles-renderer](https://github.com/NASA-AMMOS/3DTilesRendererJS) (NASA-AMMOS, Apache-2.0), copied to `vendor/3d-tiles-renderer` with its licence. Google's 3D tiles are streamed only with the person's own key, for looking only, under Google's terms.
+- The live globe's keyless satellite pictures come from NASA's Global Imagery Browse Services (GIBS), part of NASA's Earth Science Data and Information System (ESDIS).
 - The studio's site surroundings and streets map come from [OpenStreetMap](https://www.openstreetmap.org/copyright) (© OpenStreetMap contributors, ODbL), fetched only when the person asks; the credit is drawn into renders.
 - Third-party components and assets keep their own terms. The MIT grant does not include BIMja names, logos or trademarks, or bundled media and model assets unless they are explicitly marked as reusable.
 - This applies only to this BIMja Render repository, not to the separate BIMja Platform.
