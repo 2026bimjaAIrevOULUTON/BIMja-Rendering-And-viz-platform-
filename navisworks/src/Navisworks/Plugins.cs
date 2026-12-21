@@ -28,6 +28,10 @@ namespace BIMja.NavisworksBridge.Navisworks
         internal static string Status = "not started";
         internal static bool Running => _server != null;
         internal static Control Ui => _ui;
+        /// <summary>The local API's address, or null when it is not running.</summary>
+        internal static string Url => _server?.Url;
+        /// <summary>For the connection window's heartbeat only (it asks its own API). Never shown, logged or copied.</summary>
+        internal static string Token => _server?.Token;
 
         internal static void Start()
         {
