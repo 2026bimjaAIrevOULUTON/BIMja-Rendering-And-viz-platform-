@@ -20,6 +20,8 @@ namespace BIMja.NavisworksBridge.Core
         public double Opacity = 1;
         public string MaterialName; // optional
         public Dictionary<string, object> Extras = new Dictionary<string, object>();
+        /// <summary>Not simplified by detail_m (rods made from lines would lose their thickness, see Linework.cs).</summary>
+        public bool KeepDetail;
         public int Triangles => Indices == null ? 0 : Indices.Length / 3;
     }
 

@@ -167,7 +167,9 @@ namespace BIMja.NavisworksBridge.Navisworks
                             MaxTriangles = (long)Json.GetNumber(b, "max_triangles", 150000000), Simplify = Json.GetString(b, "simplify", "none"),
                             MinSizeM = b.ContainsKey("min_size_m") ? Json.GetNumber(b, "min_size_m", 0) : (double?)null, DetailM = b.ContainsKey("detail_m") ? Json.GetNumber(b, "detail_m", 0) : (double?)null,
                             Instances = !b.ContainsKey("instances") || Json.GetBool(b, "instances"),
+                            LineWidthM = b.ContainsKey("line_width_m") ? Json.GetNumber(b, "line_width_m", Linework.DefaultWidthM) : Linework.DefaultWidthM,
                             Format = Json.GetString(b, "format", "glb"), Batches = Json.GetString(b, "batches", "whole"), BatchMaxItems = (int)Json.GetNumber(b, "batch_max_items", 200000) };
+                        if (!(o.LineWidthM >= 0.001 && o.LineWidthM <= 1)) throw new BridgeException(400, "line_width_m must be 0.001 to 1 (metres)");
                         var expect = Json.GetString(b, "expect_document");
                         var (job, isNew) = ExportJobs.Shared.Begin(Json.GetString(b, "request_id"), DateTime.UtcNow); // 409 while another export runs
                         if (!isNew) { var seen = job.ToJson(); seen["repeated"] = true; return seen; } // same request again: never a second export

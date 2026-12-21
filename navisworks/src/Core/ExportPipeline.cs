@@ -27,6 +27,7 @@ namespace BIMja.NavisworksBridge.Core
         public Dictionary<string, object> Extras;
         public bool Small;                     // left out by its box before its geometry was read
         public string Failure;                 // the item could not be read: the message
+        public string Omitted;                 // the item has nothing to export: why (listed in the manifest, never left out silently)
     }
 
     public sealed class ExportPipeline : IDisposable
@@ -41,6 +42,16 @@ namespace BIMja.NavisworksBridge.Core
         Simplifier _simp; List<object> _warnings;
         public long Triangles { get; private set; } public int Exported { get; private set; }
         public int Mismatched { get; private set; } public int Failed { get; private set; }
+
+        // lines and points (issue #10), and items with nothing to export: counted for the manifest, per file
+        public long Lines { get; private set; } public long Points { get; private set; } public long SnapPoints { get; private set; }
+        public long LinesZeroLength { get; private set; } public long LineworkTriangles { get; private set; }
+        public int ItemsWithLines { get; private set; } public int ItemsWithPoints { get; private set; } public int ItemsMixed { get; private set; }
+        public int OmittedCount { get; private set; }
+        public readonly List<object> Omitted = new List<object>(); // the first MaxOmittedListed: {name, reason}
+        public const int MaxOmittedListed = 200;
+        /// <summary>Rod width and point size for lines and points, in metres (Core/Linework.cs).</summary>
+        public double LineWidthM = Linework.DefaultWidthM;
 
         /// <summary>Items waiting at most, and triangles waiting at most (an item larger than that still goes in alone).</summary>
         public int MaxQueuedItems = 4096; public long MaxQueuedTriangles = 2000000;
@@ -62,7 +73,40 @@ namespace BIMja.NavisworksBridge.Core
         public void Begin(Simplifier simp, List<object> warnings) => Post(() => Use(simp, warnings));
 
         /// <summary>The same, for a caller that is already on the writer thread (inside Post).</summary>
-        public void Use(Simplifier simp, List<object> warnings) { _simp = simp; _warnings = warnings; Triangles = 0; Exported = 0; }
+        public void Use(Simplifier simp, List<object> warnings)
+        {
+            _simp = simp; _warnings = warnings; Triangles = 0; Exported = 0;
+            Lines = 0; Points = 0; SnapPoints = 0; LinesZeroLength = 0; LineworkTriangles = 0; ItemsWithLines = 0; ItemsWithPoints = 0; ItemsMixed = 0;
+            OmittedCount = 0; Omitted.Clear();
+        }
+
+        /// <summary>What the file being written holds besides triangles, and what was left out: the manifest's "primitives" block.</summary>
+        public Dictionary<string, object> Primitives() => new Dictionary<string, object>
+        {
+            ["lines"] = Lines, ["points"] = Points, ["snap_points_ignored"] = SnapPoints, ["lines_zero_length_dropped"] = LinesZeroLength,
+            ["items_with_lines"] = ItemsWithLines, ["items_with_points"] = ItemsWithPoints, ["items_mixed"] = ItemsMixed,
+            ["linework_triangles"] = LineworkTriangles, ["line_width_m"] = LineWidthM,
+            ["note"] = "Lines are written as square rods of line_width_m and points as small octahedra, so the studio, IFC, Fragments and Blender show them. Snap points are never exported.",
+        };
+
+        /// <summary>
+        /// The manifest keys that say whether the file holds everything selected: complete (nothing omitted and nothing
+        /// failed to read), omitted_count, failed_count and the first omitted items with the reason. Items left out by
+        /// simplify are reported in its own block: they were left out on purpose.
+        /// </summary>
+        public void Completeness(Dictionary<string, object> manifest)
+        {
+            manifest["complete"] = OmittedCount == 0 && Failed == 0;
+            manifest["omitted_count"] = OmittedCount; manifest["failed_count"] = Failed;
+            manifest["omitted"] = new List<object>(Omitted);
+            manifest["primitives"] = Primitives();
+        }
+
+        void Omit(string name, string reason)
+        {
+            OmittedCount++;
+            if (Omitted.Count < MaxOmittedListed) Omitted.Add(new Dictionary<string, object> { ["name"] = name ?? "", ["reason"] = reason });
+        }
 
         /// <summary>A warning for the file being written, in order with the items.</summary>
         public void Warn(string message) => Post(() => _warnings.Add(message));
@@ -140,7 +184,10 @@ namespace BIMja.NavisworksBridge.Core
         {
             if (m.Small) { _simp.CountSmall(); return; }
             if (m.Failure != null) { Failed++; if (Failed <= 5) _warnings.Add(m.Failure); return; }
-            if (m.Mesh == null || m.Mesh.Triangles == 0) return;
+            if (m.Omitted != null) { Omit(m.Name, m.Omitted); return; }
+            if (m.Mesh == null) return;
+            SnapPoints += m.Mesh.SnapPoints;
+            if (m.Mesh.IsEmpty) { Omit(m.Name, m.Mesh.SnapPoints > 0 ? "only snap points" : "no triangles, lines or points"); return; }
             try
             {
                 long t = StageTimes.Now;
@@ -148,9 +195,24 @@ namespace BIMja.NavisworksBridge.Core
                 double err = m.BoxError ?? (m.ExpectedBox != null ? MeshBuilder.BoxError(m.Mesh.WorldBox(c), m.ExpectedBox) : 0);
                 if (err > 0.05) Mismatched++;
                 m.Mesh.Build(c, _scale, _offset, out var pos, out var idx);
-                m.Mesh = null; // the raw triangles are not needed any more
+                bool linework = m.Mesh.HasLinework;
+                if (linework)
+                {
+                    // lines become rods and points small octahedra (Core/Linework.cs), in the same item
+                    int lines = m.Mesh.Lines, points = m.Mesh.Points, tris = idx.Length / 3;
+                    m.Mesh.BuildLinework(c, _scale, _offset, out var lp, out var li, out var pi);
+                    Linework.Append(ref pos, ref idx, lp, li, pi, LineWidthM, out var zero);
+                    Lines += lines; Points += points; LinesZeroLength += zero; LineworkTriangles += idx.Length / 3 - tris;
+                    if (lines > 0) ItemsWithLines++; if (points > 0) ItemsWithPoints++;
+                    string kind = Linework.Kind(tris, lines, points); if (kind == "mixed") ItemsMixed++;
+                    if (m.Extras == null) m.Extras = new Dictionary<string, object>();
+                    m.Extras["geometry"] = kind;
+                    m.Extras["linework"] = new Dictionary<string, object> { ["lines"] = lines - zero, ["points"] = points, ["width_m"] = LineWidthM };
+                }
+                m.Mesh = null; // the raw geometry is not needed any more
                 t = _times.Add("welding", t);
-                var r = _simp.Add(new ItemMesh { Name = m.Name, Positions = pos, Indices = idx, Color = m.Color, Opacity = m.Opacity, MaterialName = m.MaterialName, Extras = m.Extras });
+                if (idx.Length < 3) { Omit(m.Name, "every triangle and line was smaller than the welding distance"); return; }
+                var r = _simp.Add(new ItemMesh { Name = m.Name, Positions = pos, Indices = idx, Color = m.Color, Opacity = m.Opacity, MaterialName = m.MaterialName, Extras = m.Extras, KeepDetail = linework });
                 _times.Add("instances and simplifying", t);
                 if (r == null || r.Drop) return;
                 Triangles += r.Triangles; Exported++;
