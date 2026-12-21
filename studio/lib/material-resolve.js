@@ -1,19 +1,20 @@
 // Which material and visibility each element gets in the rendering studio: rules and automatic materials, as pure functions
 // (no three.js), so `npm test` checks them (tests/bimja-studio.mjs). render-materials.js turns the ids into three.js materials.
-import { STUDIO_LIBRARY, lookForName, studioPresetForElement } from "./material-rules.js"; import { treeKey } from "./model-tree.js";
+import { STUDIO_LIBRARY, lookForName, studioPresetForElement } from "./material-rules.js"; import { treeKey } from "./model-tree.js"; import { serviceField } from "./services.js";
 
 export const LIBRARY_BASE = 1_000_000;
 export const LIBRARY = Object.keys(STUDIO_LIBRARY); // the presets shared with the Blender renders first, in their old order: a material's id is its place here
 export const libraryId = (name) => { const i = LIBRARY.indexOf(name); return i < 0 ? -1 : LIBRARY_BASE + i; };
 
 // ---------------------------------------------------------------- rules
-export const RULE_FIELDS = { material: "Navisworks material", category: "Category", class: "Class", layer: "Layer", name: "Name", source: "Source file", batch: "Batch", tree: "Tree branch", id: "Element id", all: "Everything" };
+export const RULE_FIELDS = { material: "Navisworks material", category: "Category", class: "Class", layer: "Layer", name: "Name", source: "Source file", batch: "Batch", tree: "Tree branch", service: "Engineering service", discipline: "Discipline", system: "System (layer or branch of the service)", id: "Element id", all: "Everything" };
 /** Does a rule's match pick this element? { field, text } (text: part of the value, case ignored; "*" or field "all": everything). */
 export function ruleMatches(rule, el, model, fileMaterialName) {
   if (rule.model) { const mf = model.manifest || {}; if (rule.model !== (mf.batch?.name || model.name) && rule.model !== mf.document?.title && rule.model !== String(model.name || "").replace(/\.bimja$/i, "")) return false; } // a rule made for one model (from a selection), named as the studio names it
   if (rule.field === "all" || rule.text === "*") return true; const t = String(rule.text || "").toLowerCase(); if (!t) return false;
   if (rule.field === "tree") { const k = treeKey(el).toLowerCase(); if (rule.item != null) return k === t && String(el.name ?? "").toLowerCase() === String(rule.item).toLowerCase(); return k === t || k.startsWith(`${t} / `); } // a branch of the model tree and everything under it, or (item) the elements of that name directly in it
   if (rule.field === "id") return String(el.id ?? "").toLowerCase() === t;
+  if (rule.field === "service" || rule.field === "discipline" || rule.field === "system") { const v = serviceField(rule.field, el); return t === "unclassified" ? !v : v.toLowerCase().includes(t); } /* read from the element's layer, tree, name and source file (services.js); "unclassified": the elements with none */
   const v = rule.field === "batch" ? model.manifest.batch?.name : rule.field === "material" ? el.material || fileMaterialName : rule.field === "class" ? el.class || el.ifc_class : el[rule.field];
   return typeof v === "string" && v.toLowerCase().includes(t);
 }
