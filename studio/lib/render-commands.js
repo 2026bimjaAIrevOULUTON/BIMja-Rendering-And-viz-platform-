@@ -4,9 +4,9 @@
 // outside this PC. MIT licence, see LICENSE.
 import * as THREE from "three";
 import { info, esc, api, state, runtime, camera, aim, currentView, allViews, listViews, frameAll, frameBox, setMode, setSection, setSun, setDisplay, selectItems, clearSelection, openSources, removeModel, modelName, librarySource, renderer, perfNow } from "./render-studio.js";
-import { retimeWalk, reverseWalk, copyWalk, applyMaterials, rulesChanged, setLight, addWalk, removeWalk, currentWalk, renderStill, renderVideo, openProject, saveProject, saveLocal, viewThumb, busy, stopPlay, readyNote } from "./render-panels.js";
+import { walkEdited, retimeWalk, reverseWalk, copyWalk, applyMaterials, rulesChanged, setLight, addWalk, removeWalk, currentWalk, renderStill, renderVideo, openProject, saveProject, saveLocal, viewThumb, busy, stopPlay, readyNote } from "./render-panels.js";
 import { addClip, renderFilm, clipState, updateClip, renameSource, refreshFilm } from "./render-interior.js";
-import { LIBRARY, ruleMatches } from "./render-materials.js"; import { walkTimes, pathReport, retimeKeys, reverseKeys, walkSig } from "./walk-path.js"; import { growBox, normalizeBox, clipSeconds } from "./film.js";
+import { LIBRARY, ruleMatches } from "./render-materials.js"; import { walkTimes, pathReport, retimeKeys, reverseKeys, walkSig, editKeys } from "./walk-path.js"; import { growBox, normalizeBox, clipSeconds } from "./film.js";
 import { COMMAND_FORMAT, RECEIPT_FORMAT, CONTEXT_FORMAT, COMMAND_VERSION, checkWorkflow, selectMatches, catalogue, pathFile, keysFromCommand, checkPath, commandNamed } from "./commands.js";
 
 const $ = (id) => document.getElementById(id);
@@ -116,6 +116,11 @@ const RUN = {
     if (dry) { if (name !== w.name) { plan.videos.delete(w.name.toLowerCase()); plan.gone.add(w.name.toLowerCase()); plan.gone.delete(name.toLowerCase()); } plan.videos.set(name.toLowerCase(), { ...w, name, keys }); }
     else { stopPlay(); if (a.reverse) reverseWalk(w); if (a.duration) retimeWalk(w, a.duration); if (name !== w.name) { const old = w.name; w.name = name; addWalk(w); renameSource(old, name); } }
     const now = walkTimes({ keys }).at(-1) || 0; return { text: `Video ${name}: ${[a.reverse ? "runs backwards" : "", a.duration ? `${now.toFixed(1)} s (was ${was.toFixed(1)} s) along the same path` : "", a.rename ? `renamed from ${a.name}` : ""].filter(Boolean).join(", ")}.`, seconds: Number(now.toFixed(3)), was_seconds: Number(was.toFixed(3)), stops: keys.length, stops_left_out: stops - keys.length, path: pathReport({ ...w, name, keys }) }; },
+  "video.edit": async (a, { dry, plan }) => { const w = videoNamed(a.name, plan); let keys; const op = a.set ? { set: a.set } : a.insert != null && a.insert !== false ? { insert: a.insert === true ? null : a.insert } : a.remove ? { remove: true } : a.to != null ? { to: a.to } : null;
+    try { if (op) keys = editKeys(w.keys, { stop: a.stop, ...op }); else { keys = editKeys(w.keys, { stop: a.stop, duplicate: true }); keys[Math.round(a.stop)].d = a.hold; } } catch (e) { fail(`video "${w.name}": ${e.message}`); }
+    if (dry) plan.videos.set(w.name.toLowerCase(), { ...w, keys }); else { stopPlay(); w.keys = keys; walkEdited(w); }
+    const what = a.set ? `stop ${a.stop} changed (${Object.keys(a.set).join(", ")})` : op?.insert !== undefined ? `a new stop after stop ${a.stop}` : a.remove ? `stop ${a.stop} removed` : a.to != null ? `stop ${a.stop} moved to place ${a.to}` : `the camera holds ${a.hold} s at stop ${a.stop}`; const now = walkTimes({ keys }).at(-1) || 0;
+    return { text: `Video ${w.name}: ${what}. ${plural(keys.length, "stop")}, ${now.toFixed(1)} s.`, stops: keys.length, seconds: Number(now.toFixed(3)), path: pathReport({ ...w, keys }) }; },
   "video.copy": async (a, { dry, plan }) => { const w = videoNamed(a.name, plan); let name = a.as; const has = (n) => plan?.videos.has(n.toLowerCase()) || (!plan?.gone.has(n.toLowerCase()) && state.walks.some((x) => x.name.toLowerCase() === n.toLowerCase())); if (name && has(name)) fail(`a video called "${name}" is already there`); if (!name) { let i = 2; while (has(`${w.name} ${i}`)) i++; name = `${w.name} ${i}`; }
     if (dry) { plan.videos.set(name.toLowerCase(), { ...w, name }); plan.gone.delete(name.toLowerCase()); } else copyWalk(w, name); return { text: `Video ${name} is a copy of ${w.name}.`, name }; },
   "video.remove": async (a, { dry, plan }) => { const w = videoNamed(a.name, plan); if (dry) { plan.videos.delete(w.name.toLowerCase()); plan.gone.add(w.name.toLowerCase()); } else { stopPlay(); removeWalk(w); } return { text: `Remove video ${w.name}.` }; },

@@ -328,6 +328,8 @@ function listWalks() {
 function setGap(w, i, s) { const T = walkTimes(w); w.keys.forEach((k, n) => { k.d = n ? T[n] - T[n - 1] : 0; delete k.t; }); w.keys[i].d = s; }
 /** A video in a line: metres, time, average speed, and for a drawn walk what was drawn. */
 function walkLine(w) { const r = pathReport(w), t = r.seconds >= 120 ? `${Math.floor(r.seconds / 60)} min ${Math.round(r.seconds % 60)} s` : `${r.seconds.toFixed(1)} s`; return `${r.length_m.toLocaleString(undefined, { maximumFractionDigits: 1 })} m in ${t}: ${r.average_speed_m_per_s.toFixed(1)} m/s on average.${r.drawn?.length_m != null ? ` Drawn ${r.drawn.length_m.toFixed(1)} m, steadied ${r.added_by_steadying_m >= 0 ? "+" : ""}${r.added_by_steadying_m.toFixed(1)} m.` : ""}`; }
+/** A video's stops were changed from outside this file: forget what was worked out from the old ones, list it again, keep it. */
+export function walkEdited(w) { touch(w); listWalks(); saveLocal(); }
 /** Fit a video into `seconds`, run it backwards, or copy it under a new name. Each returns the video. */
 export function retimeWalk(w, seconds) { w.keys = retimeKeys(w.keys, seconds); if (w.interior) { w.interior.timing = "film length"; w.interior.seconds = seconds; } touch(w); listWalks(); saveLocal(); return w; }
 export function reverseWalk(w) { w.keys = reverseKeys(w.keys); touch(w); listWalks(); saveLocal(); return w; }

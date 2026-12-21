@@ -281,6 +281,23 @@ walk through a room.
   shows both lines. The steadied line never moves more than 0.9 m from the drawn one.
 - A drawn path with more than 240 stops is not listed stop by stop in the strip; the buttons above work on all of it.
 
+## Editing a camera path
+
+**Video**, **Edit the camera path** draws the chosen video beside the view: the line the camera travels, a dot for every
+stop (green: the first; orange: the chosen one, with a line to the point it looks at) and the model as a frame. **Seen
+from** switches between above, the front and the side.
+
+- Click a stop to choose it; ◀ ▶ step through the stops and show each in the view. Drag a stop to move it in the two
+  directions drawn; it keeps looking the same way. From the front or the side, dragging changes its height.
+- Under the drawing: the camera's x, y and height, the point it looks at, the lens, and the seconds from the stop
+  before. Type a number and the path changes.
+- **Use the view** makes the stop the view on screen. **Insert** adds a stop halfway to the next one (after the last
+  stop: at the view on screen). **Hold** keeps the camera at the stop for 2 seconds (change the copy's seconds).
+  **Earlier** and **Later** change the order; the seconds between places stay. **Remove** takes the stop out and the
+  move around it takes the time of both moves, so the video stays as long as it was.
+- The editor is a drawing in the panel, not objects in the 3D view, so nothing of it can appear in a photo or video.
+- By command: `video.edit` (docs/STUDIO-COMMANDS.md).
+
 ## What a render checks
 
 Before an image or a video frame is rendered, the studio waits until the parts the picture shows are loaded, and for a

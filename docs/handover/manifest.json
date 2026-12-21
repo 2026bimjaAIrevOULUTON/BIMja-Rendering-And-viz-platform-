@@ -72,6 +72,10 @@
           "role": "runs command files in the studio: import or paste, preview, run, receipt; camera paths saved and loaded as files; command files sent by an assistant"
         },
         {
+          "path": "studio/lib/render-path-editor.js",
+          "role": "the camera path editor of the Video workspace: the path seen from above, the front or the side, stops chosen, dragged, typed, inserted, removed and reordered"
+        },
+        {
           "path": "studio/lib/material-resolve.js",
           "role": "rules and automatic materials per element"
         },
