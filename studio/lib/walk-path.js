@@ -100,3 +100,40 @@ export function editKeys(keys, op) {
     out.forEach((x, a) => { x.d = a ? gaps[a].d : 0; if (a && gaps[a].cut) x.cut = true; else delete x.cut; }); return out; }
   throw new Error("give set, insert, duplicate, remove or to");
 }
+
+// ---------------------------------------------------------------- ready-made camera moves and parts of a path
+export const MOVES = ["orbit", "dolly", "truck", "crane", "pan", "tilt", "static"];
+/**
+ * A ready-made camera move as the stops of a video, starting at `start` ({ position, target, fov }), lasting `seconds`.
+ *   orbit   around the target, `amount` degrees (default 360; negative: the other way), at the start's height and distance
+ *   dolly   towards the target (`amount` metres; negative: away), looking the same way
+ *   truck   sideways (`amount` metres to the right; negative: left), looking the same way
+ *   crane   straight up (`amount` metres; negative: down), still looking at the target
+ *   pan     the camera stays and turns `amount` degrees to the right (negative: left)
+ *   tilt    the camera stays and looks `amount` degrees up (negative: down)
+ *   static  the camera holds the view
+ * z is up, metres. Throws with a plain message when the move cannot be made.
+ */
+export function moveKeys(kind, start, { amount, seconds = 8 } = {}) {
+  if (!MOVES.includes(kind)) throw new Error(`a move is one of ${MOVES.join(", ")}`); if (!(seconds >= 0.5 && seconds <= 3600)) throw new Error("seconds: 0.5 to 3600");
+  const P = start.position.map(Number), Tg = start.target.map(Number), fov = Number(start.fov) || 50, v = [Tg[0] - P[0], Tg[1] - P[1], Tg[2] - P[2]], dist = Math.hypot(...v); if (!(dist > 1e-6)) throw new Error("position and target are the same point");
+  const flat = Math.hypot(v[0], v[1]), key = (position, target, d) => ({ position, target, fov, d }), deg = Math.PI / 180;
+  const def = { orbit: 360, dolly: dist * 0.5, truck: dist * 0.5, crane: dist * 0.5, pan: 45, tilt: 15, static: 0 }[kind], a = amount == null ? def : Number(amount); if (!Number.isFinite(a)) throw new Error("amount: a number");
+  if (kind === "static") return [key(P, Tg, 0), key([...P], [...Tg], seconds)];
+  if (kind === "orbit") { if (!(flat > 1e-6)) throw new Error("an orbit needs the camera beside its target, not straight above it"); if (Math.abs(a) < 1 || Math.abs(a) > 3600) throw new Error("orbit: 1 to 3600 degrees"); const n = Math.max(2, Math.ceil(Math.abs(a) / 30)), a0 = Math.atan2(P[1] - Tg[1], P[0] - Tg[0]);
+    return Array.from({ length: n + 1 }, (_, i) => { if (!i) return key(P, Tg, 0); const an = a0 + ((a * deg) * i) / n; return key([Tg[0] + Math.cos(an) * flat, Tg[1] + Math.sin(an) * flat, P[2]], [...Tg], i ? seconds / n : 0); }); }
+  if (kind === "dolly") { if (a >= dist - 0.05) throw new Error(`dolly: the target is ${dist.toFixed(1)} m away; give less than that`); const u = v.map((x) => x / dist); return [key(P, Tg, 0), key(P.map((x, i) => x + u[i] * a), [...Tg], seconds)]; }
+  if (kind === "truck") { if (!(flat > 1e-6)) throw new Error("a truck move needs the camera beside its target, not straight above it"); const r = [v[1] / flat, -v[0] / flat, 0]; return [key(P, Tg, 0), key(P.map((x, i) => x + r[i] * a), Tg.map((x, i) => x + r[i] * a), seconds)]; }
+  if (kind === "crane") return [key(P, Tg, 0), key([P[0], P[1], P[2] + a], [...Tg], seconds)];
+  if (kind === "pan") { if (!(flat > 1e-6)) throw new Error("a pan needs a camera that does not look straight up or down"); if (Math.abs(a) > 3600) throw new Error("pan: up to 3600 degrees"); const n = Math.max(1, Math.ceil(Math.abs(a) / 30)), a0 = Math.atan2(v[1], v[0]); return Array.from({ length: n + 1 }, (_, i) => { if (!i) return key(P, Tg, 0); const an = a0 - ((a * deg) * i) / n; return key([...P], [P[0] + Math.cos(an) * flat, P[1] + Math.sin(an) * flat, Tg[2]], i ? seconds / n : 0); }); }
+  const e0 = Math.atan2(v[2], flat), e1 = Math.max(-89 * deg, Math.min(89 * deg, e0 + a * deg)), h = flat > 1e-6 ? [v[0] / flat, v[1] / flat] : [1, 0]; // tilt
+  return [key(P, Tg, 0), key([...P], [P[0] + h[0] * Math.cos(e1) * dist, P[1] + h[1] * Math.cos(e1) * dist, P[2] + Math.sin(e1) * dist], seconds)];
+}
+/** The part of a path from `from` to `to` seconds, as stops of its own: it starts and ends exactly where the camera is at those times. */
+export function sliceKeys(keys, from, to) {
+  const T = walkTimes({ keys }), total = T.at(-1) || 0; from = Math.max(0, Number(from) || 0); to = Math.min(total, to == null ? total : Number(to)); if (!(to - from >= 0.05)) throw new Error(`the part from ${from} s to ${to} s is empty (the path runs ${total.toFixed(2)} s)`);
+  const at = (t) => { const c = cameraAtTime({ keys }, t); return { position: [...c.position], target: [...c.target], fov: c.fov }; }; const out = [{ ...at(from), d: 0 }]; let last = from;
+  keys.forEach((k, i) => { if (T[i] <= from + 1e-6 || T[i] >= to - 1e-6) return; out.push({ position: [...k.position], target: [...k.target], fov: k.fov || 50, d: k.cut ? 0 : T[i] - last, ...(k.cut ? { cut: true } : {}) }); last = T[i]; });
+  /* a cut lands at the same time as the stop before it: the time just before `to` keeps the picture on the right side of a cut at the very end */
+  out.push({ ...at(to - 1e-9), d: to - last }); return out;
+}

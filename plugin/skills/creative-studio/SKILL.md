@@ -33,7 +33,9 @@ their clone of the repository and lets you steer it while they watch.
    `render_studio_diagnostics` gives measured figures (geometry against the budget, frame time, each camera path in
    metres, seconds and average speed, what was drawn against what steadying made of it, clips against their videos):
    read it before explaining a long or odd camera path. A walk at walking speed across a site runs for many minutes;
-   `video.set {name, duration}` fits the same path into a film length. Say an action was done only when its receipt
+   `video.set {name, duration}` fits the same path into a film length. `video.move` makes an orbit, dolly, truck,
+   crane, pan, tilt or static shot as a video; `timeline.trim`, `timeline.split`, `timeline.copy`, `timeline.move` and
+   `timeline.remove` cut and order clips. Say an action was done only when its receipt
    row says `ok`. Details: docs/STUDIO-COMMANDS.md.
 
 The app also has its own chat box (bottom right) that does the same from the browser, with a free local model through
