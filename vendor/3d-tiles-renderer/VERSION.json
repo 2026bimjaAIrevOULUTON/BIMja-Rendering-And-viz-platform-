@@ -1,0 +1,15 @@
+{
+  "name": "3d-tiles-renderer",
+  "version": "0.5.5",
+  "license": "Apache-2.0",
+  "note": "Copied by scripts/vendor-tiles.mjs for the offline rendering studio. Do not edit.",
+  "files": [
+    "build/index.core-plugins.js",
+    "build/index.three-plugins.js",
+    "build/index.three.js",
+    "build/plugins-Ch6kIg5v.js",
+    "build/plugins-DA5b54_J.js",
+    "build/renderer-DeFihliu.js",
+    "build/renderer-DoMgZse-.js"
+  ]
+}

@@ -6,6 +6,11 @@
     "build/three.core.js",
     "build/three.module.js",
     "examples/jsm/controls/OrbitControls.js",
+    "examples/jsm/libs/draco/gltf/draco_decoder.js",
+    "examples/jsm/libs/draco/gltf/draco_decoder.wasm",
+    "examples/jsm/libs/draco/gltf/draco_wasm_wrapper.js",
+    "examples/jsm/loaders/DRACOLoader.js",
+    "examples/jsm/loaders/GLTFLoader.js",
     "examples/jsm/math/SimplexNoise.js",
     "examples/jsm/objects/Sky.js",
     "examples/jsm/postprocessing/EffectComposer.js",
@@ -22,6 +27,8 @@
     "examples/jsm/shaders/LuminosityHighPassShader.js",
     "examples/jsm/shaders/OutputShader.js",
     "examples/jsm/shaders/PoissonDenoiseShader.js",
-    "examples/jsm/shaders/SMAAShader.js"
+    "examples/jsm/shaders/SMAAShader.js",
+    "examples/jsm/utils/BufferGeometryUtils.js",
+    "examples/jsm/utils/SkeletonUtils.js"
   ]
 }

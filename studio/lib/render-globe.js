@@ -52,8 +52,11 @@ function draw(cam) {
 }
 /** Show the Earth behind the model for this intro ({ lat, lon, north, site }), or put the studio's own sky back (null). */
 export function setGlobe(intro) {
-  if (!intro === !on && (!intro || (intro.lat === on.lat && intro.lon === on.lon && (intro.north || 0) === (on.north || 0)))) { if (intro) on = intro; return; } if (intro) { build(); on = intro; last = ""; backdropOver.texture = target.texture; scene.onBeforeRender = (r, s, cam) => draw(cam); }
-  else { on = null; backdropOver.texture = null; scene.onBeforeRender = () => {}; } applyDisplay(); dirty();
+  if (!intro === !on && (!intro || (intro.lat === on.lat && intro.lon === on.lon && (intro.north || 0) === (on.north || 0)))) { if (intro) on = intro; return; } if (intro) { build(); on = intro; last = ""; } else on = null; apply();
 }
+let over = null; /* the live globe (render-earth.js), when it is on: it is the picture behind the model, also during an intro */
+function apply() { if (over) { backdropOver.texture = over.texture; scene.onBeforeRender = (r, s, cam) => over.draw(cam); } else if (on) { backdropOver.texture = target.texture; scene.onBeforeRender = (r, s, cam) => draw(cam); } else { backdropOver.texture = null; scene.onBeforeRender = () => {}; } applyDisplay(); dirty(); }
+/** Another picture of the Earth behind the model ({ texture, draw(camera) }), in place of the stylised one; null takes it away. */
+export function setOver(o) { over = o; apply(); }
 export const globeOn = () => on;
 window.bimjaGlobe = { setGlobe, globeOn, globeView, sizes: () => [...sizes] };

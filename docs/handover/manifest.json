@@ -96,6 +96,10 @@
           "role": "the surroundings as massing and the map on the ground in the studio, credits in the view and in renders"
         },
         {
+          "path": "studio/lib/render-earth.js",
+          "role": "the live globe under the model: real map pictures (or Google 3D tiles with the person's key) on a true Earth, placed by the site, drawn behind the model"
+        },
+        {
           "path": "studio/lib/render-chat.js",
           "role": "the studio's chat: a request answered with a plan (dry run of a command file) and a Run button"
         },

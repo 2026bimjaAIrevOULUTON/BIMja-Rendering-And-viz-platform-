@@ -42,7 +42,9 @@ their clone of the repository and lets you steer it while they watch.
    data or the model is in shared coordinates, place the site with `site.align` (survey points known in the model and
    on the map, or `model_crs`; never guess a UTM zone) and pass on its fit and warnings. `site.context` brings in the
    surroundings from OpenStreetMap and a map on the ground: it sends the area around the site to the map service, so
-   show its dry run and get the person's yes first. Say an action was done only when its receipt
+   show its dry run and get the person's yes first. `site.context {globe}` puts the model on the live globe (real map
+   pictures on a true Earth; `google` is Google's 3D tiles with the person's own key, for looking only and left out of
+   renders). Say an action was done only when its receipt
    row says `ok`. Details: docs/STUDIO-COMMANDS.md.
 
 The app also has its own chat box (bottom right) that does the same from the browser, with a free local model through

@@ -34,6 +34,8 @@ jobs:
       - run: npm install --no-save --no-package-lock
       - name: vendor/three matches three.js from npm (the copy the zip download uses)
         run: node scripts/vendor-three.mjs --check
+      - name: vendor/3d-tiles-renderer matches the package from npm (the live globe of the zip download)
+        run: node scripts/vendor-tiles.mjs --check
       - run: dotnet run --project navisworks/tests -- "$RUNNER_TEMP/nw"
       - run: BIMJA_REQUIRE_FRAGMENTS=1 BIMJA_CSHARP_GLB="$RUNNER_TEMP/nw/test.glb" node tests/navisworks.mjs
       - run: BIMJA_REQUIRE_FRAGMENTS=1 BIMJA_CSHARP_SIMPLIFY="$RUNNER_TEMP/nw" node tests/simplify.mjs
@@ -186,7 +188,7 @@ jobs:
           for ($i = 0; $i -lt 60 -and -not $ok; $i++) { Start-Sleep 1; try { $ok = (Invoke-WebRequest http://127.0.0.1:7791/render.html -UseBasicParsing -TimeoutSec 3).StatusCode -eq 200 } catch { } }
           Get-Content "$env:RUNNER_TEMP\studio.log", "$env:RUNNER_TEMP\studio.err" -ErrorAction SilentlyContinue
           if (-not $ok) { throw "the studio did not start" }
-          foreach ($u in "vendor/three/build/three.module.js", "vendor/three/build/three.core.js", "vendor/three/examples/jsm/postprocessing/GTAOPass.js", "samples/pavilion.bimja") {
+          foreach ($u in "vendor/three/build/three.module.js", "vendor/three/build/three.core.js", "vendor/three/examples/jsm/postprocessing/GTAOPass.js", "vendor/3d-tiles-renderer/build/index.three.js", "vendor/three/examples/jsm/libs/draco/gltf/draco_decoder.wasm", "samples/pavilion.bimja") {
             $r = Invoke-WebRequest "http://127.0.0.1:7791/$u" -UseBasicParsing -MaximumRedirection 0
             if ($r.StatusCode -ne 200) { throw "$u gave $($r.StatusCode)" }; Write-Host "200 $u ($($r.RawContentLength) bytes)"
           }

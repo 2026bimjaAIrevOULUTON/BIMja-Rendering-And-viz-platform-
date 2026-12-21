@@ -1,0 +1,10 @@
+// A stand-in map tile server for tests (nothing here is a real map): every tile is a 256 x 256 PNG, two greens in a
+// checker with a light cross and a dark edge, so a test can see that tiles were asked for and drawn. MIT licence, see LICENSE.
+import http from "node:http"; import zlib from "node:zlib";
+const crc = (b) => { let c, n = ~0; for (const x of b) { c = (n ^ x) & 255; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; n = (n >>> 8) ^ c; } return ~n >>> 0; };
+const chunk = (t, d) => { const l = Buffer.alloc(4); l.writeUInt32BE(d.length); const td = Buffer.concat([Buffer.from(t), d]); const c = Buffer.alloc(4); c.writeUInt32BE(crc(td)); return Buffer.concat([l, td, c]); };
+export function tilePng(z, x, y) { const S = 256, raw = Buffer.alloc(S * (S * 3 + 1)), col = (x + y) % 2 ? [150, 170, 120] : [120, 150, 110], road = [235, 235, 225];
+  for (let j = 0; j < S; j++) for (let i = 0; i < S; i++) { const o = j * (S * 3 + 1) + 1 + i * 3, edge = i < 2 || j < 2, r = Math.abs(i - 128) < 6 || Math.abs(j - 128) < 6, c = edge ? [60, 60, 60] : r ? road : [col[0] + z * 2, col[1], col[2] + (z % 2) * 30]; raw[o] = c[0]; raw[o + 1] = c[1]; raw[o + 2] = c[2]; }
+  const ihdr = Buffer.alloc(13); ihdr.writeUInt32BE(S, 0); ihdr.writeUInt32BE(S, 4); ihdr[8] = 8; ihdr[9] = 2; return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk("IHDR", ihdr), chunk("IDAT", zlib.deflateSync(raw)), chunk("IEND", Buffer.alloc(0))]); }
+export function fakeTiles() { const seen = []; const server = http.createServer((q, s) => { const m = q.url.match(/\/(\d+)\/(\d+)\/(\d+)\.png/); if (!m) { s.writeHead(404, { "Access-Control-Allow-Origin": "*" }); return s.end(); } seen.push(m.slice(1).map(Number)); s.writeHead(200, { "Content-Type": "image/png", "Access-Control-Allow-Origin": "*" }); s.end(tilePng(...m.slice(1).map(Number))); });
+  return new Promise((ok) => server.listen(0, "127.0.0.1", () => ok({ port: server.address().port, seen, close: () => new Promise((r) => server.close(r)) }))); }
