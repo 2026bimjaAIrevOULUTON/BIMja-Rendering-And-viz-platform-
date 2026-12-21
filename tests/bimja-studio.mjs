@@ -13,6 +13,10 @@ const held = cells.map((c, i) => ({ ...c, state: i >= 6 ? "detail" : "overview" 
 ok(p.drop.length >= 1 && p.drop.includes("c9") && !p.drop.includes("c0"), `farthest detail let go first (${p.drop})`);
 p = planCells(held, [0, 5, 2], { budget: 100000 }); ok(p.drop.length === 0, "nothing let go under budget");
 ok(planCells(cells, [5000, 5000, 5000], { budget: 1e9, minSize: 0.01 }).want.length === 0, "cells too small on screen stay as overview");
+p = planCells(cells, [5000, 5000, 5000], { budget: 1e9, minSize: 0.01, finalView: true, inView: (b) => b[0] < 30 }); ok([...p.want].sort().join() === "c0,c1,c2", `for a picture being rendered every cell in view is wanted, however small, and none out of view (${p.want})`);
+ok(planCells(cells, [5000, 5000, 5000], { budget: 1500, minSize: 0.01, finalView: true }).want.length === 1, "the budget still holds for a rendered picture");
+ok(planCells(cells.map((c, i) => ({ ...c, state: i < 2 ? "failed" : "overview" })), [0, 5, 2], { budget: 1e9 }).want.join() === "c2,c3,c4,c5,c6,c7,c8,c9", "cells that failed to load are not asked for again");
+ok(JSON.stringify(batchShift([{ origin_offset_m: [1100, 2000, 5] }, {}], [1000, 2000, 0])) === JSON.stringify([[100, 0, 5], [-1000, -2000, 0]]), "with the scene's frame given, the models stay put when the first one is removed");
 ok(boxDistance([0, 0, 0, 1, 1, 1], [0.5, 0.5, 0.5]) === 0 && boxDistance([0, 0, 0, 1, 1, 1], [4, 1, 1]) === 3, "box distance");
 const bc = new ByteCache(10); bc.set("a", 1, 6); bc.set("b", 2, 6); ok(!bc.has("a") && bc.get("b") === 2, "byte cache lets the oldest go");
 ok(JSON.stringify(batchShift([{ origin_offset_m: [1000, 2000, 0] }, { origin_offset_m: [1100, 2000, 5] }, {}])) === JSON.stringify([[0, 0, 0], [100, 0, 5], [-1000, -2000, 0]]), "batches line up by their offsets");

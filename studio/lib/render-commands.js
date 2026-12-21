@@ -4,7 +4,7 @@
 // outside this PC. MIT licence, see LICENSE.
 import * as THREE from "three";
 import { info, esc, api, state, runtime, camera, aim, currentView, allViews, listViews, frameAll, frameBox, setMode, setSection, setSun, setDisplay, selectItems, clearSelection, openSources, removeModel, modelName, librarySource } from "./render-studio.js";
-import { applyMaterials, rulesChanged, setLight, addWalk, removeWalk, currentWalk, renderStill, renderVideo, openProject, saveProject, saveLocal, viewThumb, busy, stopPlay } from "./render-panels.js";
+import { applyMaterials, rulesChanged, setLight, addWalk, removeWalk, currentWalk, renderStill, renderVideo, openProject, saveProject, saveLocal, viewThumb, busy, stopPlay, readyNote } from "./render-panels.js";
 import { addClip, renderFilm } from "./render-interior.js";
 import { LIBRARY, ruleMatches } from "./render-materials.js"; import { walkTimes } from "./walk-path.js"; import { growBox, normalizeBox, clipSeconds } from "./film.js";
 import { COMMAND_FORMAT, RECEIPT_FORMAT, CONTEXT_FORMAT, COMMAND_VERSION, checkWorkflow, selectMatches, catalogue, pathFile, keysFromCommand, checkPath, commandNamed } from "./commands.js";
@@ -101,7 +101,7 @@ const RUN = {
   "timeline.clear": async (a, { dry, plan }) => { const n = dry ? plan.clips ?? (state.film?.clips.length || 0) : state.film?.clips.length || 0; if (dry) plan.clips = 0; else if (n) $("filmClear").click(); return { text: `Take ${plural(n, "clip")} off the timeline.`, removed: n }; },
   "render.photo": async (a, { dry, plan }) => { needModel(); const v = a.view ? viewNamed(a.view, plan) : null; const width = a.width || 1920, height = a.height || 1080, format = a.format || "jpg";
     if (dry) return { text: `Render a ${width} × ${height} ${format.toUpperCase()}${a.view ? ` of view ${a.view}` : ""}.`, width, height, format, warnings: v?.warnings }; const r = await renderStill({ width, height, samples: a.samples || 8, name: a.name || a.view || "image", view: v?.view, format });
-    return { text: `Image rendered: ${width} × ${height} ${format.toUpperCase()}${r.saved?.file ? `, saved ${r.saved.file}` : ", downloaded by the browser"}.`, width, height, format, bytes: r.bytes, file: r.saved?.file || null, url: r.saved?.url || null, warnings: v?.warnings }; },
+    return { text: `Image rendered: ${width} × ${height} ${format.toUpperCase()}${r.saved?.file ? `, saved ${r.saved.file}` : ", downloaded by the browser"}.`, width, height, format, bytes: r.bytes, file: r.saved?.file || null, url: r.saved?.url || null, scene: r.scene, warnings: [...(v?.warnings || []), readyNote(r.scene)].filter(Boolean) }; },
   "render.video": async (a, { dry, plan }) => { needModel(); const w = videoNamed(a.video, plan); if (w.keys.length < 2) fail(`video "${w.name}" has fewer than two stops`); const width = a.width || 1920, height = a.height || 1080, fps = a.fps || 30, seconds = duration(w), frames = Math.max(2, Math.round(seconds * fps) + 1);
     if (dry) return { text: `Render video ${w.name}: ${frames.toLocaleString()} frames (${seconds.toFixed(1)} s at ${fps} a second), ${width} × ${height}.`, frames, fps, width, height, seconds }; const r = await renderVideo({ walk: w, fps, width, height, name: a.name || w.name, quality: a.quality || "high" });
     return { text: r.encoded ? `Video rendered: ${r.frames.toLocaleString()} frames${r.file ? `, saved ${r.file}` : ""}.` : `Frames rendered, but no MP4 was written: ${r.note || "no encoder"}.`, seconds, ...outOf(r) }; },
@@ -109,7 +109,7 @@ const RUN = {
     if (dry) return { text: `Render the film: ${plural(plan.clips ?? clips.length, "clip")}, ${width} × ${height} at ${fps} a second.`, clips: clips.length, fps, width, height }; const r = await renderFilm({ name: a.name || "Film", fps, width, height, quality: a.quality || "high" });
     return { text: r.encoded ? `Film rendered: ${r.frames.toLocaleString()} frames${r.file ? `, saved ${r.file}` : ""}.` : `Frames rendered, but no MP4 was written: ${r.note || "no encoder"}.`, clips: clips.length, ...outOf(r) }; },
 };
-const outOf = (r) => ({ encoded: !!r.encoded, frames: r.frames, fps: r.fps, width: r.width, height: r.height, codec: r.codec || (r.encoded ? "H.264" : null), container: r.encoded ? "mp4" : null, bytes: r.bytes ?? null, duration_s: r.duration_s ?? null, file: r.file || null, url: r.url || null, folder: r.folder || null });
+const outOf = (r) => ({ encoded: !!r.encoded, frames: r.frames, fps: r.fps, width: r.width, height: r.height, codec: r.codec || (r.encoded ? "H.264" : null), container: r.encoded ? "mp4" : null, bytes: r.bytes ?? null, duration_s: r.duration_s ?? null, file: r.file || null, url: r.url || null, folder: r.folder || null, ...(r.scene ? { scene: r.scene, warnings: r.scene.frames_incomplete ? [`${r.scene.frames_incomplete} of ${r.frames} frames did not have every part in view in full detail${readyNote({ ...r.scene.worst, settled: true }) ? ` (${readyNote({ ...r.scene.worst, settled: true })})` : ""}`] : [] } : {}) });
 
 let running = null;
 /** Is a command file running? (its receipt so far) */

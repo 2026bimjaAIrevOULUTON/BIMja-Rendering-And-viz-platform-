@@ -1,7 +1,7 @@
 // The rendering studio's workspaces (render.html): the material editor, Photo (JPG and PNG images) and Video (MP4), with
 // light, camera, results and projects. Works on whatever render-studio.js has open. No AI: every action is a control here.
 import * as THREE from "three";
-import { runtime, state, renderer, camera, composer, sun, sky, materialHooks, frameHooks, selection, select, selectItems, setSun, aim, currentView, listViews, allViews, tickedViews, fitShadow, prepareFinal, resize, dirty, shadowDirty, api, agentInfo, controls, openSources, librarySource, modelName, info, esc, setGround, setDisplay, restyle, aimSun, holdRefine, shadowsOn } from "./render-studio.js";
+import { useFrame, runtime, state, renderer, camera, composer, sun, sky, materialHooks, frameHooks, selection, select, selectItems, setSun, aim, currentView, listViews, allViews, tickedViews, fitShadow, prepareFinal, resize, dirty, shadowDirty, api, agentInfo, controls, openSources, librarySource, modelName, info, esc, setGround, setDisplay, restyle, aimSun, holdRefine, shadowsOn } from "./render-studio.js";
 import { softFor, pixelShift } from "./display-styles.js";
 import { LIBRARY, LIBRARY_BASE, libraryId, libraryMaterial, resolveModel, RULE_FIELDS, TEXTURES, setEdits, refreshMaterial, appearanceOf, baseOf, setSynced, syncApplies, setNamedLooks, fileBase, lookOf, swatchOf, editFor } from "./render-materials.js";
 import { fileMaterialName, navLookup } from "./material-resolve.js";
@@ -379,12 +379,16 @@ async function saveOnPc(blob, name, ext) { try { const r = await fetch(`${base()
  */
 export async function renderStill({ width, height, samples, save = true, name = "image", view, format } = {}) {
   [width, height] = width ? [width, height] : sizeOf("outSize"); samples ??= Number($("samples").value); format = format === "jpeg" ? "jpg" : format || $("imgFormat").value;
-  if (view) aim(view); busy("Loading detail for this view..."); try { await runtime.settle(120000); busy(`Rendering ${width} × ${height}, ${samples} samples...`);
-    const c = await renderFrame(width, height, samples); const blob = await toBlob(c, format); let saved = null;
-    if (save) { saved = await saveOnPc(blob, name, format); if (!saved) download(blob, `${name}.${format}`); addOutput(`${name}.${format}`, saved, blob, c); }
-    return { width, height, format, bytes: blob.size, saved };
-  } finally { busy(null); }
+  if (view) aim(view); busy("Loading detail for this view..."); runtime.setFinal(true); try { const prev = camera.aspect; camera.aspect = width / height; camera.updateProjectionMatrix(); let settled; try { settled = await runtime.settle(120000); } finally { camera.aspect = prev; camera.updateProjectionMatrix(); } /* the cells the picture's own shape shows */
+    busy(`Rendering ${width} × ${height}, ${samples} samples...`);
+    const c = await renderFrame(width, height, samples); const ready = { ...runtime.readiness(), settled }; const blob = await toBlob(c, format); let saved = null;
+    if (save) { saved = await saveOnPc(blob, name, format); if (!saved) download(blob, `${name}.${format}`); addOutput(`${name}.${format}`, saved, blob, c, readyNote(ready)); }
+    return { width, height, format, bytes: blob.size, saved, scene: ready };
+  } finally { runtime.setFinal(false); busy(null); }
 }
+/** What to tell the person when a rendered picture did not have every part in view in full detail; "" when it had. */
+export function readyNote(r) { if (!r || (r.complete && r.settled !== false)) return ""; const left = r.in_view - r.detail;
+  return r.failed ? `${r.failed} part${r.failed === 1 ? "" : "s"} did not load and ${r.failed === 1 ? "is" : "are"} drawn simplified` : r.settled === false && r.loading ? `detail was still loading for ${r.loading} part${r.loading === 1 ? "" : "s"}` : left > 0 ? `${left} of ${r.in_view} parts in view drawn simplified: raise the detail budget in Display for full detail` : ""; }
 /**
  * Render a video to a real MP4 (H.264). The browser on this PC encodes it (video-encode.js): no FFmpeg needed. A browser
  * without an H.264 encoder falls back to FFmpeg on this PC (frames are sent to the studio server), and without FFmpeg the
@@ -402,21 +406,23 @@ export async function renderVideo({ walk = state.walks[walkSel], fps = Number($(
 export async function renderFrames({ name, seconds, fps, width, height, samples, quality = "high", frame }) {
   samples ??= quality === "best" ? 8 : quality === "high" ? 4 : 2; const dur = seconds;
   const frames = Math.max(2, Math.round(dur * fps) + 1); cancelled = false; $("progress").hidden = $("cancel").hidden = false; $("progress").value = 0;
-  const here = await mp4Support(width, height, fps, quality); let rec = null, session = null; const t0 = performance.now();
+  const here = await mp4Support(width, height, fps, quality); let rec = null, session = null; const t0 = performance.now(); const scene = { frames_incomplete: 0, failed: 0, worst: { in_view: 0, detail: 0, simplified: 0, loading: 0, failed: 0, complete: true } }; /* how complete the frames were */
+  const note = () => (scene.frames_incomplete ? `${scene.frames_incomplete} of ${frames} frames: ${readyNote({ ...scene.worst, settled: true }) || "not every part in full detail"}` : "");
   try {
     if (here) rec = await Mp4Recorder.start({ width, height, fps, quality });
     else { session = await (await fetch(`${base()}/api/render-studio/video`, { method: "POST", headers: { "Content-Type": "application/json", ...auth() }, body: JSON.stringify({ name, fps }) })).json(); if (!session.session) throw new Error(session.error || "this browser cannot write MP4 itself, and the studio server did not start a video"); }
-    let lastFrame = null;
+    let lastFrame = null; runtime.setFinal(true);
     for (let f = 0; f < frames; f++) { if (cancelled) throw new Error("Video cancelled."); busy(`Frame ${f + 1} of ${frames}: loading detail...`); let c = await frame(f, { width, height, samples });
       const left = f ? ((performance.now() - t0) / f) * (frames - f) / 1000 : 0; busy(`Frame ${f + 1} of ${frames}${f ? ` · about ${left > 90 ? `${Math.round(left / 60)} min` : `${Math.round(left)} s`} left` : ""}`);
       if (!c) { await runtime.settle(30000); c = await renderFrame(width, height, samples); } lastFrame = c; $("progress").value = (f + 1) / frames;
+      { const r = runtime.readiness(); if (!r.complete) { scene.frames_incomplete++; if (r.in_view - r.detail > scene.worst.in_view - scene.worst.detail) scene.worst = r; } scene.failed = Math.max(scene.failed, r.failed); }
       if (rec) await rec.add(c); else { const r = await fetch(`${base()}/api/render-studio/video/${session.session}/frame/${f + 1}`, { method: "POST", headers: { "Content-Type": "image/png", ...auth() }, body: await toBlob(c, "png") }); if (!r.ok) throw new Error((await r.json()).error); } }
-    if (rec) { busy("Writing the MP4..."); const v = await rec.finish(); rec = null; const saved = await saveOnPc(v.blob, name, "mp4"); if (!saved) download(v.blob, `${name}.mp4`); addOutput(`${name}.mp4`, saved, v.blob, lastFrame, `${dur.toFixed(1)} s`);
-      return { frames, fps, width, height, encoded: true, how: "browser", codec: v.codec, bytes: v.bytes, duration_s: v.duration_s, ...(saved || {}) }; }
+    if (rec) { busy("Writing the MP4..."); const v = await rec.finish(); rec = null; const saved = await saveOnPc(v.blob, name, "mp4"); if (!saved) download(v.blob, `${name}.mp4`); addOutput(`${name}.mp4`, saved, v.blob, lastFrame, [`${dur.toFixed(1)} s`, note()].filter(Boolean).join(" · "));
+      return { frames, fps, width, height, encoded: true, how: "browser", codec: v.codec, bytes: v.bytes, duration_s: v.duration_s, ...(saved || {}), scene }; }
     busy("Joining the frames into a video..."); const e = await (await fetch(`${base()}/api/render-studio/video/${session.session}/encode`, { method: "POST", headers: auth() })).json();
     if (e.encoded) addOutput(`${name}.mp4`, e, null, lastFrame, `${dur.toFixed(1)} s`); else { addOutput(`${name}: frames`, null, null, lastFrame, `${e.frames} PNG frames in ${e.folder}`); info(e.note); }
-    return { frames, fps, width, height, how: "ffmpeg", ...e };
-  } finally { rec?.cancel(); busy(null); $("progress").hidden = $("cancel").hidden = true; }
+    return { frames, fps, width, height, how: "ffmpeg", ...e, scene };
+  } finally { runtime.setFinal(false); rec?.cancel(); busy(null); $("progress").hidden = $("cancel").hidden = true; }
 }
 /** A result in the Results list: a small picture, a link that opens it, its size, and a download button. */
 function addOutput(label, saved, blob, canvas, note) {
@@ -440,14 +446,14 @@ const fileName = () => (runtime.models.length ? `${($("title").textContent || "i
 const FORMAT = "bimja-studio-scene";
 /** Other workspaces keep their part of a scene here: { save: () => fields of the scene, load: (scene) => void } (render-interior.js: the section box, the film). */
 export const sceneParts = [];
-export function sceneState() { return { ...Object.assign({}, ...sceneParts.map((p) => p.save())), format: FORMAT, version: 2, files: runtime.models.map((m) => ({ name: m.name, size: m.source.size, batch: m.manifest.batch, ...(m.source.library ? { library: m.source.library } : {}) })), workspace: state.workspace, camera: currentView(), sun: state.sun, light: state.light, display: state.display, materials: state.materials, views: state.views, walks: state.walks.map(({ name, keys, interior }) => ({ name, keys, ...(interior ? { interior } : {}) })) }; }
+export function sceneState() { return { ...Object.assign({}, ...sceneParts.map((p) => p.save())), format: FORMAT, version: 2, files: runtime.models.map((m) => ({ name: m.name, size: m.source.size, batch: m.manifest.batch, ...(m.source.library ? { library: m.source.library } : {}) })), workspace: state.workspace, camera: currentView(), sun: state.sun, light: state.light, display: state.display, materials: state.materials, frame: runtime.origin || null, views: state.views, walks: state.walks.map(({ name, keys, interior }) => ({ name, keys, ...(interior ? { interior } : {}) })) }; }
 export function useScene(s) {
   stopPlay(); for (const p of sceneParts) p.quiet?.(); // a preview that is playing ends first: it would put back the look from before over the saved one
   if (s.format !== FORMAT) throw new Error("not a studio project"); Object.assign(state.sun, s.sun || {}); const M = { auto: true, rules: [], nav: [], hide: [], only: [], edits: {}, ...(s.materials || {}) }; for (const k of Object.keys(state.materials)) delete state.materials[k]; Object.assign(state.materials, M); setEdits(state.materials.edits, dirty); setSynced(state.materials.synced);
   state.views = s.views || []; state.walks = s.walks || []; walkSel = state.walks.length - 1; editing = null; $("matEdit").hidden = true;
   $("autoMat").checked = state.materials.auto; $("time").value = state.sun.hour; $("day").value = state.sun.day; $("lat").value = state.sun.lat; $("north").value = state.sun.north;
   setDisplay(s.display || {}, { replace: true, quiet: true }); // a project saved before the display styles opens as Realistic: the picture it had
-  setLight({ preset: null, ...(s.light || {}) }); listRules(); listWalks(); listViews(); if (s.camera) aim(s.camera); showFov(); applyMaterials();
+  setLight({ preset: null, ...(s.light || {}) }); listRules(); listWalks(); listViews(); useFrame(s.frame); /* the frame the views, videos and section box were saved in */ if (s.camera) aim(s.camera); showFov(); applyMaterials();
   for (const p of sceneParts) p.load(s); // a project saved before these existed: no section box, an empty timeline
 }
 const localKey = () => runtime.models.length ? `bimja-studio:${runtime.models.map((m) => m.manifest.batch?.set || m.name).sort().join("|")}` : null;
