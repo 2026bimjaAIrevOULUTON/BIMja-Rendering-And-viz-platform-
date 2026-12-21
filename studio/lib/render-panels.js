@@ -43,6 +43,8 @@ libraryOptions($("ruleMat"));
 let applying = null; const resolved = new Map(); let usedLibrary = [], usedNav = []; let counts = { rule: 0, nav: 0, named: 0, auto: 0, plain: 0 }; // model -> the last resolve; library and Navisworks-assigned materials in use; where the elements got their material from
 /** Re-apply materials and hiding to every open model (detail cells rebuild; the whole-model overview covers the gap). */
 export function applyMaterials() { const p = applyNow(); latestApply = p; return p; } // a call that a newer one overtakes ends when the newer one has applied
+/** Apply, and say whether this call was still the newest when it ended: a message about an overtaken call would cover the newer one's. */
+async function applyMine() { const p = applyMaterials(); await p; return p === latestApply; }
 let latestApply = null;
 async function applyNow() {
   if (applying) { clearTimeout(applying.timer); applying.skip(); } const skipped = await new Promise((r) => { applying = { timer: setTimeout(() => r(false), 120), skip: () => r(true) }; }); if (skipped) return latestApply; applying = null; const used = new Set(state.materials.rules.map((r) => r.material)); const nav = new Set(); const c = { rule: 0, nav: 0, named: 0, auto: 0, plain: 0 };
@@ -126,8 +128,8 @@ $("meSelect").onclick = run(async () => { if (!editing) return; const items = []
     if (list.length) { items.push({ model: m, elements: list, label: `Material: ${editing}`, from: "material", material: editing }); n += list.length; } }
   if (items.length) { await selectItems(items, { from: "material" }); info(`${n.toLocaleString()} elements use ${editing}${items.length > 1 ? ` in ${items.length} models` : runtime.models.length > 1 ? ` in ${modelName(items[0].model)}` : ""}.`); return; }
   info("This export does not say which elements use that colour. Export again with the current add-in to get material names."); });
-$("matAuto").onclick = run(async () => { state.materials.auto = true; $("autoMat").checked = true; await applyMaterials(); info(countsText()); });
-$("matPlain").onclick = run(async () => { state.materials.auto = false; $("autoMat").checked = false; await applyMaterials(); info("Showing the colours from Navisworks. Your own edits and changes are kept."); });
+$("matAuto").onclick = run(async () => { state.materials.auto = true; $("autoMat").checked = true; if (await applyMine()) info(countsText()); });
+$("matPlain").onclick = run(async () => { state.materials.auto = false; $("autoMat").checked = false; if (await applyMine()) info("Showing the colours from Navisworks. Your own edits and changes are kept."); });
 $("autoMat").onchange = (e) => { state.materials.auto = e.target.checked; applyMaterials(); };
 
 // ---- Sync from Navisworks: the materials as they are now in the open Navisworks model (through the add-in)
@@ -242,7 +244,7 @@ async function changeSelected() {
 }
 $("selChange").onclick = run(changeSelected);
 $("selEditMat").onclick = () => { if (selectedMaterial) { setWorkspace("materials"); editMaterial(selectedMaterial); $("matEdit").scrollIntoView({ block: "nearest" }); } };
-$("selReset").onclick = run(async () => { const matches = selectionMatches(lastSelected); if (!matches) return; const M = state.materials; M.rules = M.rules.filter((r) => !matches.some((m) => sameMatch(r, m))); listRules(); await applyMaterials(); info("The material change on this selection was removed."); });
+$("selReset").onclick = run(async () => { const matches = selectionMatches(lastSelected); if (!matches) return; const M = state.materials; M.rules = M.rules.filter((r) => !matches.some((m) => sameMatch(r, m))); listRules(); if (await applyMine()) info("The material change on this selection was removed."); });
 
 // ---- rules (advanced): pick elements by a field, give them a library material or hide them
 function listRules() {
