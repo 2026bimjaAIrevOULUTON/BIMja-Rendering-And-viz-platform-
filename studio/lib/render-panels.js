@@ -1,7 +1,7 @@
 // The rendering studio's workspaces (render.html): the material editor, Photo (JPG and PNG images) and Video (MP4), with
 // light, camera, results and projects. Works on whatever render-studio.js has open. No AI: every action is a control here.
 import * as THREE from "three";
-import { useFrame, runtime, state, renderer, camera, composer, sun, sky, materialHooks, frameHooks, selection, select, selectItems, setSun, aim, currentView, listViews, allViews, tickedViews, fitShadow, prepareFinal, resize, dirty, shadowDirty, api, agentInfo, controls, openSources, librarySource, modelName, info, esc, setGround, setDisplay, restyle, aimSun, holdRefine, shadowsOn } from "./render-studio.js";
+import { useFrame, runtime, state, renderer, camera, composer, sun, sky, materialHooks, frameHooks, selection, select, selectItems, setSun, aim, currentView, listViews, allViews, tickedViews, fitShadow, prepareFinal, resize, dirty, shadowDirty, api, agentInfo, controls, openSources, removeModel, librarySource, packageSource, modelName, info, esc, setGround, setDisplay, restyle, aimSun, holdRefine, shadowsOn } from "./render-studio.js";
 import { softFor, pixelShift } from "./display-styles.js";
 import { LIBRARY, LIBRARY_BASE, libraryId, libraryMaterial, resolveModel, RULE_FIELDS, TEXTURES, setEdits, refreshMaterial, appearanceOf, baseOf, setSynced, syncApplies, setNamedLooks, fileBase, lookOf, swatchOf, editFor } from "./render-materials.js";
 import { fileMaterialName, navLookup } from "./material-resolve.js";
@@ -494,11 +494,12 @@ let pendingScene = null; // a project being opened: applied when its models are 
 document.addEventListener("bimja:opened", (ev) => {
   if (pendingScene) { const s = pendingScene; pendingScene = null; useScene(s); return; }
   if (ev.detail?.added) { applyMaterials(); listWalks(); return; } // a model was added or removed: everything set so far stays
+  forgetAppFile(); /* other models were opened in place of the project's: Save must not write over its file */
   const k = localKey(); let s = null; try { s = JSON.parse(localStorage.getItem(k)); } catch {} if (s) { useScene(s); info("Restored this model's last studio settings."); } else { setLight({}); applyMaterials(); } });
 document.addEventListener("bimja:closed", () => { resolved.clear(); usedLibrary = []; editing = null; $("matEdit").hidden = true; listMaterials(); });
 /** Open a saved project: its models from the Library when they are still there, then everything set in it. */
 export async function openProject(name) {
-  const s = await (await api(`/render-studio/scenes/${encodeURIComponent(name)}`)).json(); $("sceneName").value = name; let lib = []; try { lib = (await (await api("/bimja")).json()).files; } catch {}
+  const s = await (await api(`/render-studio/scenes/${encodeURIComponent(name)}`)).json(); $("sceneName").value = name; forgetAppFile(); let lib = []; try { lib = (await (await api("/bimja")).json()).files; } catch {}
   const want = (s.files || []).map((f) => lib.find((x) => x.id === f.library) || lib.find((x) => x.name === f.name && (!f.size || x.size === f.size)) || null); const found = want.filter(Boolean); const missing = (s.files || []).filter((f, i) => !want[i]).map((f) => f.name);
   const open = runtime.models.map((m) => m.name).sort().join("|"), need = (s.files || []).map((f) => f.name).sort().join("|");
   if (found.length && open !== need) { pendingScene = s; try { await openSources(found.map((f) => librarySource(f.id, f.name, f.size)), { replace: true }); } finally { pendingScene = null; } } else useScene(s);
@@ -515,9 +516,45 @@ export async function openProjectOr(name, sources = []) {
 async function listScenes() { const box = $("scenes"); try { const r = await (await api("/render-studio/scenes")).json(); box.textContent = ""; if (!r.scenes.length) box.innerHTML = "<p class='hint'>No projects saved yet.</p>";
   for (const s of r.scenes) { const d = document.createElement("div"); d.className = "item"; d.innerHTML = `<span class="grow">${esc(s.name)}</span><small>${new Date(s.modified).toLocaleString()}</small>`; d.onclick = run(async () => { $("projects").close(); await openProject(s.name); }); box.append(d); } } catch (e) { box.innerHTML = `<p class="hint">${esc(e.message)}</p>`; } }
 export async function saveProject(name) { await api(`/render-studio/scenes/${encodeURIComponent(name)}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(sceneState()) }); state.project = name; info(`Project "${name}" saved on this PC.`); }
-$("tbProjects").onclick = () => { $("projects").showModal(); listScenes(); }; $("projClose").onclick = () => $("projects").close();
+$("tbProjects").onclick = () => { $("projects").showModal(); listScenes(); showAppFile(); listRecent(); }; $("projClose").onclick = () => $("projects").close();
 $("sceneSave").onclick = run(async () => { const name = $("sceneName").value.trim(); if (!name) { info("Name the project first."); $("sceneName").focus(); return; } await saveProject(name); listScenes(); });
-$("tbSave").onclick = run(async () => { if (!runtime.models.length) { info("Open a model first."); return; } if (state.project) return saveProject(state.project); $("sceneName").value ||= ($("title").textContent || "Project").replace(/[^\w .()-]+/g, "-").replace(/^[^\w]+/, "").slice(0, 60); $("projects").showModal(); listScenes(); $("sceneName").focus(); });
+$("tbSave").onclick = run(async () => { if (!runtime.models.length) { info("Open a model first."); return; } if (appFile.path) return saveProjectFile(appFile.path); if (state.project) return saveProject(state.project); showAppFile(); listRecent(); $("sceneName").value ||= ($("title").textContent || "Project").replace(/[^\w .()-]+/g, "-").replace(/^[^\w]+/, "").slice(0, 60); $("projects").showModal(); listScenes(); $("sceneName").focus(); });
+
+// ---------------------------------------------------------------- a whole project as one file (.bimjaapp)
+// Every open model and everything set in the studio, in one file the person keeps where they like and can move to another PC. Written and read by the server (src/studio-project.js).
+export const appFile = { path: "", id: "", name: "", revision: 0, bytes: 0, saved: "", not_embedded: [] };
+const appPost = async (sub, body) => (await api("/render-studio/app/" + sub, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })).json();
+const sizeText = (n) => (n >= 1e9 ? (n / 1e9).toFixed(2) + " GB" : n >= 1e6 ? (n / 1e6).toFixed(1) + " MB" : Math.max(1, Math.round(n / 1e3)) + " KB");
+const baseName = (p) => String(p).split(/[\\/]/).pop().replace(/\.bimjaapp$/i, "");
+/** Where each open model comes from: the Library (a file on this PC), an open project file, or a file picked in the browser (which cannot be put in a project file). */
+export const projectModels = () => runtime.models.map((m) => ({ name: m.name, batch: m.manifest.batch, size: m.source.size, ...(m.source.package ? { package: m.source.package, index: m.source.index } : m.source.library ? { library: m.source.library } : {}) }));
+function showAppFile() { const n = $("appNote"); if (!n) return; if (!appFile.path) { n.textContent = "One file with every open model and everything set in it. Keep it in any folder, copy it to another PC, open it there without the exported files."; return; }
+  n.textContent = appFile.path + " · revision " + appFile.revision + " · " + sizeText(appFile.bytes) + (appFile.saved ? " · saved " + new Date(appFile.saved).toLocaleString() : "") + (appFile.not_embedded.length ? " · NOT in the file: " + appFile.not_embedded.map((x) => x.name).join(", ") + " (opened by picking the file: open from the Library instead)" : ""); $("appPath").value = appFile.path; }
+/** Save the whole project as one file. Another project already at that path is refused (code "exists") unless overwrite. */
+export async function saveProjectFile(path, { overwrite = false, embedded_only = false, media = [], keep_media = true, name = "" } = {}) {
+  const id = appFile.id || [...crypto.getRandomValues(new Uint8Array(8))].map((b) => b.toString(16).padStart(2, "0")).join(""); info("Saving the project file...");
+  const r = await appPost("save", { path, name: name || (appFile.path === path ? appFile.name : "") || baseName(path), scene: { ...sceneState(), project_id: id }, models: projectModels(), media, keep_media, overwrite, embedded_only });
+  runtime.models.forEach((m, i) => { if (m.source.package && r.placed[i] != null) { m.source.package = r.package; m.source.index = r.placed[i]; } }); /* models read from a project file are read from the new one from now on */
+  Object.assign(appFile, { path: r.file, id: r.id, name: r.name, revision: r.revision, bytes: r.bytes, saved: new Date().toISOString(), not_embedded: r.not_embedded || [] }); state.project = null; showAppFile(); listRecent();
+  info("Project saved: " + r.file + " (revision " + r.revision + ", " + sizeText(r.bytes) + ", " + r.models + " model" + (r.models === 1 ? "" : "s") + " inside" + (r.not_embedded?.length ? "; " + r.not_embedded.length + " not inside" : "") + ")."); return r; }
+/** Open a project file: its models are read from inside it, then everything set in it is applied. */
+export async function openProjectFile(path) {
+  const r = await appPost("open", { path }); const sources = r.models.map((m) => packageSource(r.package, m.index, m.name, m.size)); const { project_id, ...s } = r.scene;
+  if (sources.length) { pendingScene = s; try { await openSources(sources, { replace: true }); } finally { pendingScene = null; } } else { for (const m of [...runtime.models]) removeModel(m); useScene(s); }
+  if (s.workspace) setWorkspace(s.workspace); const miss = r.manifest.not_embedded || [];
+  Object.assign(appFile, { path: r.file, id: r.manifest.id, name: r.manifest.name, revision: r.manifest.revision, bytes: r.bytes, saved: r.manifest.saved, not_embedded: miss }); state.project = null; $("sceneName").value = ""; showAppFile(); listRecent();
+  info("Project \"" + r.manifest.name + "\" opened from " + r.file + " (revision " + r.manifest.revision + ")." + (miss.length ? " Not in the file: " + miss.map((x) => x.name).join(", ") + ". Add them with the Add button." : "")); return r; }
+export const appInspect = (path) => appPost("inspect", { path }), appValidate = (path, deep) => appPost("validate", { path, deep }), appRecover = (path) => appPost("recover", { path });
+export const appRecent = async () => (await (await api("/render-studio/app/recent")).json()).projects;
+async function listRecent() { const box = $("appRecent"); if (!box) return; try { const list = await appRecent(); box.textContent = "";
+  for (const p of list.slice(0, 8)) { const d = document.createElement("div"); d.className = "item"; d.innerHTML = "<span class=\"grow\">" + esc(p.name || baseName(p.path)) + " <small>" + esc(p.path) + "</small></span><small>" + (p.exists ? "revision " + p.revision + " · " + sizeText(p.bytes || 0) : "not found there now") + "</small>"; if (p.exists) d.onclick = run(async () => { $("projects").close(); await openProjectFile(p.path); }); box.append(d); } } catch { box.textContent = ""; } }
+const appPathTyped = () => { let p = $("appPath").value.trim().replace(/^"|"$/g, ""); if (!p) { info("Type where to keep the file, for example C:\\Projects\\Campus.bimjaapp, or press Browse."); $("appPath").focus(); return ""; } if (!/\.bimjaapp$/i.test(p)) p += ".bimjaapp"; $("appPath").value = p; return p; };
+$("appBrowse").onclick = run(async () => { const r = await appPost("pick", { mode: "save", suggested: appFile.name || state.project || ($("title").textContent || "Project").slice(0, 60) }); if (!r.supported) { info("Type the file's full path (the folder window is only there on Windows)."); $("appPath").focus(); return; } if (r.path) $("appPath").value = r.path; });
+$("appSave").onclick = run(async () => { if (!runtime.models.length) { info("Open a model first."); return; } const p = appPathTyped(); if (!p) return; $("appReplace").hidden = true;
+  try { await saveProjectFile(p); } catch (e) { if (e.code !== "exists" && e.code !== "model_missing") throw e; $("appNote").textContent = e.message; $("appReplace").hidden = false; $("appReplace").onclick = run(async () => { $("appReplace").hidden = true; await saveProjectFile(p, { overwrite: true }); }); } });
+$("appOpen").onclick = run(async () => { const p = appPathTyped(); if (!p) return; $("projects").close(); await openProjectFile(p); });
+function forgetAppFile() { Object.assign(appFile, { path: "", id: "", name: "", revision: 0, bytes: 0, saved: "", not_embedded: [] }); showAppFile(); } /* another project, or a new scene: Save must not write over the file that was open */
+document.addEventListener("bimja:closed", forgetAppFile);
 
 listRules(); listWalks(); listMaterials();
 { let w = null; try { w = localStorage.getItem("bimja-studio:workspace"); } catch {} setWorkspace(new URLSearchParams(location.search).get("mode") || w || "materials"); }
@@ -526,4 +563,4 @@ listRules(); listWalks(); listMaterials();
   if (project) (async () => { let sources = []; const want = (q.get("open") || "").split(",").filter(Boolean);
     if (want.length) { try { const lib = (await (await api("/bimja")).json()).files; const seen = new Set(); sources = lib.filter((f) => (want.includes(f.id) || want.includes(f.name)) && !seen.has(f.name) && seen.add(f.name)).map((f) => librarySource(f.id, f.name, f.size)); } catch { /* no Library: the saved project still opens */ } }
     await openProjectOr(project, sources); })().catch((e) => info(e.message)); }
-window.bimjaRender = { renderStill, renderVideo, renderFrames, cameraAtTime, applyMaterials, setLight, setDisplay, useScene, sceneState, openProject, setWorkspace, editMaterial, pickMaterial, syncFromNavisworks, state, LIGHT };
+window.bimjaRender = { renderStill, renderVideo, renderFrames, cameraAtTime, applyMaterials, setLight, setDisplay, useScene, sceneState, openProject, saveProjectFile, openProjectFile, appFile, setWorkspace, editMaterial, pickMaterial, syncFromNavisworks, state, LIGHT };

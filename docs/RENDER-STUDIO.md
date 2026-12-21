@@ -438,6 +438,15 @@ under a name on this PC (`projects/_studio/<name>.json`). **Projects** lists the
 Library when they are still there and tells you which ones to add by hand. The studio also remembers the last settings for
 each set of models in this browser and restores them when the same files are opened again.
 
+**The whole project as one file.** In **Projects**, type a path (or press **Browse** on Windows) and press **Save as
+file**: one `.bimjaapp` file with every open model and everything set in the studio. Keep it in any folder, copy it to
+another PC, and open it there with **Open file**: the exported .bimja files are not needed. The dialog shows the real
+path, the revision and the size, and lists the project files used lately. The toolbar's Save then saves to that file
+(the next revision). Another project's file is never written over without **Replace that file**, and a save that would
+lose a model is refused with the reason. A model opened by picking the file in the browser cannot go into the file: open
+it from the Library. Commands and the file's layout: [STUDIO-COMMANDS.md](STUDIO-COMMANDS.md) (The whole project as one
+file).
+
 A **BIMja project** (`.BIMjaApp`, written by the add-in's **Project** button) is one small file that names the Navisworks
 file, the last export's .bimja files and the studio project of the same name. *Save project as* in that dialog writes it
 and has the open studio page save its setup under that name; *Open project* opens the Navisworks file, starts the studio
