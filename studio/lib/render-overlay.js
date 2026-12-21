@@ -24,13 +24,19 @@ const groundModelZ = () => boxOf(state.modelBox).min[2];
 const elevationOf = (o) => (o.elevation == null ? groundModelZ() : o.elevation);
 function place(o) { const m = meshes.get(o); if (!m) return; const { corners: c } = corners(o.placement, o.image.width, o.image.height), z = elevationOf(o) + 0.04, p = m.geometry.attributes.position; c.forEach((q, i) => p.setXYZ(i, q[0], z, -q[1])); p.needsUpdate = true; m.geometry.computeBoundingSphere(); m.geometry.computeBoundingBox();
   m.material.opacity = o.opacity; m.visible = o.visible !== false; dirty(); }
-async function draw(o) { let m = meshes.get(o); if (!m) { const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.Float32BufferAttribute(new Float32Array(12), 3)); g.setAttribute("uv", new THREE.Float32BufferAttribute([0, 1, 1, 1, 1, 0, 0, 0], 2)); g.setAttribute("normal", new THREE.Float32BufferAttribute([0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0], 3)); /* facing up: the shading passes read it */ g.setIndex([0, 3, 1, 1, 3, 2]);
+const pending = new Set();
+/** Every picture that is being fetched or decoded is on screen (or known to be missing). Renders wait for this, so that a picture added a moment ago is never a blank rectangle in a photo or film. */
+export const overlaysReady = (timeoutMs = 30000) => pending.size ? Promise.race([Promise.allSettled([...pending]), new Promise((r) => setTimeout(r, timeoutMs))]).then(() => pending.size === 0) : Promise.resolve(true);
+const draw = (o) => { const p = drawNow(o).finally(() => pending.delete(p)); pending.add(p); return p; };
+async function drawNow(o) { let m = meshes.get(o); if (!m) { const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.Float32BufferAttribute(new Float32Array(12), 3)); g.setAttribute("uv", new THREE.Float32BufferAttribute([0, 1, 1, 1, 1, 0, 0, 0], 2)); g.setAttribute("normal", new THREE.Float32BufferAttribute([0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0], 3)); /* facing up: the shading passes read it */ g.setIndex([0, 3, 1, 1, 3, 2]);
     m = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: o.opacity, depthWrite: false, side: THREE.DoubleSide, toneMapped: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -60 })); m.name = "overlay"; m.renderOrder = 2; m.userData.context = true; m.frustumCulled = false; meshes.set(o, m); group.add(m); }
   place(o); try { const pic = await picture(o.image.id); if (meshes.get(o) !== m) return; m.material.map = pic.texture; m.material.needsUpdate = true; o.missing = false; } catch { o.missing = true; m.material.color.set(0xff8a3c); /* the picture is not on this PC: its outline stays, in orange */ } dirty(); list(); }
 function undraw(o) { const m = meshes.get(o); if (!m) return; group.remove(m); m.geometry.dispose(); m.material.dispose(); meshes.delete(o); dirty(); }
 let lastGround = null; frameHooks.push(() => { const z = groundModelZ(); if (z !== lastGround) { lastGround = z; for (const o of state.overlays) if (o.elevation == null) place(o); } });
 
-const snapshot = (o) => ({ placement: { ...o.placement, origin: [...o.placement.origin] }, points: o.points ? o.points.map((p) => ({ ...p })) : null, fit: o.fit || null, opacity: o.opacity, elevation: o.elevation, visible: o.visible, registered: !!o.registered, approved: o.approved || null });
+const snapshot = (o) => ({ placement: { ...o.placement, origin: [...o.placement.origin] }, points: o.points ? o.points.map((p) => ({ ...p })) : null, fit: o.fit || null, opacity: o.opacity, elevation: o.elevation, visible: o.visible, registered: !!o.registered, adjusted: !!o.adjusted, approved: o.approved || null });
+/* A render waits for the model's parts (runtime.settle); it waits for the pictures too. */
+const settleParts = runtime.settle.bind(runtime); runtime.settle = async (ms) => { const r = await settleParts(ms); await overlaysReady(Math.min(ms || 30000, 30000)); return r; };
 const remember = (o) => { o.history = [...(o.history || []), snapshot(o)].slice(-HISTORY); };
 function changed(o, { keepApproval = false } = {}) { if (!keepApproval) o.approved = null; place(o); list(); saveLocal(); }
 
@@ -71,7 +77,7 @@ export function setOverlay(o, a) {
 }
 /** Say that the placement is the one to keep: kept with the project, with the fit it had then. Any later move takes it back. */
 export function approveOverlay(o, note = "") { remember(o); o.approved = { at: new Date().toISOString(), placement: { ...o.placement, origin: [...o.placement.origin] }, elevation_m: r3(elevationOf(o)), fit: o.fit || null, adjusted_after_points: !!o.adjusted, ...(note ? { note: String(note).slice(0, 200) } : {}) }; changed(o, { keepApproval: true }); return o; }
-export function undoOverlay(o) { const h = o.history || []; if (!h.length) throw new Error(`nothing to undo for "${o.name}"`); const s = h.pop(); Object.assign(o, { placement: s.placement, points: s.points, fit: s.fit, opacity: s.opacity, elevation: s.elevation, visible: s.visible, registered: s.registered, approved: s.approved }); changed(o, { keepApproval: true }); return o; }
+export function undoOverlay(o) { const h = o.history || []; if (!h.length) throw new Error(`nothing to undo for "${o.name}"`); const s = h.pop(); Object.assign(o, { placement: s.placement, points: s.points, fit: s.fit, opacity: s.opacity, elevation: s.elevation, visible: s.visible, registered: s.registered, adjusted: !!s.adjusted, approved: s.approved }); changed(o, { keepApproval: true }); return o; }
 /** Back to how the picture was when it was added: not placed, over the model's footprint. The undo steps stay, so a reset can be undone. */
 export function resetOverlay(o) { remember(o); const b = boxOf(state.modelBox); o.placement = o.initial ? checkPlacement(o.initial) : defaultPlacement(o.image.width, o.image.height, { min: [b.min[0], b.min[1]], max: [b.max[0], b.max[1]] }); Object.assign(o, { points: null, fit: null, registered: false, adjusted: false, elevation: null }); changed(o); return o; }
 export function removeOverlay(o, { quiet = false } = {}) { undraw(o); state.overlays = state.overlays.filter((x) => x !== o); if (current === o) current = state.overlays.at(-1) || null; if (!quiet) { list(); saveLocal(); } }
@@ -124,4 +130,4 @@ if ($("ovList")) {
   document.addEventListener("keydown", (e) => { if (e.key === "Escape" && picking) { picking = null; listPairs(); $("ovDialog").showModal(); } });
   list();
 }
-window.bimjaOverlay = { addOverlay, addOverlayFile, importOverlay, alignOverlay, setOverlay, approveOverlay, undoOverlay, resetOverlay, removeOverlay, overlayNamed, overlayOut, overlaysOut, overlayView, group, modelToPixel };
+window.bimjaOverlay = { addOverlay, addOverlayFile, importOverlay, alignOverlay, setOverlay, approveOverlay, undoOverlay, resetOverlay, removeOverlay, overlayNamed, overlayOut, overlaysOut, overlayView, overlaysReady, group, modelToPixel };
