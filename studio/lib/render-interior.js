@@ -159,7 +159,11 @@ const clipId = () => `clip-${Date.now().toString(36)}${Math.random().toString(36
 /** Where a clip stands against the video it was made from: "same", "changed" (the video was edited since), "gone" (deleted) or null (a clip with no video behind it). */
 export function clipState(c) { if (!c.source) return null; const w = state.walks.find((x) => x.name === c.source.video); return !w ? "gone" : walkSig(w.keys) === c.source.revision ? "same" : "changed"; }
 /** Take the camera path of a clip again from its video. Returns false when the video is gone or has no path. */
-export function updateClip(c) { const w = c.source && state.walks.find((x) => x.name === c.source.video); if (!w || w.keys.length < 2) return false; c.keys = keysOf(w.keys); c.source.revision = walkSig(w.keys); return true; }
+export function updateClip(c) { const w = c.source && state.walks.find((x) => x.name === c.source.video); if (!w || w.keys.length < 2) return false; c.keys = keysOf(w.keys); delete c._times; delete c._curves; /* the times kept from the last preview belong to the old path */ c.source.revision = walkSig(w.keys); return true; }
+/** A video got a new name: its clips follow it. */
+export function renameSource(from, to) { let n = 0; for (const c of film.clips) if (c.source?.video === from) { c.source.video = to; n++; } if (n) { listFilm(); saveLocal(); } return n; }
+/** Draw the timeline strip again (after clips changed from outside). */
+export function refreshFilm() { listFilm(); }
 /** Linked clips follow their video: bring those that fell behind up to date. Returns how many changed. */
 export function syncClips() { let n = 0; for (const c of film.clips) if (c.linked && clipState(c) === "changed" && updateClip(c)) n++; if (n) saveLocal(); return n; }
 export function clipOfWalk(w, { linked = $("filmLinked").checked } = {}) { const box = w.interior ? w.interior.box : state.section; return { id: clipId(), source: { video: w.name, revision: walkSig(w.keys) }, linked: !!linked, name: w.name, kind: w.interior ? "interior" : "video", keys: keysOf(w.keys), section: box ? { from: null, to: box } : null, style: state.display.style, in: "cut", fade: Number($("filmFade").value) || 1, thumb: w.keys[0]?.thumb || null }; }
@@ -236,4 +240,4 @@ document.addEventListener("bimja:workspace", (e) => { const m = e.detail.mode; i
 document.addEventListener("bimja:opened", () => { showSection(); if (!Number($("floorZ").value)) $("floorZ").value = modelBounds().min[2].toFixed(2); });
 document.addEventListener("bimja:closed", () => { stopFilm(); closePlan(); setSection(null); film.clips = []; listFilm(); listWalks(); });
 showSection(); listFilm();
-window.bimjaInterior = { clipState, updateClip, syncClips, clipOfWalk, setSection, capturePlan, openPlan, usePath, addClip, renderFilm, playFilm, stopFilm, film, plan: () => plan, line: () => line, steadied: () => steadied, setWorkspace };
+window.bimjaInterior = { renameSource, refreshFilm, clipState, updateClip, syncClips, clipOfWalk, setSection, capturePlan, openPlan, usePath, addClip, renderFilm, playFilm, stopFilm, film, plan: () => plan, line: () => line, steadied: () => steadied, setWorkspace };
