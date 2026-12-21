@@ -9,6 +9,7 @@
 // The arithmetic is in film.js (tested in Node); the section box itself is cut in render-studio.js (setSection).
 import * as THREE from "three";
 import { runtime, state, renderer, scene, camera, sky, ground, controls, clipPlanes, dirty, aim, currentView, selection, select, info, esc, frameHooks, setSection, setDisplay, modelName } from "./render-studio.js";
+import { walkSig } from "./walk-path.js";
 import { setWorkspace, stopPlay, busy, renderFrame, renderFrames, sceneParts, saveLocal, currentWalk, addWalk, removeWalk, viewThumb } from "./render-panels.js";
 import { elementsByModel } from "./model-tree.js";
 import { rayBox, normalizeBox, growBox, assetsInBox, steadyPath, pacePath, clipSeconds, filmLayout, filmAt, clipSection, clipCamera } from "./film.js";
@@ -101,7 +102,10 @@ export async function capturePlan({ area = state.section || growBox(modelBounds(
 
 // ---------------------------------------------------------------- drawing the walk
 let plan = null, line = [], steadied = null;
-const walkOptions = () => ({ eye: THREE.MathUtils.clamp(Number($("eyeH").value) || 1.6, 0.3, 3), speed: THREE.MathUtils.clamp(Number($("walkSpeed").value) || 1.1, 0.2, 6) });
+const walkOptions = () => ({ eye: THREE.MathUtils.clamp(Number($("eyeH").value) || 1.6, 0.3, 3), speed: THREE.MathUtils.clamp(Number($("walkSpeed").value) || 1.1, 0.2, 6), film: $("walkTiming").value === "film" ? THREE.MathUtils.clamp(Number($("walkSeconds").value) || 30, 2, 3600) : 0 });
+const mins = (s) => (s >= 120 ? `${Math.floor(s / 60)} min ${Math.round(s % 60)} s` : `${Math.round(s)} s`);
+$("walkTiming").addEventListener("change", () => { $("walkSeconds").disabled = $("walkTiming").value !== "film"; $("walkSpeed").disabled = !$("walkSeconds").disabled; if (plan) steady(); });
+for (const id of ["walkSeconds", "walkSpeed", "eyeH"]) $(id).addEventListener("change", () => { if (plan) steady(); });
 function planFit() { const c = $("planCanvas"), r = c.getBoundingClientRect(), dpr = Math.min(devicePixelRatio || 1, 2); c.width = Math.max(2, Math.round(r.width * dpr)); c.height = Math.max(2, Math.round(r.height * dpr));
   const a = plan.area, W = a.max[0] - a.min[0], H = a.max[1] - a.min[1], k = Math.min((c.width - 24 * dpr) / W, (c.height - 24 * dpr) / H); return { c, k, ox: (c.width - W * k) / 2, oy: (c.height - H * k) / 2, W, H, dpr }; }
 const toPlan = (f, p) => [f.ox + (p[0] - plan.area.min[0]) * f.k, f.oy + (plan.area.max[1] - p[1]) * f.k];
@@ -116,8 +120,8 @@ function drawPlan() {
 /** Steady the drawn line on the plan and say what came of it. */
 function steady() {
   steadied = line.length > 1 ? steadyPath(line, plan.grid) : null; const o = walkOptions(); let note = "Click along the way you want to walk. Rough is fine: the path is steadied for you.";
-  if (steadied) { const p = pacePath(steadied.points, { z: plan.floor + o.eye, speed: o.speed }); steadied.paced = p;
-    note = `${p.length.toFixed(1)} m, about ${Math.round(p.duration)} s.${steadied.through ? ` Goes through ${steadied.through} door${steadied.through === 1 ? "" : "s"} or thin panel${steadied.through === 1 ? "" : "s"}.` : ""}${steadied.inside > 0.3 ? ` ${steadied.inside.toFixed(1)} m of it is inside something: move those points.` : ""}`; }
+  if (steadied) { const p = pacePath(steadied.points, { z: plan.floor + o.eye, speed: o.speed, duration: o.film }); steadied.paced = p; const more = steadied.length_m - steadied.drawn_m;
+    note = `Drawn ${steadied.drawn_m.toFixed(1)} m, steadied ${p.length.toFixed(1)} m (${more >= 0 ? "+" : ""}${more.toFixed(1)} m). ${o.film ? `Film length ${mins(p.duration)}: ${(p.length / p.duration).toFixed(1)} m/s.` : `${mins(p.duration)} at walking speed.${p.duration > 120 ? " Long for a film: choose Timing, Film length." : ""}`}${steadied.through ? ` Goes through ${steadied.through} door${steadied.through === 1 ? "" : "s"} or thin panel${steadied.through === 1 ? "" : "s"}.` : ""}${steadied.inside > 0.3 ? ` ${steadied.inside.toFixed(1)} m of it is inside something: move those points.` : ""}`; }
   else if (line.length === 1) note = "Click the next point along the way."; $("planNote").textContent = note; drawPlan();
 }
 $("planCanvas").addEventListener("click", (e) => { if (!plan) return; const f = planFit(), r = f.c.getBoundingClientRect(), x = (e.clientX - r.left) * (f.c.width / r.width), y = (e.clientY - r.top) * (f.c.height / r.height);
@@ -129,9 +133,9 @@ function closePlan() { $("plan").hidden = true; plan = null; line = []; steadied
 /** Keep the steadied line as a walk: a video like the others (it is in the Video list too), remembered with its box and floor. */
 export function usePath() {
   if (!steadied?.paced || steadied.paced.keys.length < 2) { info("Click two points or more on the plan first."); return null; } const o = walkOptions();
-  let n = 1; while (state.walks.some((w) => w.name === `Walk ${n}`)) n++; const walk = { name: `Walk ${n}`, keys: steadied.paced.keys, interior: { box: state.section, floor: plan.floor, eye: o.eye, speed: o.speed, drawn: line.map((p) => [Number(p[0].toFixed(3)), Number(p[1].toFixed(3))]) } };
+  let n = 1; while (state.walks.some((w) => w.name === `Walk ${n}`)) n++; const walk = { name: `Walk ${n}`, keys: steadied.paced.keys, interior: { box: state.section, floor: plan.floor, eye: o.eye, speed: o.speed, timing: o.film ? "film length" : "walking speed", ...(o.film ? { seconds: o.film } : {}), drawn: line.map((p) => [Number(p[0].toFixed(3)), Number(p[1].toFixed(3))]) } };
   const made = steadied; closePlan(); addWalk(walk); listWalks(); aim(walk.keys[0]); playFilm([clipOfWalk(walk)]);
-  info(`${walk.name}: ${made.paced.length.toFixed(1)} m in ${Math.round(made.paced.duration)} s${made.through ? `, through ${made.through} door${made.through === 1 ? "" : "s"} or thin panel${made.through === 1 ? "" : "s"}` : ""}. It is also in Video. Add it to the timeline when it is right.`); return walk;
+  info(`${walk.name}: ${made.paced.length.toFixed(1)} m in ${mins(made.paced.duration)}${made.through ? `, through ${made.through} door${made.through === 1 ? "" : "s"} or thin panel${made.through === 1 ? "" : "s"}` : ""}. It is also in Video. Add it to the timeline when it is right.`); return walk;
 }
 $("planOpen").onclick = run(() => openPlan()); $("planClose").onclick = closePlan; $("planDone").onclick = () => usePath();
 $("planUndo").onclick = () => { line.pop(); steady(); }; $("planClear").onclick = () => { line = []; steady(); };
@@ -151,8 +155,15 @@ function listWalks() {
 const film = { clips: [] }; state.film = film;
 const keysOf = (keys) => keys.map((k) => ({ position: [...k.position], target: [...k.target], fov: k.fov || 50, ...(typeof k.t === "number" && typeof k.d !== "number" ? { t: k.t } : { d: Number(k.d) || 0 }), ...(k.cut ? { cut: true } : {}) }));
 /** A clip of a video or a walk: its camera move, with the section box it was made in (or the one that is on) and the display style on screen. */
-function clipOfWalk(w) { const box = w.interior ? w.interior.box : state.section; return { name: w.name, kind: w.interior ? "interior" : "video", keys: keysOf(w.keys), section: box ? { from: null, to: box } : null, style: state.display.style, in: "cut", fade: Number($("filmFade").value) || 1, thumb: w.keys[0]?.thumb || null }; }
-export function addClip(clip) { film.clips.push(clip); if (!clip.thumb) clip.thumb = viewThumb(); listFilm(); saveLocal(); return clip; }
+const clipId = () => `clip-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+/** Where a clip stands against the video it was made from: "same", "changed" (the video was edited since), "gone" (deleted) or null (a clip with no video behind it). */
+export function clipState(c) { if (!c.source) return null; const w = state.walks.find((x) => x.name === c.source.video); return !w ? "gone" : walkSig(w.keys) === c.source.revision ? "same" : "changed"; }
+/** Take the camera path of a clip again from its video. Returns false when the video is gone or has no path. */
+export function updateClip(c) { const w = c.source && state.walks.find((x) => x.name === c.source.video); if (!w || w.keys.length < 2) return false; c.keys = keysOf(w.keys); c.source.revision = walkSig(w.keys); return true; }
+/** Linked clips follow their video: bring those that fell behind up to date. Returns how many changed. */
+export function syncClips() { let n = 0; for (const c of film.clips) if (c.linked && clipState(c) === "changed" && updateClip(c)) n++; if (n) saveLocal(); return n; }
+export function clipOfWalk(w, { linked = $("filmLinked").checked } = {}) { const box = w.interior ? w.interior.box : state.section; return { id: clipId(), source: { video: w.name, revision: walkSig(w.keys) }, linked: !!linked, name: w.name, kind: w.interior ? "interior" : "video", keys: keysOf(w.keys), section: box ? { from: null, to: box } : null, style: state.display.style, in: "cut", fade: Number($("filmFade").value) || 1, thumb: w.keys[0]?.thumb || null }; }
+export function addClip(clip) { if (!clip.id) clip.id = clipId(); film.clips.push(clip); if (!clip.thumb) clip.thumb = viewThumb(); listFilm(); saveLocal(); return clip; }
 /** A clip in which the section box closes in from the whole model to the box that is on, while the camera moves from where the clip before ends to the view on screen. */
 function sectionMove() {
   if (!state.section) { info("Switch a section box on first: this clip moves into it."); return; } const secs = THREE.MathUtils.clamp(Number($("secMoveSecs").value) || 5, 1, 60), end = currentView(), last = film.clips.at(-1);
@@ -163,18 +174,21 @@ function sectionMove() {
 $("secMoveAdd").onclick = sectionMove;
 $("walkToFilm").onclick = () => { const w = currentWalk(); if (!w || w.keys.length < 2) { info("A video needs two views or more before it can go on the timeline."); return; } addClip(clipOfWalk(w)); info(`${w.name} is on the timeline (${film.clips.length} clip${film.clips.length === 1 ? "" : "s"}).`); };
 function listFilm() {
-  const box = $("filmClips"); box.textContent = ""; const lay = filmLayout(film.clips);
+  syncClips(); const box = $("filmClips"); box.textContent = ""; const lay = filmLayout(film.clips);
   if (!film.clips.length) { box.innerHTML = "<p class='hint'>No clips yet. In <b>Video</b>: Add this video to the timeline. In <b>Interior</b>: add a walk, or a move into the section. They play here one after another.</p>"; $("filmTotal").textContent = ""; return; }
   film.clips.forEach((c, i) => { const d = document.createElement("div"); d.className = "tl-key"; d.dataset.i = String(i); const kind = c.kind === "interior" ? "walk" : c.kind === "section" ? "into section" : "video";
     d.innerHTML = `${i ? `<div class="tl-gap"><button class="tl-cut" title="${c.in === "fade" ? "Fade: this clip fades in over the end of the one before. Click for a cut." : "Cut: the picture jumps to this clip. Click for a fade."}">${c.in === "fade" ? "◐" : "✂"}</button><small>${c.in === "fade" ? `${lay.at[i].fade.toFixed(1)} s` : "cut"}</small></div>` : ""}
-      <div class="tl-card" title="${esc(c.name)} (${kind}${c.section ? ", section box" : ""}${c.style && c.style !== "realistic" ? `, ${esc(c.style)}` : ""}): go to its start"><div class="tl-thumb"${c.thumb ? ` style="background-image:url(${c.thumb})"` : ""}></div><span>${esc(c.name)}</span><small>${clipSeconds(c).toFixed(1)} s</small><button class="x" title="Take this clip off the timeline">✕</button><div class="mv"><button title="Earlier">◀</button><button title="Later">▶</button></div></div>`;
+      <div class="tl-card" title="${esc(c.name)} (${kind}${c.section ? ", section box" : ""}${c.style && c.style !== "realistic" ? `, ${esc(c.style)}` : ""}): go to its start"><div class="tl-thumb"${c.thumb ? ` style="background-image:url(${c.thumb})"` : ""}></div><span>${esc(c.name)}</span><small>${clipSeconds(c).toFixed(1)} s${c.linked ? " · linked" : ""}</small>${clipState(c) === "changed" ? `<button class="tl-up" title="The video ${esc(c.source.video)} was changed after this clip was made. The clip keeps the path it was made with: click to take the new one.">⟳</button>` : ""}<button class="x" title="Take this clip off the timeline">✕</button><div class="mv"><button title="Earlier">◀</button><button title="Later">▶</button></div></div>`;
     d.querySelector(".tl-card").onclick = () => { stopFilm(); showClip(c, 0); };
     d.querySelector(".x").onclick = (e) => { e.stopPropagation(); film.clips.splice(i, 1); listFilm(); saveLocal(); };
+    const up = d.querySelector(".tl-card > .tl-up"); if (up) up.onclick = (e) => { e.stopPropagation(); if (updateClip(c)) { info(`${c.name} now uses the video ${c.source.video} as it is: ${clipSeconds(c).toFixed(1)} s.`); listFilm(); saveLocal(); } };
     const [early, late] = d.querySelectorAll(".mv button"); const move = (to) => (e) => { e.stopPropagation(); if (to < 0 || to >= film.clips.length) return; film.clips.splice(to, 0, film.clips.splice(i, 1)[0]); listFilm(); saveLocal(); }; early.onclick = move(i - 1); late.onclick = move(i + 1);
     if (i) d.querySelector(".tl-cut").onclick = () => { c.in = c.in === "fade" ? "cut" : "fade"; c.fade = Number($("filmFade").value) || 1; listFilm(); saveLocal(); };
     box.append(d); });
-  $("filmTotal").textContent = `${film.clips.length} clip${film.clips.length === 1 ? "" : "s"} · ${lay.total.toFixed(1)} s`;
+  const behind = film.clips.filter((c) => clipState(c) === "changed").length;
+  $("filmTotal").textContent = `${film.clips.length} clip${film.clips.length === 1 ? "" : "s"} · ${lay.total.toFixed(1)} s${behind ? ` · ${behind} made from a video that changed since (⟳ updates)` : ""}`;
 }
+let walksSeen = ""; document.addEventListener("bimja:walks", () => { if (!film.clips.length) return; const now = film.clips.map((c) => clipState(c)).join(); if (now === walksSeen && !film.clips.some((c) => c.linked && clipState(c) === "changed")) return; walksSeen = now; listFilm(); });
 $("filmClear").onclick = () => { if (!film.clips.length) return; stopFilm(); film.clips.length = 0; listFilm(); saveLocal(); };
 $("filmFade").addEventListener("change", () => { const f = Number($("filmFade").value) || 1; for (const c of film.clips) if (c.in === "fade") c.fade = f; listFilm(); saveLocal(); });
 /** Put a clip on screen at its local time t: its section box, its display style, its camera. Returns the camera. */
@@ -222,4 +236,4 @@ document.addEventListener("bimja:workspace", (e) => { const m = e.detail.mode; i
 document.addEventListener("bimja:opened", () => { showSection(); if (!Number($("floorZ").value)) $("floorZ").value = modelBounds().min[2].toFixed(2); });
 document.addEventListener("bimja:closed", () => { stopFilm(); closePlan(); setSection(null); film.clips = []; listFilm(); listWalks(); });
 showSection(); listFilm();
-window.bimjaInterior = { setSection, capturePlan, openPlan, usePath, addClip, renderFilm, playFilm, stopFilm, film, plan: () => plan, line: () => line, steadied: () => steadied, setWorkspace };
+window.bimjaInterior = { clipState, updateClip, syncClips, clipOfWalk, setSection, capturePlan, openPlan, usePath, addClip, renderFilm, playFilm, stopFilm, film, plan: () => plan, line: () => line, steadied: () => steadied, setWorkspace };

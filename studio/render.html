@@ -191,6 +191,9 @@
       <div class="row"><label class="grow">Seconds between views<input type="number" id="keySecs" value="4" min="0.5" step="0.5"></label><label class="grow">Frames a second<select id="fps"><option>24</option><option selected>30</option><option>60</option></select></label></div>
       <div class="row"><label class="grow">Size<select id="vidSize"><option value="1920x1080">1920 × 1080 (Full HD)</option><option value="2560x1440">2560 × 1440</option><option value="3840x2160">3840 × 2160 (4K)</option><option value="1080x1920">1080 × 1920 (portrait)</option><option value="1280x720">1280 × 720 (draft)</option></select></label>
         <label>Quality<select id="vidQuality"><option value="standard">Standard</option><option value="high" selected>High</option><option value="best">Best</option></select></label></div>
+      <p class="hint" id="walkStats"></p>
+      <div class="row"><label class="grow">Whole length (s)<input type="number" id="walkLen" min="1" max="7200" step="1" data-tip="The same camera path in this many seconds: every move keeps its share of the time"></label><button class="btn small" id="walkLenSet" data-tip="Fit this video into the seconds on the left">Set length</button></div>
+      <div class="row"><button class="btn small" id="walkRev" data-tip="Run this camera path backwards">Reverse</button><button class="btn small" id="walkDup" data-tip="A copy of this video under a new name">Duplicate</button></div>
       <button class="btn primary" id="renderVideo">Render MP4 video</button>
       <button class="btn" id="walkToFilm" data-tip="Put this video on the Timeline as a clip, with the display style and the section box as they are now">Add this video to the timeline</button>
       <p class="hint" id="vidNote">Add views in the strip under the model: the camera moves smoothly from one to the next.</p>
@@ -210,6 +213,7 @@
       <h2>Walk</h2>
       <div class="row"><label class="grow">Floor level (m)<input type="number" id="floorZ" step="0.05" value="0"></label><button class="btn small" id="floorPick" data-tip="Then click the floor in the view: its level is taken">Pick floor</button></div>
       <div class="row"><label class="grow">Eye height (m)<input type="number" id="eyeH" value="1.6" min="0.3" max="3" step="0.05"></label><label class="grow">Speed (m/s)<input type="number" id="walkSpeed" value="1.1" min="0.2" max="6" step="0.1"></label></div>
+      <div class="row"><label class="grow">Timing<select id="walkTiming" data-tip="Walking speed: the walk takes as long as a person would. Film length: the same path in the seconds you give, for a long route across a site"><option value="speed">Walking speed</option><option value="film">Film length</option></select></label><label class="grow">Film length (s)<input type="number" id="walkSeconds" value="30" min="2" max="3600" step="1" disabled></label></div>
       <button class="btn accent" id="planOpen" data-tip="Shows the floor from above, cut at eye height. Click along the way to walk.">Draw the walk on the plan</button>
       <div id="interiorWalks" class="list"></div>
       <div class="row"><label class="grow">Move into the section (s)<input type="number" id="secMoveSecs" value="5" min="1" max="60" step="0.5"></label><button class="btn small" id="secMoveAdd" data-tip="A clip in which the section box closes in from the whole model to the box as it is now, while the camera moves from the end of the clip before to the view on screen">Add to timeline</button></div>
@@ -221,6 +225,7 @@
       <div class="row"><label class="grow">Size<select id="filmSize"><option value="1920x1080">1920 × 1080 (Full HD)</option><option value="2560x1440">2560 × 1440</option><option value="3840x2160">3840 × 2160 (4K)</option><option value="1080x1920">1080 × 1920 (portrait)</option><option value="1280x720">1280 × 720 (draft)</option></select></label>
         <label>Frames a second<select id="filmFps"><option>24</option><option selected>30</option><option>60</option></select></label></div>
       <div class="row"><label class="grow">Quality<select id="filmQuality"><option value="standard">Standard</option><option value="high" selected>High</option><option value="best">Best</option></select></label><label class="grow">Fade (s)<input type="number" id="filmFade" value="1" min="0.2" max="5" step="0.1"></label></div>
+      <label class="check" data-tip="On: a clip you add follows its video, so a later change to the video changes the clip. Off: the clip keeps the path it was added with, and is marked when the video changes"><input type="checkbox" id="filmLinked"> New clips follow their video</label>
       <button class="btn primary" id="renderFilm">Render the film (MP4)</button>
       <p class="hint" id="filmNote">Clips come from <b>Video</b> (Add this video to the timeline) and from <b>Interior</b> (walks and moves into a section). Each clip keeps its camera move, its section box and its display style.</p>
     </section>

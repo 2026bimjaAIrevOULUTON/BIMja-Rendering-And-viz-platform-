@@ -9,7 +9,7 @@ import { MATERIAL_GROUPS, groupOf, lookForName, isColourName } from "./material-
 import { treeKey } from "./model-tree.js";
 import { viewpointCamera } from "./bimja-decode.js";
 import { Mp4Recorder, mp4Support } from "./video-encode.js";
-import { walkTimes, cameraAtTime as cameraAt } from "./walk-path.js";
+import { walkTimes, cameraAtTime as cameraAt, pathReport, retimeKeys, reverseKeys } from "./walk-path.js";
 
 const $ = (id) => document.getElementById(id);
 const toThree = ([x, y, z]) => new THREE.Vector3(x, z, -y);
@@ -309,7 +309,9 @@ const secs = () => Math.max(0.5, Number($("keySecs").value) || 4);
 function thumb() { try { const c = document.createElement("canvas"); c.width = 160; c.height = 90; const s = renderer.domElement; const k = Math.max(160 / s.width, 90 / s.height); c.getContext("2d").drawImage(s, (160 - s.width * k) / 2, (90 - s.height * k) / 2, s.width * k, s.height * k); return c.toDataURL("image/jpeg", 0.6); } catch { return null; } }
 function listWalks() {
   const sel = $("walkSel"); sel.textContent = ""; state.walks.forEach((w, i) => sel.append(new Option(`${w.name} (${duration(w).toFixed(1)} s)`, String(i)))); if (walkSel >= state.walks.length) walkSel = state.walks.length - 1; if (walkSel < 0 && state.walks.length) walkSel = 0; sel.value = String(walkSel);
-  const box = $("tlKeys"); box.textContent = ""; const w = state.walks[walkSel];
+  const box = $("tlKeys"); box.textContent = ""; const w = state.walks[walkSel]; document.dispatchEvent(new CustomEvent("bimja:walks")); /* the timeline marks clips whose video changed */
+  $("walkStats").textContent = w && w.keys.length > 1 ? walkLine(w) : ""; if (w && w.keys.length > 1 && document.activeElement !== $("walkLen")) $("walkLen").value = String(Number(duration(w).toFixed(1)));
+  if (w && w.keys.length > 240) { box.innerHTML = `<p class="hint">${w.keys.length.toLocaleString()} stops along a drawn path: too many to show one by one. Set length, Reverse and Duplicate work on the whole path (Video panel).</p>`; $("tlTotal").textContent = `${w.keys.length.toLocaleString()} stops · ${duration(w).toFixed(1)} s`; return; }
   if (!w || !w.keys.length) { box.innerHTML = "<p class='hint'>Move to a view and press <b>＋ Add view</b>. Add the next view the same way: the camera travels between them. <b>From views</b> uses your saved and Navisworks viewpoints.</p>"; $("tlTotal").textContent = ""; return; }
   const T = walkTimes(w);
   w.keys.forEach((k, i) => { const d = document.createElement("div"); d.className = "tl-key"; d.dataset.i = String(i);
@@ -324,6 +326,15 @@ function listWalks() {
 }
 /** Set the seconds between key i-1 and key i (keys saved with absolute times are converted to gaps first). */
 function setGap(w, i, s) { const T = walkTimes(w); w.keys.forEach((k, n) => { k.d = n ? T[n] - T[n - 1] : 0; delete k.t; }); w.keys[i].d = s; }
+/** A video in a line: metres, time, average speed, and for a drawn walk what was drawn. */
+function walkLine(w) { const r = pathReport(w), t = r.seconds >= 120 ? `${Math.floor(r.seconds / 60)} min ${Math.round(r.seconds % 60)} s` : `${r.seconds.toFixed(1)} s`; return `${r.length_m.toLocaleString(undefined, { maximumFractionDigits: 1 })} m in ${t}: ${r.average_speed_m_per_s.toFixed(1)} m/s on average.${r.drawn?.length_m != null ? ` Drawn ${r.drawn.length_m.toFixed(1)} m, steadied ${r.added_by_steadying_m >= 0 ? "+" : ""}${r.added_by_steadying_m.toFixed(1)} m.` : ""}`; }
+/** Fit a video into `seconds`, run it backwards, or copy it under a new name. Each returns the video. */
+export function retimeWalk(w, seconds) { w.keys = retimeKeys(w.keys, seconds); if (w.interior) { w.interior.timing = "film length"; w.interior.seconds = seconds; } touch(w); listWalks(); saveLocal(); return w; }
+export function reverseWalk(w) { w.keys = reverseKeys(w.keys); touch(w); listWalks(); saveLocal(); return w; }
+export function copyWalk(w, name) { let n = name; if (!n) { let i = 2; while (state.walks.some((x) => x.name.toLowerCase() === `${w.name} ${i}`.toLowerCase())) i++; n = `${w.name} ${i}`; } const c = { ...JSON.parse(JSON.stringify(w)), name: n }; state.walks.push(c); walkSel = state.walks.length - 1; listWalks(); saveLocal(); return c; }
+$("walkLenSet").onclick = () => { const w = state.walks[walkSel], s = Number($("walkLen").value); if (!w || w.keys.length < 2) { info("This video has no camera path yet."); return; } if (!(s >= 1 && s <= 7200)) { info("Give the length in seconds, from 1 to 7,200."); return; } const was = duration(w), stops = w.keys.length; retimeWalk(w, s); info(`${w.name} now runs ${duration(w).toFixed(1)} s (was ${was.toFixed(1)} s) along the same path.${w.keys.length < stops ? ` ${(stops - w.keys.length).toLocaleString()} of its ${stops.toLocaleString()} stops were closer together than the camera needs and were left out.` : ""}`); };
+$("walkRev").onclick = () => { const w = state.walks[walkSel]; if (!w || w.keys.length < 2) return; reverseWalk(w); aim(w.keys[0]); info(`${w.name} now runs backwards: it starts where it ended.`); };
+$("walkDup").onclick = () => { const w = state.walks[walkSel]; if (!w) return; const c = copyWalk(w); info(`${c.name} is a copy of ${w.name}.`); };
 /** The video chosen in the Video workspace, or undefined. */
 export const currentWalk = () => state.walks[walkSel];
 /** Add a video made elsewhere (an interior walk) to the list and choose it. */

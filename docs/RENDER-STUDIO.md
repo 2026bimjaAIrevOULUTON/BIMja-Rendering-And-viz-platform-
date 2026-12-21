@@ -265,6 +265,21 @@ walk through a room.
   the view.
 - **Render the film (MP4)**: size, frames a second, quality and the length of the fades. The film is rendered frame by
   frame like a video and saved under Results. The timeline is kept with the project.
+- A clip remembers the video it was made from. When that video is changed later the clip keeps the path it was added
+  with and gets a **⟳**: click it to take the video as it is now (the total under the strip says how many clips fell
+  behind). With **New clips follow their video** ticked, a clip you add changes together with its video instead.
+
+## How long a camera path runs
+
+- Under the Video list the studio says what the chosen video is: metres, time and average speed, and for a walk drawn
+  on a floor plan how long the drawn line was and what steadying added or took off.
+- **Whole length (s)** and **Set length** fit the same path into the seconds you give: every move keeps its share of
+  the time. A walk drawn across a whole site at walking speed runs for many minutes (1,500 m is about half an hour);
+  set 30 and it is a 30 second film along the same line. **Reverse** runs the path backwards, **Duplicate** copies it.
+- In **Interior**, **Timing** chooses between **Walking speed** (a person's pace, for a room) and **Film length** (the
+  seconds you give) before the walk is made. The note under the plan gives the drawn and the steadied length; the plan
+  shows both lines. The steadied line never moves more than 0.9 m from the drawn one.
+- A drawn path with more than 240 stops is not listed stop by stop in the strip; the buttons above work on all of it.
 
 ## What a render checks
 

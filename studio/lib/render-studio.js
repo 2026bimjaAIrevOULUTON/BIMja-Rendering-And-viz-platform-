@@ -402,6 +402,8 @@ $("budget").oninput = (e) => { runtime.budget = Number(e.target.value) * 1e6; $(
 // inside its pixels and lit from another point of the sun's disc, and the average is shown (render-modes.js, Accumulator).
 // Edges come out clean and shadows soft, the way a photo render does it. Any change starts over from the plain picture.
 let lastT = performance.now(), lastCam = new THREE.Matrix4(), moving = false, lastMove = 0, lastShadow = 0, frameMs = 16, slow = false;
+/** How the view is running right now: milliseconds a frame (smoothed), whether the camera moves, whether the picture is drawn smaller to keep up. */
+export const perfNow = () => ({ frame_ms: frameMs, moving, reduced: slow, quality });
 const accum = new Accumulator(); const refine = { at: 0, ms: 0, stop: false }; const _size = new THREE.Vector2(); let hold = 0;
 const REFINE_GIVE_UP_MS = Number(new URLSearchParams(location.search).get("sharpen_ms")) || 450; // a picture slower than this ends the sharpening for this rest (?sharpen_ms= changes it: the browser test draws in software)
 /** While a photo or a video is being rendered the view does not sharpen (the renderer is busy at another size). Call with true, then with false. */

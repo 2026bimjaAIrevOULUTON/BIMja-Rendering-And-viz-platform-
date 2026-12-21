@@ -134,16 +134,18 @@ export function steadyPath(drawn, grid, { clearance = 0.45, reach = 0.9, step = 
   pts = resample(pts, step);
   if (grid) { const skip = new Uint8Array(pts.length); for (const r of crossings(grid, pts)) { if (isDoor(r, pts) && !freeBeside(grid, pts, r, reach)) { through++; for (let k = Math.max(0, r.a - near); k <= Math.min(pts.length - 1, r.b + near); k++) skip[k] = 1; } else inside += r.len; }
     for (let i = 0; i < pts.length; i++) if (!skip[i] && !isBlocked(grid, pts[i][0], pts[i][1])) tight = Math.min(tight, clearAt(grid, field, pts[i][0], pts[i][1])); }
-  return { points: pts, moved, through, inside, tight };
+  const lenOf = (P) => P.slice(1).reduce((t, p, i) => t + len2(p, P[i]), 0);
+  return { points: pts, moved, through, inside, tight, drawn_m: lenOf(drawn), length_m: lenOf(pts) };
 }
 
 /**
  * Pace a steadied path into the keys of a studio video (walk-path.js): the camera at eye height `z`, looking `lookAhead`
  * metres ahead along the path (so it turns before a corner, as a person does), at `speed` metres a second, slower where
  * the view turns faster than `turnRate` degrees a second, speeding up and slowing down by at most `accel` m/s², from rest
- * to rest. Returns { keys: [{ position, target, fov, d }], length: metres, duration: seconds }.
+ * to rest. With `duration` (seconds) the same move is fitted into that time instead: a film length for a long path, whatever
+ * the walking speed would make of it. Returns { keys: [{ position, target, fov, d }], length: metres, duration: seconds }.
  */
-export function pacePath(points, { z = 1.6, speed = 1.1, turnRate = 40, lookAhead = 2.5, accel = 0.5, fov = 60, keyEvery = 0.6 } = {}) {
+export function pacePath(points, { z = 1.6, speed = 1.1, turnRate = 40, lookAhead = 2.5, accel = 0.5, fov = 60, keyEvery = 0.6, duration = 0 } = {}) {
   const n = points.length; if (n < 2) return { keys: [], length: 0, duration: 0 };
   const S = [0]; for (let i = 1; i < n; i++) S.push(S[i - 1] + len2(points[i], points[i - 1])); const L = S[n - 1];
   const at = (s) => { // the point at s metres along the path; past the end it carries straight on
@@ -158,9 +160,11 @@ export function pacePath(points, { z = 1.6, speed = 1.1, turnRate = 40, lookAhea
   const rest = 0.12; v[0] = Math.min(v[0], rest); v[m - 1] = Math.min(v[m - 1], rest);
   for (let i = 1; i < m; i++) v[i] = Math.min(v[i], Math.sqrt(v[i - 1] * v[i - 1] + 2 * accel * ds));
   for (let i = m - 2; i >= 0; i--) v[i] = Math.min(v[i], Math.sqrt(v[i + 1] * v[i + 1] + 2 * accel * ds));
-  const T = [0]; for (let i = 1; i < m; i++) T.push(T[i - 1] + ds / ((v[i] + v[i - 1]) / 2));
+  let T = [0]; for (let i = 1; i < m; i++) T.push(T[i - 1] + ds / ((v[i] + v[i - 1]) / 2));
+  if (duration > 0 && T[m - 1] > 0) { const f = duration / T[m - 1]; T = T.map((t) => t * f); }
+  const gap = duration > 0 ? 0.1 : 0; /* a fast film move needs fewer stops: none closer together than this many seconds */
   const keys = [], every = Math.max(1, Math.round(keyEvery / ds)); let lastT = 0;
-  for (let i = 0; i < m; i += every) { const k = i + every >= m ? m - 1 : i; keys.push({ position: [pos[k][0], pos[k][1], z], target: [tgt[k][0], tgt[k][1], z], fov, d: keys.length ? T[k] - lastT : 0 }); lastT = T[k]; if (k === m - 1) break; }
+  for (let i = 0; i < m; i += every) { const k = i + every >= m ? m - 1 : i; if (keys.length && k < m - 1 && (T[k] - lastT < gap || T[m - 1] - T[k] < gap)) continue; keys.push({ position: [pos[k][0], pos[k][1], z], target: [tgt[k][0], tgt[k][1], z], fov, d: keys.length ? T[k] - lastT : 0 }); lastT = T[k]; if (k === m - 1) break; }
   if (keys.length < 2 || len2(keys.at(-1).position, pos[m - 1]) > 1e-6) keys.push({ position: [pos[m - 1][0], pos[m - 1][1], z], target: [tgt[m - 1][0], tgt[m - 1][1], z], fov, d: T[m - 1] - lastT });
   return { keys, length: L, duration: T[m - 1] };
 }

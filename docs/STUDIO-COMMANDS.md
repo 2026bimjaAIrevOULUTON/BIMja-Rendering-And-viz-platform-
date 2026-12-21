@@ -117,6 +117,7 @@ and the receipt carries a warning that names the models, so that an ambiguous ta
 | Command | What it does | Fields |
 |---|---|---|
 | `scene.context` | What is open: models, views, videos, timeline clips, materials in use, light, display style, section box. tree_depth adds the model tree's branches down to that depth with element counts. | `tree_depth` |
+| `scene.diagnostics` | Measured figures of the studio as it runs: geometry held in detail against the budget, parts loading or failed, draw calls, frame time, memory where the browser tells it, every video with its length in metres and seconds (and for a drawn walk what was drawn against what steadying made), timeline clips against their videos. | none |
 | `message` | Show a short note on the studio's status line. | `text` (needed) |
 | `models.open` | Open .bimja files from the Library on this PC (the projects folder and the Navisworks export folder), by file name. | `files` (needed), `replace` |
 | `models.remove` | Take one open model out of the scene. Materials, light, views and videos stay. | `model` (needed) |
@@ -137,10 +138,13 @@ and the receipt carries a warning that names the models, so that an ambiguous ta
 | `display.set` | The display style of the view and of what is rendered. | `style`, `outlines` |
 | `section.set` | Switch a section box on: a box given, or one around the elements of a select (margin in metres around them). | `box`, `select`, `margin` |
 | `section.clear` | Switch the section box off. | none |
-| `video.add` | Make a video (a camera path): a list of stops the camera travels through, or the names of saved views. A video of the same name is replaced. This is also the format of a saved camera path. | `name` (needed), `keys`, `views`, `seconds` |
-| `video.check` | Check a video before rendering: length, frames at a frame rate, fastest move, stops outside the model or below its ground, stops inside the section box. | `name` (needed), `fps` |
+| `video.add` | Make a video (a camera path): a list of stops the camera travels through, or the names of saved views. A video of the same name is replaced. This is also the format of a saved camera path. | `name` (needed), `keys`, `views`, `seconds`, `duration` |
+| `video.set` | Change a video as a whole: duration fits the same camera path into that many seconds (a film length instead of a walking speed), reverse runs it backwards, rename gives it a new name. | `name` (needed), `duration`, `reverse`, `rename` |
+| `video.copy` | Copy a video under a new name. | `name` (needed), `as` |
+| `video.check` | Check a video before rendering: length, frames at a frame rate, fastest move, stops outside the model or below its ground, stops inside the section box. | `name` (needed), `fps`, `keys` |
 | `video.remove` | Remove a video. | `name` (needed) |
-| `timeline.add` | Put a video on the timeline as a clip, with the section box and display style that are on. | `video` (needed), `name`, `in`, `fade` |
+| `timeline.add` | Put a video on the timeline as a clip, with the section box and display style that are on. | `video` (needed), `name`, `in`, `fade`, `linked` |
+| `timeline.update` | Bring clips up to date with the videos they were made from. Without clip: every clip whose video changed since. | `clip` |
 | `timeline.clear` | Take every clip off the timeline. | none |
 | `render.photo` | Render an image and save it on this PC (renders folder). | `view`, `width`, `height`, `format`, `samples`, `name` |
 | `render.video` | Render a video to an MP4 (H.264) and save it on this PC. | `video` (needed), `width`, `height`, `fps`, `quality`, `name` |
@@ -174,6 +178,7 @@ another one. Paths are also kept with the project as before.
 | `render_studio_commands` | The catalogue: format, commands with schemas, what is not there yet, the app version. Needs no running studio. |
 | `render_studio_check` | Checks a command file against the schemas. Needs no running studio. |
 | `render_studio_context` | What the person has open, as JSON to plan from (`tree_depth` adds tree branches). |
+| `render_studio_diagnostics` | Measured figures: geometry against the budget, frame time, every camera path in metres and seconds, timeline clips against their videos. |
 | `render_studio_run` | Runs a command file in the open studio page and returns the receipt. `dry_run: true` changes nothing and resolves every name and select against the open models: use it first and show the person. |
 | `render_studio_receipt` | The receipt of a run by id; while a render runs it says `running` with the actions done so far. |
 | `render_studio_cancel` | Stops the running command file (the render under way is cancelled). |
@@ -183,6 +188,71 @@ is running on this PC (`START-RENDERING-STUDIO.cmd`, `npm start` or `studio_laun
 `127.0.0.1` with its token. The file goes to the studio page that was opened last; with no page open the tool says so.
 Over HTTP the same is `POST /api/render-studio/commands/run` (`{ workflow, dry_run, wait_s }`), `/check`, `/cancel`
 and `GET /api/render-studio/commands/receipt/<id>`.
+
+## Camera paths in numbers
+
+A video is a camera path. `video.check` and `scene.diagnostics` measure it instead of leaving that to the assistant:
+
+```json
+{ "name": "Walk 1", "revision": "279-1k2j3h", "kind": "walk drawn on a plan", "stops": 279, "length_m": 1562.7, "seconds": 30,
+  "average_speed_m_per_s": 52.09, "units": "metres", "up": "z",
+  "drawn": { "points": 14, "length_m": 1540.2 }, "added_by_steadying_m": 22.5, "floor_m": 0, "eye_height_m": 1.65,
+  "timing": "film length", "asked_seconds": 30 }
+```
+
+- A walk drawn on a floor plan (Interior workspace) keeps the line the person clicked (`drawn`). The steadied line stays
+  within 0.9 m of it, so steadying cannot add a detour; `added_by_steadying_m` is the difference. The plan shows both
+  lines (drawn: dashed, steadied: solid) and the note under it gives both lengths.
+- Timing is one of two. **Walking speed**: the walk takes as long as a person would (1.1 m/s by default, slower in
+  turns), which is right for a room and far too long for a site: 1,500 m is about half an hour. **Film length**: the
+  same path in the seconds asked. In the studio: Interior, Timing, Film length; or Video, Whole length, Set length.
+  By command: `video.set { name, duration }`, or `duration` on `video.add`.
+- Every stop has its own time (`seconds` from the stop before), its own target and lens, so a path with timed stops is
+  a keyframed path. `video.set { reverse: true }` runs a path backwards, `video.copy` duplicates it.
+- `revision` changes when the path's road or timing changes. A timeline clip remembers the video and revision it was
+  made from: `scene.context` and `scene.diagnostics` list each clip with `against_video`: `same`, `changed` or `gone`.
+  A clip added with `linked: true` follows its video; otherwise it keeps the path it was added with until
+  `timeline.update` (in the studio: the ⟳ on the clip).
+
+## Diagnostics
+
+`scene.diagnostics` (tool `render_studio_diagnostics`, `GET /api/v1/diagnostics`) returns measured figures only; what
+the browser does not report is `null`:
+
+- `geometry`: triangles in the models, in detail and in the overview, parts in detail, loading and failed, the budget.
+  **The budget is where loading stops, not a hard ceiling**: new detail loads only while the total stays under the
+  budget (the nearest part always loads), and detail already loaded is kept until the total passes 1.3 times the budget,
+  so moving back and forth reloads nothing. With a 15 million budget a figure up to 19.5 million is expected.
+- `view`: parts in view and how complete the picture is, milliseconds a frame, whether the camera moves, draw calls.
+  While the camera moves the view skips ambient occlusion and refinement and is drawn smaller when a frame takes over
+  45 ms; a photo or video render always uses the chosen quality and waits for the parts in view.
+- `memory`: the page's JavaScript heap where the browser gives it. Browsers do not report GPU memory.
+- `videos`: every camera path as above. `timeline`: every clip with its start, length and its video.
+
+## The handover's routes and names
+
+The Creative Studio handover proposes routes under `/api/v1` and its own command names. Both are served by the same
+gateway as everything above (same token, same checks, same receipts):
+
+| Route | What it does |
+|---|---|
+| `GET /api/v1/health` | App, version, command format, whether a studio page is open. |
+| `GET /api/v1/capabilities` | The catalogue: commands with schemas, `capabilities`, and `other_names` (each handover name as `implemented` with the command it runs as, or `unavailable` with the reason). |
+| `GET /api/v1/state` | The scene context of the open studio page (`?tree_depth=`). |
+| `GET /api/v1/diagnostics` | The diagnostics above. |
+| `POST /api/v1/commands/validate` | A dry run: nothing changes, names and selects are resolved against the open models. |
+| `POST /api/v1/commands/execute` | Runs it and returns the receipt (`dry_run`, `wait_s` as fields beside the file). |
+| `GET /api/v1/jobs/<id>`, `GET /api/v1/receipts/<id>` | The receipt of a run, `running` while it renders. |
+| `POST /api/v1/jobs/<id>/cancel` | Stops it. |
+
+The body of validate and execute is a command file, a list of actions, one action, or the handover's envelope
+`{ "schemaVersion": "1.0", "requestId": "...", "command": "camera.path.create", "parameters": { ... } }`. A camera path
+there may give `waypoints` with `position`, `lookAt` and `timeSeconds`, and `durationSeconds`.
+
+Names that run (57): `app.health` → `scene.diagnostics`, `app.state` → `scene.context`, `app.version` → `scene.diagnostics`, `project.open` → `project.open`, `project.save` → `project.save`, `model.list` → `scene.context`, `model.load` → `models.open`, `model.unload` → `models.remove`, `model.visibility` → `visibility.set`, `model.isolate` → `visibility.set`, `geometry.stats` → `scene.diagnostics`, `geometry.performance` → `scene.diagnostics`, `geometry.inspect` → `scene.diagnostics`, `geometry.bounds` → `scene.context`, `selection.find` → `select`, `selection.set` → `select`, `selection.clear` → `select`, `selection.isolate` → `visibility.set`, `material.list` → `scene.context`, `material.assign` → `material.set`, `material.replace` → `material.set`, `material.rule.create` → `material.set`, `material.rule.update` → `material.set`, `material.rule.remove` → `material.reset`, `environment.get` → `scene.context`, `environment.set` → `light.set`, `sun.set` → `light.set`, `sky.set` → `light.set`, `lighting.set` → `light.set`, `exposure.set` → `light.set`, `camera.get` → `scene.context`, `camera.target.set` → `camera.set`, `camera.view.save` → `view.save`, `camera.view.load` → `view.go`, `camera.path.list` → `scene.context`, `camera.path.create` → `video.add`, `camera.path.import` → `video.add`, `camera.path.get` → `video.check`, `camera.path.export` → `video.check`, `camera.path.validate` → `video.check`, `camera.path.edit` → `video.set`, `camera.path.reverse` → `video.set`, `camera.path.duplicate` → `video.copy`, `camera.path.delete` → `video.remove`, `section.create` → `section.set`, `section.fit` → `section.set`, `section.update` → `section.set`, `section.disable` → `section.clear`, `timeline.get` → `scene.context`, `timeline.create` → `timeline.clear`, `timeline.export` → `render.film`, `render.image` → `render.photo`, `diagnostics.performance` → `scene.diagnostics`, `diagnostics.camera` → `scene.diagnostics`, `diagnostics.geometry` → `scene.diagnostics`, `diagnostics.errors` → `scene.diagnostics`, `diagnostics.scene` → `scene.diagnostics`.
+
+Names that are refused with their reason, because the studio does not have the feature as a command yet (34):
+`app.capabilities`, `project.list`, `project.create`, `project.export`, `project.recover`, `model.properties`, `selection.properties`, `material.get`, `material.edit`, `material.preview`, `material.rule.preview`, `weather.set`, `camera.orbit`, `camera.path.preview`, `playback.start`, `playback.pause`, `playback.resume`, `playback.seek`, `playback.stop`, `playback.speed.set`, `timeline.reorder`, `timeline.trim`, `timeline.split`, `timeline.preview`, `render.status`, `render.cancel`, `render.outputs`, `geolocation.get`, `geolocation.set`, `geolocation.preview`, `geolocation.transform`, `evidence.get`, `evidence.export`, `evidence.list`.
 
 ## The receipt
 
@@ -199,12 +269,19 @@ and `GET /api/render-studio/commands/receipt/<id>`.
 ```
 
 `status` is `done`, `failed`, `cancelled`, `invalid` (the file did not pass the checks; nothing ran) or `running`.
+In a row, `seconds` is the time the action took; where an action reports the length of a video, that is `video_seconds`.
 A video's row carries what was written: frames, frame rate, size, codec, bytes and length. A 30 second video at 30
 frames a second has 901 frames: the first frame and 900 after it.
 
 ## What is not there yet
 
 - globe and geographic placement
+- element properties
+- weather
+- playing a video in the view by command
+- trimming, splitting and reordering clips by command
+- collision avoidance beyond the walk drawn on a floor plan
+- dolly, crane and orbit moves as ready-made modes (a video.add with stops makes them)
 - annotations anchored to the model
 - imported video footage, footage tracking, motion graphics
 - audio, music and narration
