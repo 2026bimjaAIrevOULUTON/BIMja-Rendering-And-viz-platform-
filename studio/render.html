@@ -242,6 +242,12 @@
       <div class="row"><label class="grow">From (s)<input type="number" id="clipFrom" min="0" step="0.5" value="0"></label><label class="grow">To (s)<input type="number" id="clipTo" min="0" step="0.5"></label></div>
       <div class="row wrap"><button class="btn small" id="clipTrim" data-tip="Keep only the part of this clip between From and To">Trim</button><button class="btn small" id="clipSplit" data-tip="Cut this clip in two at From">Split at From</button><button class="btn small" id="clipCopy" data-tip="The same clip again, right after it">Duplicate</button></div>
       <label class="check" data-tip="On: a clip you add follows its video, so a later change to the video changes the clip. Off: the clip keeps the path it was added with, and is marked when the video changes"><input type="checkbox" id="filmLinked"> New clips follow their video</label>
+      <details id="siteIntro" class="path-edit"><summary>Site intro from the globe</summary>
+        <p class="hint">The film can open in space and come down to the model. Type where the site is; it stays on this PC (the globe is drawn from a map kept in the studio, nothing is looked up).</p>
+        <div class="row"><label class="grow">Latitude (°N)<input type="number" id="siteLat" min="-90" max="90" step="0.0001" placeholder="28.6139"></label><label class="grow">Longitude (°E)<input type="number" id="siteLon" min="-180" max="180" step="0.0001" placeholder="77.2090"></label></div>
+        <div class="row"><label class="grow">North (°)<input type="number" id="siteNorth" step="1" value="0" data-tip="The angle of north, as under Photo, Sun"></label><label class="grow">Seconds<input type="number" id="siteSecs" min="2" max="600" step="1" value="12"></label></div>
+        <button class="btn" id="siteAdd" data-tip="Adds a clip at the start of the timeline: from the whole Earth down to the view on screen">Add the intro, ending at this view</button>
+      </details>
       <button class="btn primary" id="renderFilm">Render the film (MP4)</button>
       <p class="hint" id="filmNote">Clips come from <b>Video</b> (Add this video to the timeline) and from <b>Interior</b> (walks and moves into a section). Each clip keeps its camera move, its section box and its display style.</p>
     </section>

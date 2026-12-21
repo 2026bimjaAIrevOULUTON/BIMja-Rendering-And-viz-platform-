@@ -155,6 +155,8 @@ and the receipt carries a warning that names the models, so that an ambiguous ta
 | `timeline.clear` | Take every clip off the timeline. | none |
 | `render.photo` | Render an image and save it on this PC (renders folder). | `view`, `width`, `height`, `format`, `samples`, `name` |
 | `render.video` | Render a video to an MP4 (H.264) and save it on this PC. | `video` (needed), `width`, `height`, `fps`, `quality`, `name` |
+| `site.set` | Where the site is on the Earth, for the site intro. Kept with the project on this PC; nothing is looked up or sent. | `latitude` (needed), `longitude` (needed), `north` |
+| `timeline.intro` | Put the site intro at the start of the timeline: the camera comes from the whole Earth down to a view of the model, with the Earth drawn behind it. It ends at a saved view, or at the view on screen. Needs site.set first. A second intro replaces the first. | `view`, `seconds`, `from_km`, `name` |
 | `playback.start` | Play a video, or the whole timeline, in the view (nothing is rendered). Without video and timeline: the video chosen in the Video workspace. | `video`, `timeline`, `from`, `speed`, `paused` |
 | `playback.pause` | Hold what is playing where it is. The person can look around; resume goes on from the same moment. | none |
 | `playback.resume` | Go on playing after a pause. | none |
@@ -243,6 +245,19 @@ A video is a camera path. `video.check` and `scene.diagnostics` measure it inste
   dry run, a clip edit that follows another timeline change in the same file is not checked against the timeline as it
   will be then, and its row says so.
 
+## The site intro
+
+The film can open in space and come down to the model, with the Earth drawn behind it.
+
+- `site.set { latitude, longitude, north }` says where the site is (degrees; north and east positive; `north` is the
+  same angle `light.set` uses). It is kept with the project on this PC. Nothing is looked up or sent: the globe is drawn
+  from an outline of the land kept in the studio (Natural Earth 1:110m, public domain). `scene.context` returns `site`.
+- `timeline.intro { view, seconds, from_km }` puts the intro at the start of the timeline: from `from_km` away (20,000 km:
+  the whole Earth) down to a saved `view`, or the view on screen. It is an ordinary clip (`kind: "intro"`): it plays,
+  is trimmed and split, fades into the next clip and renders with `render.film`. A second intro replaces the first.
+- What it is not: there are no map tiles, satellite pictures or terrain, so below a few hundred kilometres the ground
+  is one plain colour to the horizon. Label the film as a presentation, not a survey.
+
 ## Playing in the view
 
 Nothing is rendered: the video or the timeline plays in the 3D view, as the Play buttons do.
@@ -291,10 +306,10 @@ The body of validate and execute is a command file, a list of actions, one actio
 `{ "schemaVersion": "1.0", "requestId": "...", "command": "camera.path.create", "parameters": { ... } }`. A camera path
 there may give `waypoints` with `position`, `lookAt` and `timeSeconds`, and `durationSeconds`.
 
-Names that run (62): `app.health` → `scene.diagnostics`, `app.state` → `scene.context`, `app.version` → `scene.diagnostics`, `project.open` → `project.open`, `project.save` → `project.save`, `model.list` → `scene.context`, `model.load` → `models.open`, `model.unload` → `models.remove`, `model.visibility` → `visibility.set`, `model.isolate` → `visibility.set`, `geometry.stats` → `scene.diagnostics`, `geometry.performance` → `scene.diagnostics`, `geometry.inspect` → `scene.diagnostics`, `geometry.bounds` → `scene.context`, `selection.find` → `select`, `selection.set` → `select`, `selection.clear` → `select`, `selection.isolate` → `visibility.set`, `material.list` → `scene.context`, `material.assign` → `material.set`, `material.replace` → `material.set`, `material.rule.create` → `material.set`, `material.rule.update` → `material.set`, `material.rule.remove` → `material.reset`, `environment.get` → `scene.context`, `environment.set` → `light.set`, `sun.set` → `light.set`, `sky.set` → `light.set`, `lighting.set` → `light.set`, `exposure.set` → `light.set`, `camera.get` → `scene.context`, `camera.target.set` → `camera.set`, `camera.view.save` → `view.save`, `camera.view.load` → `view.go`, `camera.orbit` → `video.move`, `camera.path.list` → `scene.context`, `camera.path.create` → `video.add`, `camera.path.import` → `video.add`, `camera.path.get` → `video.check`, `camera.path.export` → `video.check`, `camera.path.validate` → `video.check`, `camera.path.edit` → `video.edit`, `camera.path.reverse` → `video.set`, `camera.path.duplicate` → `video.copy`, `camera.path.delete` → `video.remove`, `camera.path.preview` → `playback.start`, `playback.speed.set` → `playback.speed`, `section.create` → `section.set`, `section.fit` → `section.set`, `section.update` → `section.set`, `section.disable` → `section.clear`, `timeline.get` → `scene.context`, `timeline.create` → `timeline.clear`, `timeline.export` → `render.film`, `timeline.reorder` → `timeline.move`, `timeline.preview` → `playback.start`, `render.image` → `render.photo`, `diagnostics.performance` → `scene.diagnostics`, `diagnostics.camera` → `scene.diagnostics`, `diagnostics.geometry` → `scene.diagnostics`, `diagnostics.errors` → `scene.diagnostics`, `diagnostics.scene` → `scene.diagnostics`.
+Names that run (65): `app.health` → `scene.diagnostics`, `app.state` → `scene.context`, `app.version` → `scene.diagnostics`, `project.open` → `project.open`, `project.save` → `project.save`, `model.list` → `scene.context`, `model.load` → `models.open`, `model.unload` → `models.remove`, `model.visibility` → `visibility.set`, `model.isolate` → `visibility.set`, `geometry.stats` → `scene.diagnostics`, `geometry.performance` → `scene.diagnostics`, `geometry.inspect` → `scene.diagnostics`, `geometry.bounds` → `scene.context`, `selection.find` → `select`, `selection.set` → `select`, `selection.clear` → `select`, `selection.isolate` → `visibility.set`, `material.list` → `scene.context`, `material.assign` → `material.set`, `material.replace` → `material.set`, `material.rule.create` → `material.set`, `material.rule.update` → `material.set`, `material.rule.remove` → `material.reset`, `environment.get` → `scene.context`, `environment.set` → `light.set`, `sun.set` → `light.set`, `sky.set` → `light.set`, `lighting.set` → `light.set`, `exposure.set` → `light.set`, `camera.get` → `scene.context`, `camera.target.set` → `camera.set`, `camera.view.save` → `view.save`, `camera.view.load` → `view.go`, `camera.orbit` → `video.move`, `camera.path.list` → `scene.context`, `camera.path.create` → `video.add`, `camera.path.import` → `video.add`, `camera.path.get` → `video.check`, `camera.path.export` → `video.check`, `camera.path.validate` → `video.check`, `camera.path.edit` → `video.edit`, `camera.path.reverse` → `video.set`, `camera.path.duplicate` → `video.copy`, `camera.path.delete` → `video.remove`, `camera.path.preview` → `playback.start`, `playback.speed.set` → `playback.speed`, `section.create` → `section.set`, `section.fit` → `section.set`, `section.update` → `section.set`, `section.disable` → `section.clear`, `timeline.get` → `scene.context`, `timeline.create` → `timeline.clear`, `timeline.export` → `render.film`, `timeline.reorder` → `timeline.move`, `timeline.preview` → `playback.start`, `render.image` → `render.photo`, `geolocation.set` → `site.set`, `geolocation.get` → `scene.context`, `geolocation.preview` → `timeline.intro`, `diagnostics.performance` → `scene.diagnostics`, `diagnostics.camera` → `scene.diagnostics`, `diagnostics.geometry` → `scene.diagnostics`, `diagnostics.errors` → `scene.diagnostics`, `diagnostics.scene` → `scene.diagnostics`.
 
-Names that are refused with their reason, because the studio does not have the feature as a command yet (22):
-`app.capabilities`, `project.list`, `project.create`, `project.export`, `project.recover`, `model.properties`, `selection.properties`, `material.get`, `material.edit`, `material.preview`, `material.rule.preview`, `weather.set`, `render.status`, `render.cancel`, `render.outputs`, `geolocation.get`, `geolocation.set`, `geolocation.preview`, `geolocation.transform`, `evidence.get`, `evidence.export`, `evidence.list`.
+Names that are refused with their reason, because the studio does not have the feature as a command yet (19):
+`app.capabilities`, `project.list`, `project.create`, `project.export`, `project.recover`, `model.properties`, `selection.properties`, `material.get`, `material.edit`, `material.preview`, `material.rule.preview`, `weather.set`, `render.status`, `render.cancel`, `render.outputs`, `geolocation.transform`, `evidence.get`, `evidence.export`, `evidence.list`.
 
 ## The receipt
 
@@ -317,7 +332,8 @@ frames a second has 901 frames: the first frame and 900 after it.
 
 ## What is not there yet
 
-- globe and geographic placement
+- map tiles, satellite pictures or terrain on the globe (it is drawn from a coarse outline of the land kept in the studio)
+- a survey transform between model and map coordinates (the site is placed by latitude, longitude and north)
 - element properties
 - weather
 - collision avoidance beyond the walk drawn on a floor plan

@@ -76,6 +76,14 @@
           "role": "the camera path editor of the Video workspace: the path seen from above, the front or the side, stops chosen, dragged, typed, inserted, removed and reordered"
         },
         {
+          "path": "studio/lib/globe.js",
+          "role": "the site intro's maths: the camera's descent from space to a view, model directions as directions on the Earth"
+        },
+        {
+          "path": "studio/lib/render-globe.js",
+          "role": "the Earth drawn behind the model while a site intro clip shows (one shader, land outline from globe-land.js: Natural Earth, public domain)"
+        },
+        {
           "path": "studio/lib/material-resolve.js",
           "role": "rules and automatic materials per element"
         },

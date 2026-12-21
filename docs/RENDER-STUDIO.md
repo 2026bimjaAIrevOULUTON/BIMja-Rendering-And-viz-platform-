@@ -333,6 +333,21 @@ before; **Duplicate** puts the same clip again after it. The video the clip came
 that is updated from its video (⟳, or a clip that follows its video) takes the same seconds of the changed path. By
 command: `timeline.trim`, `timeline.split`, `timeline.copy`, `timeline.move`, `timeline.remove`.
 
+## Site intro from the globe
+
+**Timeline**, **Site intro from the globe**: type the site's latitude and longitude (and the angle of north, the same
+as under Photo, Sun), put the view on screen where the intro should arrive, and press **Add the intro, ending at this
+view**. The timeline gets a first clip that starts with the whole Earth, north up, a ring around the site, and comes
+down in one steady zoom to that view of the model; over the last stretch the camera turns to the view's side.
+
+- The Earth is drawn by the studio itself from an outline of the land (Natural Earth 1:110m, public domain) that is
+  part of the download. Nothing is fetched, and the location is not sent anywhere: it is saved with the project only.
+- It is a stylised globe: sea, land, a line every 15 degrees, a band of air. There are no map tiles, satellite pictures
+  or terrain, so near the ground the land is one plain colour to the horizon, under a sky. The model keeps its shadow.
+- The intro is a clip like any other: Play shows it in the view, it can be trimmed, split and followed by a fade, and
+  **Render the film** renders it with the rest. Adding it again replaces it (for another view or length).
+- By command: `site.set`, `timeline.intro` (docs/STUDIO-COMMANDS.md).
+
 ## What a render checks
 
 Before an image or a video frame is rendered, the studio waits until the parts the picture shows are loaded, and for a
