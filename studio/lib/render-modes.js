@@ -103,10 +103,11 @@ export class Accumulator {
 function paperMaterial() {
   const C = THREE.ShaderChunk; const head = "uniform vec3 color;\nuniform float opacity;", out = "gl_FragColor = vec4( color, opacity * ( 1.0 - getShadowMask() ) );", main = "void main() {", end = "#include <shadowmap_vertex>";
   if (!C.shadow_frag?.includes(head) || !C.shadow_frag.includes(out) || !C.shadow_vert?.includes(main) || !C.shadow_vert.includes(end)) return new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.DoubleSide, fog: false });
-  return new THREE.ShaderMaterial({ lights: true, fog: false, toneMapped: false, side: THREE.DoubleSide,
+  return new THREE.ShaderMaterial({ lights: true, fog: false, toneMapped: false, side: THREE.DoubleSide, clipping: true, // clipping: the section box cuts it like the lit materials
     uniforms: THREE.UniformsUtils.merge([THREE.UniformsLib.lights, { uLit: { value: new THREE.Color(0xffffff) }, uShade: { value: new THREE.Color(0xd3d8de) } }]),
-    vertexShader: C.shadow_vert.replace(main, `varying vec3 vPaperNormal;\n${main}`).replace(end, `${end}\n\tvPaperNormal = transformedNormal;`),
-    fragmentShader: C.shadow_frag.replace(head, "uniform vec3 uLit;\nuniform vec3 uShade;\nvarying vec3 vPaperNormal;").replace(out, `float lit = getShadowMask();
+    vertexShader: C.shadow_vert.replace(main, `#include <clipping_planes_pars_vertex>\nvarying vec3 vPaperNormal;\n${main}`).replace(end, `${end}\n\tvPaperNormal = transformedNormal;\n\t#include <clipping_planes_vertex>`),
+    fragmentShader: C.shadow_frag.replace(head, "uniform vec3 uLit;\nuniform vec3 uShade;\nvarying vec3 vPaperNormal;\n#include <clipping_planes_pars_fragment>").replace(out, `#include <clipping_planes_fragment>
+	float lit = getShadowMask();
 	#if NUM_DIR_LIGHTS > 0
 		vec3 paperNormal = normalize( vPaperNormal ); if ( ! gl_FrontFacing ) paperNormal = - paperNormal;
 		lit *= smoothstep( 0.0, 0.1, dot( paperNormal, directionalLights[ 0 ].direction ) );
@@ -128,18 +129,23 @@ export function createStyleMaterials() {
   const paper = paperMaterial(); paper.name = "paper";
   const paperGlass = new THREE.MeshBasicMaterial({ color: 0xc9dcec, transparent: true, opacity: 0.3, depthWrite: false, side: THREE.DoubleSide, fog: false }); paperGlass.name = "paper glass";
   // X-ray: every surface adds a little light, more where it turns away from the eye, so outlines glow and overlaps build up
-  const xray = new THREE.ShaderMaterial({ name: "x-ray", transparent: true, depthTest: false, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, fog: false, toneMapped: false,
+  const xray = new THREE.ShaderMaterial({ name: "x-ray", transparent: true, depthTest: false, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, fog: false, toneMapped: false, clipping: true,
     uniforms: { uColor: { value: new THREE.Vector3(0.22, 0.56, 1.0) }, uBase: { value: 0.03 }, uRim: { value: 0.34 } },
     vertexShader: /* glsl */ `varying vec3 vN; varying vec3 vV;
+      #include <clipping_planes_pars_vertex>
       void main() {
         #include <beginnormal_vertex>
         #include <defaultnormal_vertex>
         #include <begin_vertex>
         #include <project_vertex>
+        #include <clipping_planes_vertex>
         vN = transformedNormal; vV = -mvPosition.xyz;
       }`,
     fragmentShader: /* glsl */ `uniform vec3 uColor; uniform float uBase; uniform float uRim; varying vec3 vN; varying vec3 vV;
-      void main() { float f = 1.0 - abs(dot(normalize(vN), normalize(vV))); gl_FragColor = vec4(uColor * (uBase + uRim * f * f * f), 1.0); }` });
+      #include <clipping_planes_pars_fragment>
+      void main() {
+        #include <clipping_planes_fragment>
+        float f = 1.0 - abs(dot(normalize(vN), normalize(vV))); gl_FragColor = vec4(uColor * (uBase + uRim * f * f * f), 1.0); }` });
   const all = { white, whiteGlass, whiteGround, paper, paperGlass, xray };
   return {
     ...all,

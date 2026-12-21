@@ -143,7 +143,21 @@ progress { width: 100%; margin-top: 8px; accent-color: var(--sun); }
 .tl-card .x, .tl-card .tl-up { position: absolute; top: 2px; background: rgba(0, 0, 0, .6); color: #fff; border: 0; border-radius: 3px; cursor: pointer; padding: 0 5px; font-size: 12px; display: none; }
 .tl-card .x { right: 2px; } .tl-card .tl-up { right: 24px; } .tl-card:hover .x, .tl-card:hover .tl-up { display: block; }
 .tl-total { color: var(--muted); font-size: 12.5px; white-space: nowrap; }
-body[data-mode=video] #hud, body[data-mode=video] .rs-info { bottom: 124px; }
+body[data-mode=video] #hud, body[data-mode=video] .rs-info, body[data-mode=film] #hud, body[data-mode=film] .rs-info { bottom: 124px; }
+/* Interior: the six sides of the section box, the list of what is in it, and the plan the walk is drawn on */
+.sides { display: grid; grid-template-columns: 62px 1fr 52px; gap: 3px 8px; align-items: center; margin: 8px 0 4px; }
+.sides label { margin: 0; font-size: 12.5px; color: var(--muted); } .sides input[type=range] { margin: 0; } .sides output { font-size: 12px; text-align: right; font-variant-numeric: tabular-nums; }
+.sides[aria-disabled=true] { opacity: .45; pointer-events: none; }
+.plan { position: absolute; inset: 0; z-index: 3; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); background: #10151c; overflow: hidden; } /* never wider than the view, whatever the note says */
+.plan[hidden] { display: none; }
+.plan-bar { display: flex; align-items: center; gap: 8px; padding: 8px 10px; background: rgba(24, 30, 38, .96); border-bottom: 1px solid var(--line); font-size: 12.5px; }
+.plan-bar .grow { flex: 1; color: var(--muted); min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .plan-bar b, .plan-bar .btn { flex: none; white-space: nowrap; } /* one line: the plan under it does not jump while a line is drawn */
+.plan-box { position: relative; min-height: 0; } .plan-box canvas { position: absolute; inset: 0; width: 100%; height: 100%; cursor: crosshair; }
+.film .tl-card { width: 150px; } .film .tl-card small { position: absolute; right: 4px; bottom: 3px; font-size: 11px; background: rgba(0, 0, 0, .6); padding: 0 5px; border-radius: 3px; }
+.film .tl-card span { max-width: 96px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.film .tl-card .mv { position: absolute; top: 2px; left: 2px; display: none; gap: 2px; } .film .tl-card:hover .mv { display: flex; }
+.film .tl-card .mv button { background: rgba(0, 0, 0, .6); color: #fff; border: 0; border-radius: 3px; cursor: pointer; padding: 0 5px; font-size: 12px; }
+.film .tl-buttons { grid-template-columns: 1fr; width: 110px; }
 
 /* ---- results */
 .list .item.out { align-items: center; cursor: default; } .list .item.out img { width: 64px; border-radius: 3px; flex: none; }

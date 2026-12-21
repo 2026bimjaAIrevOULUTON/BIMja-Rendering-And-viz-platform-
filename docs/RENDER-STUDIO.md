@@ -11,7 +11,7 @@ node bin/bimja-render.mjs studio     # prints and opens http://127.0.0.1:7788/re
 ## The screen
 
 - **Top bar**: icon buttons (hover for the full name): New scene, Open, **Add model**, Library, Save project, Projects, Whole
-  model, and Orbit / Fly / Walk. On the right the three workspaces: **Materials**, **Photo**, **Video**.
+  model, and Orbit / Fly / Walk. On the right the five workspaces: **Materials**, **Photo**, **Video**, **Interior**, **Timeline**.
 - **Left**: Models, the Model tree, Views, Display.
 - **Right**: the controls of the workspace you are in.
 - **Over the view**: the display style (Realistic, White model, Hidden line, Illustration, X-ray) and the light.
@@ -230,6 +230,41 @@ How the MP4 is written: the browser's own H.264 encoder (WebCodecs, in Edge and 
 `studio/lib/mp4-mux.js` writes the file, so nothing else has to be installed. A browser without an H.264 encoder falls back
 to FFmpeg on this PC (the frames go to the studio server), and without FFmpeg the PNG frames are kept and the studio says
 where.
+
+## Interior (workspace)
+
+For walks inside a building: cut the model open, see what is in the cut, draw the way to walk.
+
+- **Section box**: **Fit to selection** puts a box around what is selected (a room, a floor, a branch of the model tree,
+  several parts with Ctrl-click), **Whole model** around everything; the six sliders move its sides; **Off** draws the
+  whole model again. Only what is inside the box is drawn, in every display style, and only that can be clicked. The box is
+  kept with the project.
+- **In the box** lists what the box holds, by category (or class). A click on a line selects those parts, for Materials
+  or the model tree.
+- **Walk**: set the **floor level** (or **Pick floor** and click the floor), eye height and speed, then **Draw the walk
+  on the plan**. The floor is shown from above, cut over the furniture as a plan is: walls and columns dark, furniture
+  grey. Click along the way you want to walk; rough is fine. The blue line is the walk the studio makes of it:
+  - it keeps about 45 cm clear of walls, columns and furniture, and walks around things that have free floor beside them;
+  - it goes through thin things that reach across the way (a door leaf, a glass panel), near their middle, and says so;
+  - corners are rounded, the camera looks ahead along the way, turns before a corner, and starts and stops gently.
+  A point that lies inside something thick is reported: move it. **Use this path** keeps it as a walk (also listed in
+  Video, where it can be rendered on its own). ▶ plays it in the view.
+- **Move into the section**: a clip in which the section box closes in from the whole model to the box as it is now,
+  while the camera moves to the view on screen: the step from the outside into a cut building.
+
+## Timeline (workspace)
+
+One film of several clips, in order: for example the approach to the site (a video), the move into the section, then the
+walk through a room.
+
+- Clips come from **Video** (**Add this video to the timeline**) and from **Interior** (**＋ Timeline** on a walk, **Add to
+  timeline** for a move into the section). Each clip keeps its camera move, its section box and the display style it was
+  made in.
+- The strip under the view shows the clips with their length. ◀ ▶ change the order, ✕ takes a clip off, the mark between
+  two clips switches between a **cut** and a **fade**. A click on a clip shows its start; **Play** runs the whole film in
+  the view.
+- **Render the film (MP4)**: size, frames a second, quality and the length of the fades. The film is rendered frame by
+  frame like a video and saved under Results. The timeline is kept with the project.
 
 ## Results
 

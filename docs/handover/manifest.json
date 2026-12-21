@@ -56,6 +56,14 @@
           "role": "how the styles are drawn: outlines, the white, line and x-ray materials, the picture that sharpens at rest"
         },
         {
+          "path": "studio/lib/film.js",
+          "role": "interior walks and the timeline as plain maths: section boxes, a drawn path steadied on a plan, pacing, clips and fades"
+        },
+        {
+          "path": "studio/lib/render-interior.js",
+          "role": "the Interior and Timeline workspaces: section box, what is in the box, the plan a walk is drawn on, clips, the film"
+        },
+        {
           "path": "studio/lib/material-resolve.js",
           "role": "rules and automatic materials per element"
         },
