@@ -221,17 +221,22 @@ function showClip(clip, t, { settle = false } = {}) {
 }
 // playing in the view: the clips in real time; a fade is shown as a cut at its middle (the rendered film blends the two pictures)
 let playing = null;
-function playFilm(clips = film.clips) {
-  stopFilm(); if (!clips.length) { info("The timeline is empty."); return; } quiet++; playing = { clips, layout: filmLayout(clips), start: performance.now(), was: { section: state.section, style: state.display.style, view: currentView() }, last: 0 }; $("filmPlay").textContent = "■ Stop";
+export function playFilm(clips = film.clips, { from = 0, speed = 1, paused = false } = {}) {
+  stopFilm(); if (!clips.length) { info("The timeline is empty."); return null; } quiet++; const layout = filmLayout(clips); playing = { clips, layout, pos: Math.max(0, Math.min(layout.total, Number(from) || 0)), speed: Number(speed) || 1, paused: !!paused, clock: performance.now(), was: { section: state.section, style: state.display.style, view: currentView() }, last: 0 }; $("filmPlay").textContent = "■ Stop"; showFilm(); return filmState();
 }
+/* The film's own clock (seconds into the film), so it can be paused, moved to a time and run faster or slower. */
+function showFilm() { const at = filmAt(playing.clips, playing.pos, playing.layout), on = at.b && at.b.weight >= 0.5 ? at.b : at.a; showClip(playing.clips[on.index], on.t); const now = performance.now(); if (now - playing.last > 250 || playing.paused) { playing.last = now; runtime.plan(true); }
+  if (playing.clips === film.clips) for (const d of $("filmClips").children) d.classList?.toggle("now", Number(d.dataset.i) === on.index); playing.clip = playing.clips[on.index].name; playing.dirty = true; }
+/** What plays on the timeline: { playing: "timeline", clip, at_seconds, seconds, paused, speed }, or null. */
+export const filmState = () => (playing ? { playing: "timeline", clip: playing.clip, at_seconds: Number(playing.pos.toFixed(2)), seconds: Number(playing.layout.total.toFixed(2)), paused: playing.paused, speed: playing.speed } : null);
+/** Pause or resume, move to a time, change the speed of the film that plays. Null when none plays. */
+export function setFilmPlay({ paused, seconds, speed } = {}) { if (!playing) return null; if (speed != null) playing.speed = Number(speed) || 1; if (seconds != null) playing.pos = Math.max(0, Math.min(playing.layout.total, Number(seconds) || 0)); if (paused != null) playing.paused = !!paused; playing.clock = performance.now(); showFilm(); return filmState(); }
 export function stopFilm() {
   if (!playing) return; const p = playing; playing = null; quiet--; $("filmPlay").textContent = "▶ Play"; for (const d of $("filmClips").querySelectorAll(".tl-key.now")) d.classList.remove("now");
   if (p.was.style !== state.display.style) setDisplay({ style: p.was.style }, { quiet: true }); setSection(p.was.section); runtime.plan(true);
 }
-frameHooks.push((now) => { if (!playing) return false; const t = (now - playing.start) / 1000, at = filmAt(playing.clips, t, playing.layout), on = at.b && at.b.weight >= 0.5 ? at.b : at.a;
-  showClip(playing.clips[on.index], on.t); if (now - playing.last > 250) { playing.last = now; runtime.plan(true); }
-  if (playing.clips === film.clips) for (const d of $("filmClips").children) d.classList?.toggle("now", Number(d.dataset.i) === on.index);
-  if (t >= playing.layout.total) stopFilm(); return true; });
+frameHooks.push((now) => { if (!playing) return false; if (playing.paused) { const d = playing.dirty; playing.dirty = false; return !!d; } playing.pos += ((now - playing.clock) / 1000) * playing.speed; playing.clock = now;
+  if (playing.pos >= playing.layout.total) { stopFilm(); return true; } showFilm(); return true; });
 $("filmPlay").onclick = () => { if (playing) stopFilm(); else playFilm(); };
 /**
  * Render the film as one MP4: every clip with its section box and its display style; a clip that fades in is blended over
@@ -258,4 +263,4 @@ document.addEventListener("bimja:workspace", (e) => { const m = e.detail.mode; i
 document.addEventListener("bimja:opened", () => { showSection(); if (!Number($("floorZ").value)) $("floorZ").value = modelBounds().min[2].toFixed(2); });
 document.addEventListener("bimja:closed", () => { stopFilm(); closePlan(); setSection(null); film.clips = []; listFilm(); listWalks(); });
 showSection(); listFilm();
-window.bimjaInterior = { trimClip, splitClip, copyClip, moveClip, renameSource, refreshFilm, clipState, updateClip, syncClips, clipOfWalk, setSection, capturePlan, openPlan, usePath, addClip, renderFilm, playFilm, stopFilm, film, plan: () => plan, line: () => line, steadied: () => steadied, setWorkspace };
+window.bimjaInterior = { filmState, setFilmPlay, trimClip, splitClip, copyClip, moveClip, renameSource, refreshFilm, clipState, updateClip, syncClips, clipOfWalk, setSection, capturePlan, openPlan, usePath, addClip, renderFilm, playFilm, stopFilm, film, plan: () => plan, line: () => line, steadied: () => steadied, setWorkspace };

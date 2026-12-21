@@ -357,10 +357,17 @@ $("tlFromViews").onclick = () => { const ticked = allViews().filter((v) => ticke
 $("tlOrbit").onclick = () => { const v = currentView(); const c = v.target, p = v.position; const r = Math.hypot(p[0] - c[0], p[1] - c[1]) || 30; const a0 = Math.atan2(p[1] - c[1], p[0] - c[0]); const steps = 12, total = Math.max(12, secs() * 6);
   state.walks.push({ name: "Orbit", keys: Array.from({ length: steps + 1 }, (_, i) => { const a = a0 + (i / steps) * Math.PI * 2; return { position: [c[0] + r * Math.cos(a), c[1] + r * Math.sin(a), p[2]], target: c, fov: v.fov, d: i ? total / steps : 0 }; }) }); walkSel = state.walks.length - 1; listWalks(); saveLocal(); };
 export function stopPlay() { playing = null; $("tlPlay").textContent = "▶ Play"; for (const d of $("tlKeys").querySelectorAll(".tl-key.now")) d.classList.remove("now"); }
-$("tlPlay").onclick = () => { if (playing) { stopPlay(); return; } const w = state.walks[walkSel]; if (!w || w.keys.length < 2) { info("A video needs two views or more."); return; } playing = { w, start: performance.now(), T: walkTimes(w) }; $("tlPlay").textContent = "■ Stop"; };
-frameHooks.push((now) => { if (!playing) return false; const t = (now - playing.start) / 1000; const c = cameraAt(playing.w, t); camera.position.copy(toThree(c.position)); controls.target.copy(toThree(c.target)); camera.lookAt(controls.target); camera.fov = c.fov; camera.updateProjectionMatrix();
-  let i = 0; while (i < playing.T.length - 1 && t >= playing.T[i + 1]) i++; for (const d of $("tlKeys").children) d.classList?.toggle("now", Number(d.dataset.i) === i);
-  if (t >= playing.T.at(-1)) stopPlay(); return true; });
+/* Playing has its own clock (seconds into the video), so it can be paused, moved to a time and run faster or slower. */
+function showPlay() { const t = playing.pos, c = cameraAt(playing.w, t); camera.position.copy(toThree(c.position)); controls.target.copy(toThree(c.target)); camera.lookAt(controls.target); camera.fov = c.fov; camera.updateProjectionMatrix();
+  let i = 0; while (i < playing.T.length - 1 && t >= playing.T[i + 1]) i++; for (const d of $("tlKeys").children) d.classList?.toggle("now", Number(d.dataset.i) === i); playing.dirty = true; }
+/** What is playing in the Video workspace: { playing: "video", name, at_seconds, seconds, paused, speed }, or null. */
+export const playState = () => (playing ? { playing: "video", name: playing.w.name, at_seconds: Number(playing.pos.toFixed(2)), seconds: Number(playing.T.at(-1).toFixed(2)), paused: playing.paused, speed: playing.speed } : null);
+/** Play a video in the view from `from` seconds at `speed` times its pace; `paused` holds it there. */
+export function playWalk(w, { from = 0, speed = 1, paused = false } = {}) { stopPlay(); const T = walkTimes(w); playing = { w, T, pos: Math.max(0, Math.min(T.at(-1), Number(from) || 0)), speed: Number(speed) || 1, paused: !!paused, last: performance.now() }; $("tlPlay").textContent = "■ Stop"; showPlay(); return playState(); }
+/** Pause or resume, move to a time, change the speed of the video that plays. Null when none plays. */
+export function setPlay({ paused, seconds, speed } = {}) { if (!playing) return null; if (speed != null) playing.speed = Number(speed) || 1; if (seconds != null) playing.pos = Math.max(0, Math.min(playing.T.at(-1), Number(seconds) || 0)); if (paused != null) playing.paused = !!paused; playing.last = performance.now(); showPlay(); return playState(); }
+$("tlPlay").onclick = () => { if (playing) { stopPlay(); return; } const w = state.walks[walkSel]; if (!w || w.keys.length < 2) { info("A video needs two views or more."); return; } playWalk(w); };
+frameHooks.push((now) => { if (!playing) return false; if (playing.paused) { const d = playing.dirty; playing.dirty = false; return !!d; /* a paused video leaves the camera to the person */ } playing.pos += ((now - playing.last) / 1000) * playing.speed; playing.last = now; if (playing.pos >= playing.T.at(-1)) { playing.pos = playing.T.at(-1); showPlay(); stopPlay(); return true; } showPlay(); return true; });
 
 // ---------------------------------------------------------------- rendering: images and videos, made and saved on this PC
 const base = () => agentInfo().base, auth = () => (agentInfo().token ? { Authorization: `Bearer ${agentInfo().token}` } : {});

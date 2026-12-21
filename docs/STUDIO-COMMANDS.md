@@ -155,6 +155,13 @@ and the receipt carries a warning that names the models, so that an ambiguous ta
 | `timeline.clear` | Take every clip off the timeline. | none |
 | `render.photo` | Render an image and save it on this PC (renders folder). | `view`, `width`, `height`, `format`, `samples`, `name` |
 | `render.video` | Render a video to an MP4 (H.264) and save it on this PC. | `video` (needed), `width`, `height`, `fps`, `quality`, `name` |
+| `playback.start` | Play a video, or the whole timeline, in the view (nothing is rendered). Without video and timeline: the video chosen in the Video workspace. | `video`, `timeline`, `from`, `speed`, `paused` |
+| `playback.pause` | Hold what is playing where it is. The person can look around; resume goes on from the same moment. | none |
+| `playback.resume` | Go on playing after a pause. | none |
+| `playback.seek` | Move what is playing (or paused) to a time. | `seconds` (needed) |
+| `playback.speed` | Play faster or slower. | `speed` (needed) |
+| `playback.stop` | Stop playing. A timeline that played puts the section box and the display style back. | none |
+| `playback.status` | What is playing: video or timeline, the moment it is at, its length, paused or not, the speed. | none |
 | `render.film` | Render the whole timeline to one MP4 and save it on this PC. | `width`, `height`, `fps`, `quality`, `name` |
 
 The full schemas (types, ranges, choices) are in the catalogue: the MCP tool `render_studio_commands`,
@@ -236,6 +243,19 @@ A video is a camera path. `video.check` and `scene.diagnostics` measure it inste
   dry run, a clip edit that follows another timeline change in the same file is not checked against the timeline as it
   will be then, and its row says so.
 
+## Playing in the view
+
+Nothing is rendered: the video or the timeline plays in the 3D view, as the Play buttons do.
+
+- `playback.start { video }` plays a video, `{ timeline: true }` the whole timeline; without either, the video chosen in
+  the Video workspace. `from` starts at a time, `speed` is times the normal pace (0.1 to 16), `paused: true` shows that
+  moment and holds.
+- `playback.pause`, `playback.resume`, `playback.seek { seconds }`, `playback.speed { speed }`, `playback.stop`.
+  While paused the person can look around; resume goes on from the same moment. A seek past the end is an error.
+- `playback.status` and every playback row return `playback`: `{ playing: "video" | "timeline", name or clip,
+  at_seconds, seconds, paused, speed }`, or `null` when nothing plays. A video that reaches its end stops by itself.
+- A render stops what is playing first.
+
 ## Diagnostics
 
 `scene.diagnostics` (tool `render_studio_diagnostics`, `GET /api/v1/diagnostics`) returns measured figures only; what
@@ -271,10 +291,10 @@ The body of validate and execute is a command file, a list of actions, one actio
 `{ "schemaVersion": "1.0", "requestId": "...", "command": "camera.path.create", "parameters": { ... } }`. A camera path
 there may give `waypoints` with `position`, `lookAt` and `timeSeconds`, and `durationSeconds`.
 
-Names that run (59): `app.health` → `scene.diagnostics`, `app.state` → `scene.context`, `app.version` → `scene.diagnostics`, `project.open` → `project.open`, `project.save` → `project.save`, `model.list` → `scene.context`, `model.load` → `models.open`, `model.unload` → `models.remove`, `model.visibility` → `visibility.set`, `model.isolate` → `visibility.set`, `geometry.stats` → `scene.diagnostics`, `geometry.performance` → `scene.diagnostics`, `geometry.inspect` → `scene.diagnostics`, `geometry.bounds` → `scene.context`, `selection.find` → `select`, `selection.set` → `select`, `selection.clear` → `select`, `selection.isolate` → `visibility.set`, `material.list` → `scene.context`, `material.assign` → `material.set`, `material.replace` → `material.set`, `material.rule.create` → `material.set`, `material.rule.update` → `material.set`, `material.rule.remove` → `material.reset`, `environment.get` → `scene.context`, `environment.set` → `light.set`, `sun.set` → `light.set`, `sky.set` → `light.set`, `lighting.set` → `light.set`, `exposure.set` → `light.set`, `camera.get` → `scene.context`, `camera.target.set` → `camera.set`, `camera.view.save` → `view.save`, `camera.view.load` → `view.go`, `camera.orbit` → `video.move`, `camera.path.list` → `scene.context`, `camera.path.create` → `video.add`, `camera.path.import` → `video.add`, `camera.path.get` → `video.check`, `camera.path.export` → `video.check`, `camera.path.validate` → `video.check`, `camera.path.edit` → `video.edit`, `camera.path.reverse` → `video.set`, `camera.path.duplicate` → `video.copy`, `camera.path.delete` → `video.remove`, `section.create` → `section.set`, `section.fit` → `section.set`, `section.update` → `section.set`, `section.disable` → `section.clear`, `timeline.get` → `scene.context`, `timeline.create` → `timeline.clear`, `timeline.export` → `render.film`, `timeline.reorder` → `timeline.move`, `render.image` → `render.photo`, `diagnostics.performance` → `scene.diagnostics`, `diagnostics.camera` → `scene.diagnostics`, `diagnostics.geometry` → `scene.diagnostics`, `diagnostics.errors` → `scene.diagnostics`, `diagnostics.scene` → `scene.diagnostics`.
+Names that run (62): `app.health` → `scene.diagnostics`, `app.state` → `scene.context`, `app.version` → `scene.diagnostics`, `project.open` → `project.open`, `project.save` → `project.save`, `model.list` → `scene.context`, `model.load` → `models.open`, `model.unload` → `models.remove`, `model.visibility` → `visibility.set`, `model.isolate` → `visibility.set`, `geometry.stats` → `scene.diagnostics`, `geometry.performance` → `scene.diagnostics`, `geometry.inspect` → `scene.diagnostics`, `geometry.bounds` → `scene.context`, `selection.find` → `select`, `selection.set` → `select`, `selection.clear` → `select`, `selection.isolate` → `visibility.set`, `material.list` → `scene.context`, `material.assign` → `material.set`, `material.replace` → `material.set`, `material.rule.create` → `material.set`, `material.rule.update` → `material.set`, `material.rule.remove` → `material.reset`, `environment.get` → `scene.context`, `environment.set` → `light.set`, `sun.set` → `light.set`, `sky.set` → `light.set`, `lighting.set` → `light.set`, `exposure.set` → `light.set`, `camera.get` → `scene.context`, `camera.target.set` → `camera.set`, `camera.view.save` → `view.save`, `camera.view.load` → `view.go`, `camera.orbit` → `video.move`, `camera.path.list` → `scene.context`, `camera.path.create` → `video.add`, `camera.path.import` → `video.add`, `camera.path.get` → `video.check`, `camera.path.export` → `video.check`, `camera.path.validate` → `video.check`, `camera.path.edit` → `video.edit`, `camera.path.reverse` → `video.set`, `camera.path.duplicate` → `video.copy`, `camera.path.delete` → `video.remove`, `camera.path.preview` → `playback.start`, `playback.speed.set` → `playback.speed`, `section.create` → `section.set`, `section.fit` → `section.set`, `section.update` → `section.set`, `section.disable` → `section.clear`, `timeline.get` → `scene.context`, `timeline.create` → `timeline.clear`, `timeline.export` → `render.film`, `timeline.reorder` → `timeline.move`, `timeline.preview` → `playback.start`, `render.image` → `render.photo`, `diagnostics.performance` → `scene.diagnostics`, `diagnostics.camera` → `scene.diagnostics`, `diagnostics.geometry` → `scene.diagnostics`, `diagnostics.errors` → `scene.diagnostics`, `diagnostics.scene` → `scene.diagnostics`.
 
-Names that are refused with their reason, because the studio does not have the feature as a command yet (30):
-`app.capabilities`, `project.list`, `project.create`, `project.export`, `project.recover`, `model.properties`, `selection.properties`, `material.get`, `material.edit`, `material.preview`, `material.rule.preview`, `weather.set`, `camera.path.preview`, `playback.start`, `playback.pause`, `playback.resume`, `playback.seek`, `playback.stop`, `playback.speed.set`, `timeline.preview`, `render.status`, `render.cancel`, `render.outputs`, `geolocation.get`, `geolocation.set`, `geolocation.preview`, `geolocation.transform`, `evidence.get`, `evidence.export`, `evidence.list`.
+Names that are refused with their reason, because the studio does not have the feature as a command yet (22):
+`app.capabilities`, `project.list`, `project.create`, `project.export`, `project.recover`, `model.properties`, `selection.properties`, `material.get`, `material.edit`, `material.preview`, `material.rule.preview`, `weather.set`, `render.status`, `render.cancel`, `render.outputs`, `geolocation.get`, `geolocation.set`, `geolocation.preview`, `geolocation.transform`, `evidence.get`, `evidence.export`, `evidence.list`.
 
 ## The receipt
 
@@ -300,7 +320,6 @@ frames a second has 901 frames: the first frame and 900 after it.
 - globe and geographic placement
 - element properties
 - weather
-- playing a video in the view by command
 - collision avoidance beyond the walk drawn on a floor plan
 - dragging stops in the 3D view itself (the path editor draws the path from above, the front and the side)
 - a camera that follows a moving target

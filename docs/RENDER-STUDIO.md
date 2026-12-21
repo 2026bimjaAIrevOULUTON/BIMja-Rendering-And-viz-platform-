@@ -295,7 +295,11 @@ from** switches between above, the front and the side.
   stop: at the view on screen). **Hold** keeps the camera at the stop for 2 seconds (change the copy's seconds).
   **Earlier** and **Later** change the order; the seconds between places stay. **Remove** takes the stop out and the
   move around it takes the time of both moves, so the video stays as long as it was.
-- The editor is a drawing in the panel, not objects in the 3D view, so nothing of it can appear in a photo or video.
+- **Show and drag the stops in the 3D view** (on by default) draws the same path over the view while the editor is
+  open: the line, a numbered dot for every stop, the chosen one in orange with a line to the point it looks at. Drag a
+  dot and the stop moves along the ground at its own height, under the pointer; hold **Shift** while dragging and it
+  goes straight up or down. It keeps looking the same way. Beside the dots the view orbits, zooms and selects as always.
+- Both drawings are on canvases of their own, not objects in the scene, so nothing of them can appear in a photo or video.
 - By command: `video.edit` (docs/STUDIO-COMMANDS.md).
 
 ## Ready-made camera moves
@@ -316,6 +320,10 @@ A negative amount goes the other way (orbit the other way round, dolly out, truc
 how long the move takes. The point the camera looks at is the one it orbits around in the view: zoom to an element
 first (Zoom to) and the orbit goes around it. The move is an ordinary video: play it, set its length, edit its stops,
 put it on the timeline. By command: `video.move`.
+
+Play, pause, a jump to a time and the speed of a video or of the timeline can also be driven by command
+(`playback.start`, `playback.pause`, `playback.resume`, `playback.seek`, `playback.speed`, `playback.stop`), so an
+assistant can show the person a moment of a path before anything is rendered.
 
 ## Cutting clips on the timeline
 

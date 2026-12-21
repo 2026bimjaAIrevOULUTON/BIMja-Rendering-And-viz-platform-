@@ -2,7 +2,8 @@
 // with its stops as dots. Click a stop to choose it, drag it to move it; its numbers (position, target, lens, seconds)
 // are edited under the drawing; stops are inserted, duplicated, removed and reordered. Every edit goes through
 // editKeys() (walk-path.js), the same function the video.edit command uses. MIT licence, see LICENSE.
-import { info, state, aim, currentView } from "./render-studio.js";
+import * as THREE from "three";
+import { info, state, aim, currentView, camera, frameHooks } from "./render-studio.js";
 import { currentWalk, walkEdited, stopPlay } from "./render-panels.js";
 import { walkTimes, cameraAtTime, editKeys } from "./walk-path.js";
 
@@ -57,4 +58,32 @@ const drop = () => { if (!drag) return; const d = drag; drag = null; const w = c
 $("pathMap").addEventListener("pointerup", drop); $("pathMap").addEventListener("pointercancel", drop);
 document.addEventListener("bimja:walks", () => { if (!drag) show(); }); addEventListener("resize", () => { if (!$("pathEdit").hidden) draw(); }); $("pathEdit").addEventListener("toggle", () => { if ($("pathEdit").open) show(); });
 show();
-window.bimjaPath = { choose: chooseStop, edit: editStop, selected: () => sel, draw, fit: () => { const w = currentWalk(); return w ? fit(w) : null; } };
+// The same path over the 3D view: a drawing on a canvas of its own above the view (so it is never in a photo or a video),
+// redrawn with the camera. A stop is dragged along the ground at its own height; with Shift it goes up and down.
+const over = $("pathOver"), ray = new THREE.Raycaster(); let drag3 = null;
+const overOn = () => $("pathIn3d").checked && state.workspace === "video" && !$("pathEdit").hidden && $("pathEdit").open && !document.querySelector(".rs-busy");
+/** Where a point of the model (metres, z up) is on the view, in CSS pixels, or null when it is behind the camera. */
+function onView(p) { const v = new THREE.Vector3(p[0], p[2], -p[1]).project(camera); if (!(v.z > -1 && v.z < 1)) return null; const r = over.getBoundingClientRect(); return [(v.x * 0.5 + 0.5) * r.width, (0.5 - v.y * 0.5) * r.height]; }
+function drawOver() {
+  const w = currentWalk(), on = overOn() && !!w && w.keys.length >= 2; if (over.hidden === on) over.hidden = !on; if (!on) return; const r = over.getBoundingClientRect(), dpr = Math.min(devicePixelRatio || 1, 2), W = Math.max(2, Math.round(r.width * dpr)), H = Math.max(2, Math.round(r.height * dpr)); if (over.width !== W || over.height !== H) { over.width = W; over.height = H; }
+  const g = over.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, r.width, r.height); g.lineJoin = "round"; g.lineWidth = 2.5; g.strokeStyle = "rgba(47,127,224,.95)"; g.beginPath(); let pen = false; for (const p of road(w)) { const q = p && onView(p); if (!q) { pen = false; continue; } if (pen) g.lineTo(q[0], q[1]); else g.moveTo(q[0], q[1]); pen = true; } g.stroke();
+  const many = w.keys.length > 240; w.keys.forEach((k, i) => { if (many && i !== sel && i && i < w.keys.length - 1) return; const q = onView(k.position); if (!q) return;
+    if (i === sel) { const t = onView(k.target); if (t) { g.strokeStyle = "rgba(240,160,60,.9)"; g.lineWidth = 1.5; g.beginPath(); g.moveTo(q[0], q[1]); g.lineTo(t[0], t[1]); g.stroke(); g.fillStyle = "#f0a03c"; g.beginPath(); g.arc(t[0], t[1], 3, 0, 7); g.fill(); } }
+    g.fillStyle = i === sel ? "#f0a03c" : i === 0 ? "#5fd08a" : "#ffffff"; g.strokeStyle = "rgba(16,21,28,.85)"; g.lineWidth = 1.5; g.beginPath(); g.arc(q[0], q[1], i === sel ? 7 : 5, 0, 7); g.fill(); g.stroke(); if (!many || i === sel) { g.font = "11px system-ui, sans-serif"; g.fillStyle = "#fff"; g.strokeStyle = "rgba(16,21,28,.85)"; g.lineWidth = 3; g.strokeText(String(i + 1), q[0] + 9, q[1] - 7); g.fillText(String(i + 1), q[0] + 9, q[1] - 7); } });
+}
+frameHooks.push(() => { drawOver(); return false; });
+/** The stop under a point of the view (CSS pixels from the view's corner), or -1. */
+function stopAt(x, y) { const w = currentWalk(); if (!w) return -1; let best = -1, bd = 12; w.keys.forEach((k, i) => { const q = onView(k.position); if (!q) return; const d = Math.hypot(q[0] - x, q[1] - y); if (d < bd) { bd = d; best = i; } }); return best; }
+/** Where a stop dragged to a point of the view goes: along the ground at its height, or (lift) straight up and down. Null when the pointer does not meet that plane. */
+export function dragTo(from, x, y, lift = false) {
+  const r = over.getBoundingClientRect(); ray.setFromCamera(new THREE.Vector2((x / r.width) * 2 - 1, 1 - (y / r.height) * 2), camera); const o3 = ray.ray.origin, d3 = ray.ray.direction, o = [o3.x, -o3.z, o3.y], d = [d3.x, -d3.z, d3.y];
+  if (lift) { const f3 = camera.getWorldDirection(new THREE.Vector3()), n = [f3.x, -f3.z, 0], len = Math.hypot(n[0], n[1]); if (len < 1e-3) return null; const den = (d[0] * n[0] + d[1] * n[1]) / len; if (Math.abs(den) < 1e-4) return null; const t = (((from[0] - o[0]) * n[0] + (from[1] - o[1]) * n[1]) / len) / den; if (!(t > 0 && t < 1e5)) return null; return [from[0], from[1], o[2] + d[2] * t]; }
+  if (Math.abs(d[2]) < 1e-4) return null; const t = (from[2] - o[2]) / d[2]; if (!(t > 0 && t < 1e5)) return null; return [o[0] + d[0] * t, o[1] + d[1] * t, from[2]];
+}
+const viewXY = (e) => { const r = over.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
+document.querySelector(".rs-view").addEventListener("pointerdown", (e) => { if (e.button !== 0 || !overOn() || e.target !== $("view")) return; const w = currentWalk(); if (!w || w.keys.length < 2) return; const [x, y] = viewXY(e), i = stopAt(x, y); if (i < 0) return;
+  e.stopPropagation(); e.preventDefault(); /* the view does not orbit or pick while a stop is held */ stopPlay(); sel = i; show(); drag3 = { from: w.keys[i].position.slice(), target: w.keys[i].target.slice(), moved: false }; }, true);
+addEventListener("pointermove", (e) => { if (!drag3) return; const w = currentWalk(), k = w?.keys[sel]; if (!k) return; const [x, y] = viewXY(e), p = dragTo(drag3.from, x, y, e.shiftKey); if (!p) return; k.position = p; k.target = drag3.target.map((v, i) => v + p[i] - drag3.from[i]); drag3.moved = true; delete w._curves; delete w._times; show(); });
+const drop3 = () => { if (!drag3) return; const d = drag3; drag3 = null; const w = currentWalk(), k = w?.keys[sel]; if (!k || !d.moved) return; const set = { position: k.position.map(n2), target: k.target.map(n2) }; k.position = d.from; k.target = d.target; editStop({ set }, `Stop ${sel + 1} moved to ${set.position.join(", ")}.`); };
+addEventListener("pointerup", drop3); addEventListener("pointercancel", drop3);
+window.bimjaPath = { choose: chooseStop, edit: editStop, selected: () => sel, draw, fit: () => { const w = currentWalk(); return w ? fit(w) : null; }, onView, stopAt, dragTo, overOn };
