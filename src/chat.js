@@ -10,28 +10,39 @@ import { join, resolve, dirname } from "node:path"; import { existsSync, readFil
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
 const DEFAULT_URL = "http://127.0.0.1:11434/v1"; // Ollama's OpenAI-compatible API
+// With no BIMJA_CHAT_URL, the usual local model servers on this PC are looked for, in this order: Ollama (11434), a
+// Transformers or vLLM server (`transformers serve`, 8000), LM Studio (1234), llama.cpp (8080). Only 127.0.0.1 is asked.
+const LOCAL_URLS = [DEFAULT_URL, "http://127.0.0.1:8000/v1", "http://127.0.0.1:1234/v1", "http://127.0.0.1:8080/v1"];
 const PREFERRED = [/gpt-oss/i, /qwen3/i, /qwen2\.5/i, /llama3\.[123]/i, /mistral-(small|nemo)/i, /command-r/i, /granite/i];
 const PROJECT = /^[\w][\w.-]{0,63}$/;
 const fail = (m) => { throw Object.assign(new Error(m), { code: "bad_arg" }); };
 const local = (u) => { try { return ["127.0.0.1", "localhost", "::1", "[::1]"].includes(new URL(u).hostname); } catch { return false; } };
 
 export function chatConfig(over = {}) {
-  const e = process.env; return { mode: over.mode || e.BIMJA_CHAT || "auto", url: (over.url || e.BIMJA_CHAT_URL || DEFAULT_URL).replace(/\/$/, ""), model: over.model || e.BIMJA_CHAT_MODEL || "", key: over.key ?? e.BIMJA_CHAT_KEY ?? "", timeout_s: Number(over.timeout_s || e.BIMJA_CHAT_TIMEOUT || 240) };
+  const e = process.env; return { mode: over.mode || e.BIMJA_CHAT || "auto", url: (over.url || e.BIMJA_CHAT_URL || DEFAULT_URL).replace(/\/$/, ""), urls: over.url || e.BIMJA_CHAT_URL ? null : (e.BIMJA_CHAT_LOCAL_URLS ? e.BIMJA_CHAT_LOCAL_URLS.split(",").map((u) => u.trim().replace(/\/$/, "")).filter(local) : LOCAL_URLS), model: over.model || e.BIMJA_CHAT_MODEL || "", key: over.key ?? e.BIMJA_CHAT_KEY ?? "", timeout_s: Number(over.timeout_s || e.BIMJA_CHAT_TIMEOUT || 240) };
 }
 let cache = { at: 0, key: "", value: null };
 async function detect(cfg) {
   const k = `${cfg.mode}|${cfg.url}|${cfg.model}`; if (cache.value && cache.key === k && Date.now() - cache.at < 30000) return cache.value;
   let v; if (["commands", "off", "none"].includes(cfg.mode)) v = { engine: "commands", reason: "BIMJA_CHAT=commands" };
-  else { try { const r = await fetch(`${cfg.url}/models`, { headers: cfg.key ? { Authorization: `Bearer ${cfg.key}` } : {}, signal: AbortSignal.timeout(2000) }); if (!r.ok) throw new Error(`HTTP ${r.status}`);
-      const models = ((await r.json()).data || []).map((m) => m.id).filter((id) => !/embed/i.test(id)); const model = cfg.model || PREFERRED.map((re) => models.find((m) => re.test(m))).find(Boolean) || models[0];
-      v = model ? { engine: "llm", model, models: models.slice(0, 20) } : { engine: "commands", reason: `no model at ${cfg.url} (ollama pull gpt-oss:20b)` }; }
-    catch (e) { v = { engine: "commands", reason: `no model server at ${cfg.url} (${e.name === "TimeoutError" ? "timeout" : e.message})` }; } }
+  else { const ask = async (url) => { try { const r = await fetch(`${url}/models`, { headers: cfg.key ? { Authorization: `Bearer ${cfg.key}` } : {}, signal: AbortSignal.timeout(2000) }); if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        const models = ((await r.json()).data || []).map((m) => m.id).filter((id) => typeof id === "string" && !/embed/i.test(id)); const model = cfg.model || PREFERRED.map((re) => models.find((m) => re.test(m))).find(Boolean) || models[0];
+        return model ? { engine: "llm", model, models: models.slice(0, 20), url } : { engine: "commands", reason: `no model at ${url} (ollama pull gpt-oss:20b)` }; }
+      catch (e) { return { engine: "commands", reason: `no model server at ${url} (${e.name === "TimeoutError" ? "timeout" : e.message})` }; } };
+    const all = await Promise.all((cfg.urls || [cfg.url]).map(ask)); v = all.find((x) => x.engine === "llm") || (all.length > 1 ? { engine: "commands", reason: `no model server on this PC (looked on ports ${cfg.urls.map((u) => new URL(u).port).join(", ")})` } : all[0]); }
   cache = { at: Date.now(), key: k, value: v }; return v;
+}
+/** For the rendering studio's chat (studio-chat.js): the model found, and one question to it answered as text. */
+export async function findModel(over) { const cfg = chatConfig(over); const d = await detect(cfg); return { cfg: { ...cfg, url: d.url || cfg.url }, found: d, local: local(d.url || cfg.url) }; }
+export function forgetModel() { cache.value = null; }
+export async function askModel(cfg, model, messages, { max_tokens = 1200 } = {}) {
+  const r = await fetch(`${cfg.url}/chat/completions`, { method: "POST", headers: { "Content-Type": "application/json", ...(cfg.key ? { Authorization: `Bearer ${cfg.key}` } : {}) }, signal: AbortSignal.timeout(cfg.timeout_s * 1000), body: JSON.stringify({ model, messages, temperature: 0.2, max_tokens, stream: false }) });
+  if (!r.ok) throw new Error(`HTTP ${r.status} ${(await r.text()).slice(0, 200)}`); const msg = (await r.json()).choices?.[0]?.message; if (!msg) throw new Error("empty answer"); return String(msg.content || "");
 }
 /** Which engine the chat uses and what it costs. */
 export async function chatStatus(over) { const cfg = chatConfig(over); const d = await detect(cfg);
-  return { ...d, url: d.engine === "llm" ? cfg.url : undefined, cost: d.engine === "llm" ? (local(cfg.url) ? "free: the model runs on this PC" : `billed by ${new URL(cfg.url).hostname} for the tokens used, with your BIMJA_CHAT_KEY`) : "free: built-in commands, no model",
-    enable_model: d.engine === "llm" ? undefined : "For free-form chat, install Ollama (ollama.com), run `ollama pull gpt-oss:20b` (16 GB+ RAM; `ollama pull qwen3:8b` for smaller PCs) and reload. Any OpenAI-compatible server works: set BIMJA_CHAT_URL, BIMJA_CHAT_MODEL and BIMJA_CHAT_KEY before `npm start`." }; }
+  return { ...d, url: d.engine === "llm" ? d.url : undefined, cost: d.engine === "llm" ? (local(d.url) ? "free: the model runs on this PC" : `billed by ${new URL(d.url).hostname} for the tokens used, with your BIMJA_CHAT_KEY`) : "free: built-in commands, no model",
+    enable_model: d.engine === "llm" ? undefined : "For free-form chat, install Ollama (ollama.com), run `ollama pull gpt-oss:20b` (16 GB+ RAM; `ollama pull qwen3:8b` for smaller PCs) and reload. A model server already on this PC is found by itself when it listens on 127.0.0.1 port 11434 (Ollama), 8000 (`transformers serve`, vLLM), 1234 (LM Studio) or 8080 (llama.cpp). Any other OpenAI-compatible server: set BIMJA_CHAT_URL, BIMJA_CHAT_MODEL and BIMJA_CHAT_KEY before starting the app." }; }
 
 // ---------------------------------------------------------------- tools the chat may use
 const CHAT_EXCLUDE = new Set(["render_cloud_start", "render_cloud_status", "render_wait", "navisworks_render_wait", "studio_launch", "studio_status"]); // no cloud runs, nothing that blocks for minutes
@@ -79,7 +90,7 @@ export async function chatTurn(body, app) {
   if (body.project != null && !PROJECT.test(String(body.project))) fail("project: a project id");
   const ctx = { project: body.project || null, actions: [], navisworks: !!body.navisworks }; const steps = [];
   const cfg = chatConfig(app.chat); const d = await detect(cfg);
-  if (d.engine === "llm") { try { return await llmTurn(msgs, app, ctx, steps, cfg, d.model); } catch (e) { cache.value = null; const r = await commandTurn(last.content, app, ctx, steps); return { ...r, reply: `${r.reply}\n\n(The model at ${cfg.url} did not answer: ${e.message}. I used the built-in commands.)` }; } }
+  if (d.engine === "llm") { cfg.url = d.url; try { return await llmTurn(msgs, app, ctx, steps, cfg, d.model); } catch (e) { cache.value = null; const r = await commandTurn(last.content, app, ctx, steps); return { ...r, reply: `${r.reply}\n\n(The model at ${cfg.url} did not answer: ${e.message}. I used the built-in commands.)` }; } }
   return commandTurn(last.content, app, ctx, steps);
 }
 

@@ -316,6 +316,7 @@ Unless noted below, the BIMja-owned source code and accompanying documentation i
 - The separate Blender worker in `blender/` remains GPL-3.0-or-later; see [blender/COPYING](blender/COPYING). Blender itself is a separate GPL program. Final renders are made with [Blender](https://www.blender.org/) and its Cycles engine.
 - The Navisworks add-in builds against Autodesk's Navisworks API DLLs from your own Navisworks install. They are not part of this repository, and their use follows Autodesk's terms.
 - The studio's globe uses the land outline of [Natural Earth](https://www.naturalearthdata.com/) (1:110m, public domain), kept in `studio/lib/globe-land.js`.
+- The studio's site surroundings and streets map come from [OpenStreetMap](https://www.openstreetmap.org/copyright) (© OpenStreetMap contributors, ODbL), fetched only when the person asks; the credit is drawn into renders.
 - Third-party components and assets keep their own terms. The MIT grant does not include BIMja names, logos or trademarks, or bundled media and model assets unless they are explicitly marked as reusable.
 - This applies only to this BIMja Render repository, not to the separate BIMja Platform.
 

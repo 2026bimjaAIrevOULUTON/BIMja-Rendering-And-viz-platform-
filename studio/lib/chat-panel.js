@@ -25,46 +25,49 @@ const agentFromPage = () => { const t = new URLSearchParams(location.hash.slice(
 /**
  * mountChat({ agent?, project: () => id of the open project or null, onShow: (cmd) => apply {project, viewpoint, path, sun_hour, mode, reload, message} })
  * Returns { panel, send(text) }.
+ * For another page with its own chat route (the rendering studio, render-chat.js): paths { chat, status }, body(messages) -> what
+ * to post, onReply(answer, bubble) to add to the answer's bubble, toggle (a button of the page instead of the floating one),
+ * events: false (no live commands), key (where the conversation is kept), title, placeholder, hint, style (the panel's place).
  */
-export function mountChat({ agent: given, project = () => null, onShow = () => {} } = {}) {
+export function mountChat({ agent: given, project = () => null, onShow = () => {}, paths = { chat: "/chat", status: "/chat/status" }, body = null, onReply = null, toggle: button = null, events = true, key = KEY, title = "BIMja chat", placeholder = "e.g. open the pavilion, go to Hero, make walls glass, render", hint = "Ask in your own words, or say \"help\" for the commands.", style: place = "" } = {}) {
   let agent = given || agentFromPage(); const connected = () => (agent ||= agentFromPage()); // a connection made later (Engines dialog) is picked up
   const style = document.createElement("style"); style.textContent = CSS; document.head.append(style);
-  const toggle = Object.assign(document.createElement("button"), { className: "bj-chat-toggle", textContent: "Chat", title: "Tell BIMja Render what to do" }); toggle.setAttribute("aria-expanded", "false");
+  const toggle = button || Object.assign(document.createElement("button"), { className: "bj-chat-toggle", textContent: "Chat", title: "Tell BIMja Render what to do" }); toggle.setAttribute("aria-expanded", "false"); const label = (t) => { if (!button) toggle.textContent = t; else toggle.classList.toggle("has-news", t !== "Chat"); };
   const panel = document.createElement("section"); panel.className = "bj-chat"; panel.hidden = true; panel.setAttribute("aria-label", "Chat with BIMja Render");
-  panel.innerHTML = `<header><strong>BIMja chat</strong><button type="button" data-act="clear" title="Clear the conversation">⟲</button><button type="button" data-act="close" aria-label="Close">×</button></header>
+  if (place) panel.style.cssText = place; panel.innerHTML = `<header><strong>${title}</strong><button type="button" data-act="clear" title="Clear the conversation">⟲</button><button type="button" data-act="close" aria-label="Close">×</button></header>
     <div class="bj-engine">Connecting...</div><ol aria-live="polite"></ol>
-    <form><textarea placeholder="e.g. open the pavilion, go to Hero, make walls glass, render" aria-label="Message"></textarea><button type="submit">Send</button></form>`;
-  document.body.append(toggle, panel);
+    <form><textarea placeholder="${placeholder}" aria-label="Message"></textarea><button type="submit">Send</button></form>`;
+  document.body.append(...(button ? [panel] : [toggle, panel]));
   for (const t of ["keydown", "keyup"]) panel.addEventListener(t, (e) => e.stopPropagation()); // typing here never moves the viewer's camera (W A S D, Q E, H)
   const list = panel.querySelector("ol"), box = panel.querySelector("textarea"), sendBtn = panel.querySelector("form button"), engine = panel.querySelector(".bj-engine");
-  let history = []; try { history = JSON.parse(sessionStorage.getItem(KEY)) || []; } catch {}
-  const save = () => { try { sessionStorage.setItem(KEY, JSON.stringify(history.slice(-40))); } catch {} };
+  let history = []; try { history = JSON.parse(sessionStorage.getItem(key)) || []; } catch {}
+  const save = () => { try { sessionStorage.setItem(key, JSON.stringify(history.slice(-40))); } catch {} };
   const add = (role, text, steps) => { const li = document.createElement("li"); li.className = role; li.textContent = text;
     if (steps?.length) { const d = document.createElement("div"); d.className = "bj-steps"; for (const s of steps) { const p = document.createElement("div"); p.textContent = `${s.ok ? "✓" : "✗"} ${s.tool.replace(/_/g, " ")}${s.summary ? `: ${s.summary}` : ""}`; if (!s.ok) p.className = "bad"; d.append(p); } li.append(d); }
     list.append(li); list.scrollTop = list.scrollHeight; return li; };
-  const draw = () => { list.textContent = ""; for (const m of history) add(m.role, m.content, m.steps); if (!history.length) add("note", "Ask in your own words, or say \"help\" for the commands."); };
+  const draw = () => { list.textContent = ""; for (const m of history) add(m.role, m.content, m.steps); if (!history.length) add("note", hint); };
   const api = async (path, body) => { const r = await fetch(`${agent.base}/api${path}`, { method: body ? "POST" : "GET", headers: { Authorization: `Bearer ${agent.token}`, ...(body ? { "Content-Type": "application/json" } : {}) }, body: body ? JSON.stringify(body) : undefined });
     const j = await r.json().catch(() => ({ error: `HTTP ${r.status}` })); if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`); return j; };
-  const open = (on) => { panel.hidden = !on; toggle.setAttribute("aria-expanded", String(on)); if (on) { toggle.textContent = "Chat"; draw(); box.focus(); status(); } };
+  const open = (on) => { panel.hidden = !on; toggle.setAttribute("aria-expanded", String(on)); if (on) { label("Chat"); draw(); box.focus(); status(); } };
   toggle.onclick = () => open(panel.hidden); panel.querySelector("[data-act=close]").onclick = () => open(false);
   panel.querySelector("[data-act=clear]").onclick = () => { history = []; save(); draw(); };
 
   async function status() { if (connected()) live(); if (!agent) { engine.textContent = "Chat runs with the app on your PC: run npm start in the repository and open the link it prints."; sendBtn.disabled = true; return; } sendBtn.disabled = false;
-    try { const s = await api("/chat/status"); engine.textContent = s.engine === "llm" ? `Model: ${s.model} · ${s.cost}` : `Built-in commands · ${s.cost}${s.enable_model ? " · Install Ollama for free-form chat" : ""}`; engine.title = s.enable_model || s.url || ""; }
+    try { const s = await api(paths.status); engine.textContent = s.engine === "llm" ? `Model: ${s.model} · ${s.cost}` : `Built-in commands · ${s.cost}${s.enable_model ? " · Install Ollama for free-form chat" : ""}`; engine.title = s.enable_model || s.url || ""; }
     catch (e) { engine.textContent = `Not connected to the app on this PC (${e.message}).`; } }
   async function send(text) { text = text.trim(); if (!text || !connected()) return; history.push({ role: "user", content: text }); save(); add("user", text); box.value = ""; sendBtn.disabled = true;
     const wait = add("note", "Working...");
-    try { const r = await api("/chat", { messages: history.map(({ role, content }) => ({ role, content })), project: project() || undefined }); wait.remove();
-      history.push({ role: "assistant", content: r.reply, steps: r.steps }); save(); add("assistant", r.reply, r.steps); }
+    try { const messages = history.map(({ role, content }) => ({ role, content })); const r = await api(paths.chat, body ? await body(messages) : { messages, project: project() || undefined }); wait.remove();
+      const turn = { role: "assistant", content: r.reply, steps: r.steps }; history.push(turn); save(); const li = add("assistant", r.reply, r.steps); if (r.note) add("note", r.note); if (onReply) { const more = await onReply(r, li); if (more) { turn.content = `${r.reply}\n${more}`; save(); } list.scrollTop = list.scrollHeight; } }
     catch (e) { wait.remove(); add("note", `Could not reach the app: ${e.message}`); history.pop(); save(); }
     finally { sendBtn.disabled = false; box.focus(); } }
   panel.querySelector("form").onsubmit = (e) => { e.preventDefault(); send(box.value); };
   box.onkeydown = (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(box.value); } };
 
   // live commands from the chat (this tab or another), MCP tools and the plugin
-  let es = null; function live() { if (es || !agent || typeof EventSource === "undefined") return; es = new EventSource(`${agent.base}/api/events?token=${encodeURIComponent(agent.token)}`);
+  let es = null; function live() { if (!events || es || !agent || typeof EventSource === "undefined") return; es = new EventSource(`${agent.base}/api/events?token=${encodeURIComponent(agent.token)}`);
     es.onmessage = async (ev) => { let c; try { c = JSON.parse(ev.data); } catch { return; } if (c.type !== "show") return;
-      if (c.message) { if (!panel.hidden) add("note", c.message); else { toggle.textContent = "Chat •"; } }
+      if (c.message) { if (!panel.hidden) add("note", c.message); else { label("Chat •"); } }
       try { await onShow(c); } catch (e) { add("note", `Could not show that: ${e.message}`); } }; }
   live();
   return { panel, send, open };

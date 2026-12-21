@@ -38,7 +38,11 @@ their clone of the repository and lets you steer it while they watch.
    `timeline.remove` cut and order clips. `playback.start` (then pause, seek, speed, stop) plays a video or the
    timeline in the view without rendering: use it to show the person a path before a long render. For a film that
    opens on the globe, ask the person for the site's latitude and longitude (never guess them), then `site.set` and
-   `timeline.intro`; the globe is a stylised one drawn in the studio, with no map pictures. Say an action was done only when its receipt
+   `timeline.intro`; the globe is a stylised one drawn in the studio, with no map pictures. When the person gives survey
+   data or the model is in shared coordinates, place the site with `site.align` (survey points known in the model and
+   on the map, or `model_crs`; never guess a UTM zone) and pass on its fit and warnings. `site.context` brings in the
+   surroundings from OpenStreetMap and a map on the ground: it sends the area around the site to the map service, so
+   show its dry run and get the person's yes first. Say an action was done only when its receipt
    row says `ok`. Details: docs/STUDIO-COMMANDS.md.
 
 The app also has its own chat box (bottom right) that does the same from the browser, with a free local model through

@@ -155,7 +155,9 @@ and the receipt carries a warning that names the models, so that an ambiguous ta
 | `timeline.clear` | Take every clip off the timeline. | none |
 | `render.photo` | Render an image and save it on this PC (renders folder). | `view`, `width`, `height`, `format`, `samples`, `name` |
 | `render.video` | Render a video to an MP4 (H.264) and save it on this PC. | `video` (needed), `width`, `height`, `fps`, `quality`, `name` |
-| `site.set` | Where the site is on the Earth, for the site intro. Kept with the project on this PC; nothing is looked up or sent. | `latitude` (needed), `longitude` (needed), `north` |
+| `site.set` | Where the site is on the Earth, for the site intro. Kept with the project on this PC; nothing is looked up or sent. | `latitude` (needed), `longitude` (needed), `north`, `at` |
+| `site.align` | Work out where the model sits on the Earth from coordinates, and set the site from it. Either survey points known in the model and on the map (two or more also give north; what is left over at each point is reported, so a wrong point or wrong units show), or model_crs when the model itself is drawn in map coordinates (shared coordinates in UTM). Built in: UTM on WGS 84 (EPSG:326xx, 327xx, or "UTM 43N"), EPSG:4326, EPSG:3857; for any other system give the points' latitude and longitude. Nothing is looked up or sent. The model is never moved or scaled. | `points`, `crs`, `model_crs`, `offset`, `north` |
+| `site.context` | The site's surroundings and the map on the ground. surroundings: buildings, roads, water and green from OpenStreetMap as plain massing around the model (kept on this PC after the first request). map: a streets map (OpenStreetMap) or satellite pictures (the tile address the person typed in the studio; it is never given in a command file). Needs the site (site.set or site.align). Running it asks the map service for the area around the site, which tells that service where the site is: say so to the person before running it. Credits are shown in the view and in rendered pictures and films. | `surroundings`, `radius_m`, `map`, `refresh` |
 | `timeline.intro` | Put the site intro at the start of the timeline: the camera comes from the whole Earth down to a view of the model, with the Earth drawn behind it. It ends at a saved view, or at the view on screen. Needs site.set first. A second intro replaces the first. | `view`, `seconds`, `from_km`, `name` |
 | `playback.start` | Play a video, or the whole timeline, in the view (nothing is rendered). Without video and timeline: the video chosen in the Video workspace. | `video`, `timeline`, `from`, `speed`, `paused` |
 | `playback.pause` | Hold what is playing where it is. The person can look around; resume goes on from the same moment. | none |
@@ -250,13 +252,65 @@ A video is a camera path. `video.check` and `scene.diagnostics` measure it inste
 The film can open in space and come down to the model, with the Earth drawn behind it.
 
 - `site.set { latitude, longitude, north }` says where the site is (degrees; north and east positive; `north` is the
-  same angle `light.set` uses). It is kept with the project on this PC. Nothing is looked up or sent: the globe is drawn
-  from an outline of the land kept in the studio (Natural Earth 1:110m, public domain). `scene.context` returns `site`.
+  same angle `light.set` uses; `at: [x, y]` is the model point that sits there, by default the middle of the model).
+  It is kept with the project on this PC. Nothing is looked up or sent: the globe is drawn from an outline of the land
+  kept in the studio (Natural Earth 1:110m, public domain). `scene.context` returns `site`.
 - `timeline.intro { view, seconds, from_km }` puts the intro at the start of the timeline: from `from_km` away (20,000 km:
   the whole Earth) down to a saved `view`, or the view on screen. It is an ordinary clip (`kind: "intro"`): it plays,
   is trimmed and split, fades into the next clip and renders with `render.film`. A second intro replaces the first.
-- What it is not: there are no map tiles, satellite pictures or terrain, so below a few hundred kilometres the ground
-  is one plain colour to the horizon. Label the film as a presentation, not a survey.
+- What it is not: the globe itself has no satellite pictures or terrain. Near the site the map and the surroundings
+  of `site.context` show (next section); without them the ground is one plain colour to the horizon. Label the film
+  as a presentation, not a survey.
+
+## Placing the site from coordinates
+
+`site.align` works out the site's latitude, longitude and north angle from coordinates, so nobody has to read them
+off a map. It only does arithmetic: nothing is looked up or sent, and the model is never moved or scaled.
+
+- **Survey points.** `{ "do": "site.align", "crs": "EPSG:32643", "points": [{ "name": "Gate", "model": [12.4, 3.1],
+  "easting": 712012.4, "northing": 3165003.1 }, ...] }`: the same points in the model (metres) and on the map. One
+  point places the site (give `north`, or it is taken as 0). Two or more also give north: the turn and shift that fit
+  the model onto the points best (least squares). A point can carry `latitude` and `longitude` instead of an easting
+  and northing, which works for any coordinate system.
+- **Shared coordinates.** `{ "do": "site.align", "model_crs": "UTM 43N" }` when the model's own x and y are eastings
+  and northings; `offset: [dx, dy]` when the export moved the model. North comes out as the grid's angle to true
+  north at the site. `scene.context` carries a `site_hint` when a model's coordinates look like UTM.
+- **Coordinate systems** built in: UTM on WGS 84 (`EPSG:32601` to `32660`, `32701` to `32760`, or written as
+  `UTM 43N`, `WGS 84 / UTM zone 43N`), `EPSG:4326` and `EPSG:3857`. Any other system is refused by name with the way
+  out: give the points' latitude and longitude. Do not guess a zone: it is in the survey's or the file's header.
+- **The receipt** has `fit`: every point's `residual_m` (how far it lies from where the others put it), `rms_m`,
+  `max_m` and `scale` (what the points say one model metre is on the ground). Warnings name the point that is
+  furthest off, a scale that looks like feet or millimetres, and points too close together to give north. Pass them
+  on to the person; a dry run reports the same without setting the site.
+- An assistant reading a survey file (CSV, LandXML, a drawing's control points) picks out points that can be found in
+  the model too (grid intersections, building corners, a benchmark), reads their model coordinates from
+  `scene.context` or from the person, and sends them here. The result is a placement for presentation pictures, not
+  a survey: say so.
+
+## Surroundings and the map on the ground
+
+`site.context` brings the site's surroundings into the scene, once the site is placed.
+
+- `{ "do": "site.context", "surroundings": true, "radius_m": 500 }` asks OpenStreetMap (its Overpass service) for
+  the buildings, roads, water and green within the radius of the model and draws them as plain massing: buildings at
+  their mapped height or number of levels (8 m when neither is mapped), roads at the width of their class or lanes.
+  A building on the model's own footprint is left out. The answer is kept on this PC, so the same area is asked for
+  once and a saved project opens without the internet (`refresh: true` asks again).
+- `map: "streets"` lays OpenStreetMap's streets map on the ground; `map: "imagery"` lays satellite pictures from
+  the tile address the person typed in the studio (Timeline, Site), with their own key from an imagery provider. The
+  address is kept in that browser only: it is never in a command file, a receipt or the project file. `map: "none"`
+  takes the map off; `surroundings: false` takes the massing out.
+- **What leaves the PC:** the area's limits (four numbers) go to OpenStreetMap's service, and the map tiles are
+  fetched from the map service by the browser. That tells those services where the site is. So this command is the
+  one place where the location is sent, and only when it runs: show the person the dry run first (its warning says
+  what is sent). Nothing else of the model or the project goes anywhere.
+- **Credits and terms:** OpenStreetMap data is open data (ODbL): the credit "© OpenStreetMap contributors" is
+  shown in the view and drawn into every rendered picture and film while the surroundings or the streets map are
+  on. For satellite pictures the credit line is the one the person typed for their provider, whose terms decide what
+  may be rendered and published. Google Earth and Google Maps pictures are not supported: Google's terms do not allow
+  saving them, tracing them or films beyond short promotional clips.
+- Everything lies flat at the model's ground level (no terrain). Mapped heights are rough; it is a backdrop for
+  presentation pictures, not a survey. Moving the site takes the surroundings out (they belong to the old place).
 
 ## Playing in the view
 
@@ -306,10 +360,10 @@ The body of validate and execute is a command file, a list of actions, one actio
 `{ "schemaVersion": "1.0", "requestId": "...", "command": "camera.path.create", "parameters": { ... } }`. A camera path
 there may give `waypoints` with `position`, `lookAt` and `timeSeconds`, and `durationSeconds`.
 
-Names that run (65): `app.health` → `scene.diagnostics`, `app.state` → `scene.context`, `app.version` → `scene.diagnostics`, `project.open` → `project.open`, `project.save` → `project.save`, `model.list` → `scene.context`, `model.load` → `models.open`, `model.unload` → `models.remove`, `model.visibility` → `visibility.set`, `model.isolate` → `visibility.set`, `geometry.stats` → `scene.diagnostics`, `geometry.performance` → `scene.diagnostics`, `geometry.inspect` → `scene.diagnostics`, `geometry.bounds` → `scene.context`, `selection.find` → `select`, `selection.set` → `select`, `selection.clear` → `select`, `selection.isolate` → `visibility.set`, `material.list` → `scene.context`, `material.assign` → `material.set`, `material.replace` → `material.set`, `material.rule.create` → `material.set`, `material.rule.update` → `material.set`, `material.rule.remove` → `material.reset`, `environment.get` → `scene.context`, `environment.set` → `light.set`, `sun.set` → `light.set`, `sky.set` → `light.set`, `lighting.set` → `light.set`, `exposure.set` → `light.set`, `camera.get` → `scene.context`, `camera.target.set` → `camera.set`, `camera.view.save` → `view.save`, `camera.view.load` → `view.go`, `camera.orbit` → `video.move`, `camera.path.list` → `scene.context`, `camera.path.create` → `video.add`, `camera.path.import` → `video.add`, `camera.path.get` → `video.check`, `camera.path.export` → `video.check`, `camera.path.validate` → `video.check`, `camera.path.edit` → `video.edit`, `camera.path.reverse` → `video.set`, `camera.path.duplicate` → `video.copy`, `camera.path.delete` → `video.remove`, `camera.path.preview` → `playback.start`, `playback.speed.set` → `playback.speed`, `section.create` → `section.set`, `section.fit` → `section.set`, `section.update` → `section.set`, `section.disable` → `section.clear`, `timeline.get` → `scene.context`, `timeline.create` → `timeline.clear`, `timeline.export` → `render.film`, `timeline.reorder` → `timeline.move`, `timeline.preview` → `playback.start`, `render.image` → `render.photo`, `geolocation.set` → `site.set`, `geolocation.get` → `scene.context`, `geolocation.preview` → `timeline.intro`, `diagnostics.performance` → `scene.diagnostics`, `diagnostics.camera` → `scene.diagnostics`, `diagnostics.geometry` → `scene.diagnostics`, `diagnostics.errors` → `scene.diagnostics`, `diagnostics.scene` → `scene.diagnostics`.
+Names that run (66): `app.health` → `scene.diagnostics`, `app.state` → `scene.context`, `app.version` → `scene.diagnostics`, `project.open` → `project.open`, `project.save` → `project.save`, `model.list` → `scene.context`, `model.load` → `models.open`, `model.unload` → `models.remove`, `model.visibility` → `visibility.set`, `model.isolate` → `visibility.set`, `geometry.stats` → `scene.diagnostics`, `geometry.performance` → `scene.diagnostics`, `geometry.inspect` → `scene.diagnostics`, `geometry.bounds` → `scene.context`, `selection.find` → `select`, `selection.set` → `select`, `selection.clear` → `select`, `selection.isolate` → `visibility.set`, `material.list` → `scene.context`, `material.assign` → `material.set`, `material.replace` → `material.set`, `material.rule.create` → `material.set`, `material.rule.update` → `material.set`, `material.rule.remove` → `material.reset`, `environment.get` → `scene.context`, `environment.set` → `light.set`, `sun.set` → `light.set`, `sky.set` → `light.set`, `lighting.set` → `light.set`, `exposure.set` → `light.set`, `camera.get` → `scene.context`, `camera.target.set` → `camera.set`, `camera.view.save` → `view.save`, `camera.view.load` → `view.go`, `camera.orbit` → `video.move`, `camera.path.list` → `scene.context`, `camera.path.create` → `video.add`, `camera.path.import` → `video.add`, `camera.path.get` → `video.check`, `camera.path.export` → `video.check`, `camera.path.validate` → `video.check`, `camera.path.edit` → `video.edit`, `camera.path.reverse` → `video.set`, `camera.path.duplicate` → `video.copy`, `camera.path.delete` → `video.remove`, `camera.path.preview` → `playback.start`, `playback.speed.set` → `playback.speed`, `section.create` → `section.set`, `section.fit` → `section.set`, `section.update` → `section.set`, `section.disable` → `section.clear`, `timeline.get` → `scene.context`, `timeline.create` → `timeline.clear`, `timeline.export` → `render.film`, `timeline.reorder` → `timeline.move`, `timeline.preview` → `playback.start`, `render.image` → `render.photo`, `geolocation.set` → `site.set`, `geolocation.get` → `scene.context`, `geolocation.preview` → `timeline.intro`, `geolocation.transform` → `site.align`, `diagnostics.performance` → `scene.diagnostics`, `diagnostics.camera` → `scene.diagnostics`, `diagnostics.geometry` → `scene.diagnostics`, `diagnostics.errors` → `scene.diagnostics`, `diagnostics.scene` → `scene.diagnostics`.
 
-Names that are refused with their reason, because the studio does not have the feature as a command yet (19):
-`app.capabilities`, `project.list`, `project.create`, `project.export`, `project.recover`, `model.properties`, `selection.properties`, `material.get`, `material.edit`, `material.preview`, `material.rule.preview`, `weather.set`, `render.status`, `render.cancel`, `render.outputs`, `geolocation.transform`, `evidence.get`, `evidence.export`, `evidence.list`.
+Names that are refused with their reason, because the studio does not have the feature as a command yet (18):
+`app.capabilities`, `project.list`, `project.create`, `project.export`, `project.recover`, `model.properties`, `selection.properties`, `material.get`, `material.edit`, `material.preview`, `material.rule.preview`, `weather.set`, `render.status`, `render.cancel`, `render.outputs`, `evidence.get`, `evidence.export`, `evidence.list`.
 
 ## The receipt
 
@@ -332,8 +386,10 @@ frames a second has 901 frames: the first frame and 900 after it.
 
 ## What is not there yet
 
-- map tiles, satellite pictures or terrain on the globe (it is drawn from a coarse outline of the land kept in the studio)
-- a survey transform between model and map coordinates (the site is placed by latitude, longitude and north)
+- terrain (the surroundings and the map lie flat at the model's ground level)
+- satellite pictures on the globe from far away (the globe is drawn from a coarse outline of the land; the map shows near the site)
+- Google Earth or Google Maps pictures in renders (their terms do not allow it)
+- coordinate systems other than UTM on WGS 84, EPSG:4326 and EPSG:3857 by name (survey points with latitude and longitude work for any system)
 - element properties
 - weather
 - collision avoidance beyond the walk drawn on a floor plan

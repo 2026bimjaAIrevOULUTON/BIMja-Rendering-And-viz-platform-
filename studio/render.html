@@ -29,6 +29,7 @@
   <symbol id="i-photo" viewBox="0 0 24 24"><path d="M4 7h3l2-3h6l2 3h3a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1zM12 10a3.500 3.500 0 1 0 0 7 3.500 3.500 0 0 0 0-7z"/></symbol>
   <symbol id="i-video" viewBox="0 0 24 24"><path d="M4 6h11a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1zM16 10l5-3v10l-5-3"/></symbol>
   <symbol id="i-interior" viewBox="0 0 24 24"><path d="M4 20V5l9-2v17M13 6h6v14M2 20h20M9.500 12v1.500"/></symbol>
+  <symbol id="i-chat" viewBox="0 0 24 24"><path d="M4 5h16v11H9l-5 4z"/></symbol>
   <symbol id="i-json" viewBox="0 0 24 24"><path d="M8 4H7a2 2 0 0 0-2 2v4a2 2 0 0 1-2 2 2 2 0 0 1 2 2v4a2 2 0 0 0 2 2h1M16 4h1a2 2 0 0 1 2 2v4a2 2 0 0 0 2 2 2 2 0 0 0-2 2v4a2 2 0 0 1-2 2h-1"/></symbol>
   <symbol id="i-film" viewBox="0 0 24 24"><path d="M3 5h18v14H3zM3 9h18M3 15h18M7 5v4M12 5v4M17 5v4M7 15v4M12 15v4M17 15v4"/></symbol>
 </svg>
@@ -43,6 +44,7 @@
     <button class="tool" id="tbSave" data-tip="Save project: models, materials, light, views and videos" aria-label="Save project"><svg><use href="#i-save"/></svg></button>
     <button class="tool" id="tbProjects" data-tip="Projects saved on this PC" aria-label="Projects"><svg><use href="#i-project"/></svg></button>
     <button class="tool" id="tbCommands" data-tip="Commands: import a JSON command file from an assistant, see what it will do, run it" aria-label="Commands (JSON)"><svg><use href="#i-json"/></svg></button>
+    <button class="tool" id="tbChat" data-tip="Chat: say what you want done; you see the plan before anything changes. Uses a language model on this PC when there is one" aria-label="Chat"><svg><use href="#i-chat"/></svg></button>
     <span class="sep"></span>
     <button class="tool" id="frameAll" data-tip="Look at the whole model" aria-label="Whole model"><svg><use href="#i-frame"/></svg></button>
     <button class="tool" data-nav="orbit" aria-pressed="true" data-tip="Orbit: drag turns around the point you grab, the wheel zooms to the pointer, the middle button pans" aria-label="Orbit"><svg><use href="#i-orbit"/></svg></button>
@@ -292,6 +294,7 @@
 <script type="module" src="lib/render-interior.js"></script>
 <script type="module" src="lib/render-commands.js"></script>
 <script type="module" src="lib/render-path-editor.js"></script>
+<script type="module" src="lib/render-chat.js"></script>
 <script type="module" src="lib/render-live.js"></script>
 </body>
 </html>

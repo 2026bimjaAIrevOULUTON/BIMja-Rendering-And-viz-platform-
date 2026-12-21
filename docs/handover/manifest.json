@@ -84,6 +84,22 @@
           "role": "the Earth drawn behind the model while a site intro clip shows (one shader, land outline from globe-land.js: Natural Earth, public domain)"
         },
         {
+          "path": "studio/lib/geo.js",
+          "role": "georeferencing maths: UTM and back, coordinate system names, survey points fitted to the model (site.align), model metres to latitude and longitude"
+        },
+        {
+          "path": "studio/lib/site-context.js",
+          "role": "OpenStreetMap's answer as shapes in the model's frame, the area to ask for, map tile maths"
+        },
+        {
+          "path": "studio/lib/render-context.js",
+          "role": "the surroundings as massing and the map on the ground in the studio, credits in the view and in renders"
+        },
+        {
+          "path": "studio/lib/render-chat.js",
+          "role": "the studio's chat: a request answered with a plan (dry run of a command file) and a Run button"
+        },
+        {
           "path": "studio/lib/material-resolve.js",
           "role": "rules and automatic materials per element"
         },
