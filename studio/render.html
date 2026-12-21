@@ -41,7 +41,7 @@
     <button class="tool" id="tbProjects" data-tip="Projects saved on this PC" aria-label="Projects"><svg><use href="#i-project"/></svg></button>
     <span class="sep"></span>
     <button class="tool" id="frameAll" data-tip="Look at the whole model" aria-label="Whole model"><svg><use href="#i-frame"/></svg></button>
-    <button class="tool" data-nav="orbit" aria-pressed="true" data-tip="Orbit: drag to turn, wheel to zoom" aria-label="Orbit"><svg><use href="#i-orbit"/></svg></button>
+    <button class="tool" data-nav="orbit" aria-pressed="true" data-tip="Orbit: drag turns around the point you grab, the wheel zooms to the pointer, the middle button pans" aria-label="Orbit"><svg><use href="#i-orbit"/></svg></button>
     <button class="tool" data-nav="fly" data-tip="Fly: W A S D, Q E, Shift, drag to look" aria-label="Fly"><svg><use href="#i-fly"/></svg></button>
     <button class="tool" data-nav="walk" data-tip="Walk at eye height: W A S D, drag to look" aria-label="Walk"><svg><use href="#i-walk"/></svg></button>
   </div>
@@ -59,13 +59,14 @@
     </details>
     <details open id="secTree"><summary>Model tree</summary>
       <input type="search" id="treeSearch" placeholder="Find in the tree..." aria-label="Find in the tree">
-      <div id="tree" class="tree" role="tree"><p class="hint">The tree of the open models appears here, as in Navisworks.</p></div>
+      <div id="tree" class="tree" role="tree" aria-multiselectable="true"><p class="hint">The tree of the open models appears here, as in Navisworks.</p></div>
       <div class="row wrap tree-actions">
-        <button class="btn small" id="treeHide" data-tip="Hide the selected branch or element">Hide</button>
-        <button class="btn small" id="treeIsolate" data-tip="Show only the selected branch">Only this</button>
+        <button class="btn small" id="treeHide" data-tip="Hide the selected branches or elements">Hide</button>
+        <button class="btn small" id="treeIsolate" data-tip="Show only the selected branches or elements">Only this</button>
         <button class="btn small quiet" id="treeShowAll" data-tip="Show everything hidden from the tree">Show all</button>
         <button class="btn small quiet" id="treeZoom" data-tip="Look at the selection">Zoom to</button>
       </div>
+      <p class="hint">Ctrl-click selects several rows, Shift-click a range, also across models. Then <b>Change material</b> gives them all one material.</p>
     </details>
     <details id="secViews"><summary>Views</summary>
       <input type="search" id="viewFilter" placeholder="Find a view..." aria-label="Find a view">
@@ -124,8 +125,8 @@
     </section>
     <section data-modes="materials" id="propsBox"><h2>Selected</h2>
       <div class="row wrap sel-actions"><button class="btn small accent" id="selChange" disabled data-tip="Pick a library material for what is selected: this part or branch only, or every part with its material">Change material</button><button class="btn small" id="selEditMat" disabled data-tip="Open the material it is drawn with in the editor: colour, texture, roughness, metal, clear coat">Edit material</button><button class="btn small quiet" id="selReset" hidden data-tip="Take your material change off this selection">Undo change</button></div>
-      <p class="hint" id="selMat">Select a part in the view or a branch in the model tree, then change or edit its material.</p>
-      <div id="props"><p class="hint">Click an element in the view or in the model tree.</p></div></section>
+      <p class="hint" id="selMat">Select a part in the view or a branch in the model tree, then change or edit its material. Ctrl-click selects several.</p>
+      <div id="props"><p class="hint">Click an element in the view or in the model tree. Ctrl-click selects several.</p></div></section>
     <section data-modes="materials"><details id="rulesBox"><summary>Rules (advanced)</summary>
       <label class="check"><input type="checkbox" id="autoMat" checked> Automatic materials by component</label>
       <p class="hint">Pick elements by category, name, layer, tree branch... and give them a library material, or hide them. Rules win over everything else.</p>

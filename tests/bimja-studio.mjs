@@ -120,6 +120,16 @@ try {
   ok(treeKey(els[0]) === "ARC.nwc / Level 1 / Walls" && nodeOfElement(t, els[2]).name === "Doors" && nodeOfElement(t, { path: ["Nope"] }) === null, "tree: an element's branch");
   ok(searchTree(t, els, "wall").length === 3 && searchTree(t, els, "level 2")[0].node.name === "Level 2" && searchTree(t, els, "").length === 0, "tree: find by name");
   t = buildTree("ARC", els.slice(0, 4)); ok(t.name === "ARC" && t.children.map((c) => c.name).join() === "Level 1,Level 2" && nodeOfElement(t, els[3]).name === "Floors" && t.children[0].key === "ARC.nwc / Level 1", "tree: a model whose only branch is its own file shows its contents directly");
+  // several parts selected at once (Ctrl-click, Shift-click): what counts as the same part, ranges, what is highlighted
+  { const { itemKey, toggleItem, coveredBy, rangeBetween, elementsByModel, selectionSummary } = await import("../studio/lib/model-tree.js");
+    const arc = { id: 1 }, str = { id: 2 }; const wall = { model: arc, elements: [0] }, slab = { model: arc, elements: [3] }, level1 = { model: arc, elements: [0, 1], branch: "ARC.nwc / Level 1", label: "Level 1" }, whole = { model: str, elements: [0, 1, 2], branch: "" };
+    ok(itemKey(wall) !== itemKey(slab) && itemKey(wall) === itemKey({ model: arc, elements: [0] }) && itemKey(wall) !== itemKey({ model: str, elements: [0] }) && itemKey(level1) !== itemKey(wall) && itemKey(whole) === "2|b:", "selection: a part is one element or one branch of one model");
+    let sel = toggleItem([], wall); sel = toggleItem(sel, level1); sel = toggleItem(sel, whole); ok(sel.length === 3 && sel[2] === whole, "selection: Ctrl-click adds a part, also from another model");
+    const less = toggleItem(sel, { model: arc, elements: [0] }); ok(less.length === 2 && !less.includes(wall) && sel.length === 3, "selection: Ctrl-click on a selected part takes it out (a new list)");
+    ok(coveredBy(wall, "ARC.nwc / Level 1 / Walls", sel) && !coveredBy(slab, "ARC.nwc / Level 2 / Floors", sel) && coveredBy({ model: str, elements: [1] }, "STR.nwc / Columns", sel) && !coveredBy(level1, level1.branch, sel) && !coveredBy(wall, "ARC.nwc / Level 10", [{ model: arc, elements: [9], branch: "ARC.nwc / Level 1" }]), "selection: a part under a selected branch or whole model is covered by it");
+    const rows = ["a", "b", "c", "d", "e"]; ok(rangeBetween(rows, "b", "d").join() === "b,c,d" && rangeBetween(rows, "d", "b").join() === "b,c,d" && rangeBetween(rows, "x", "c").join() === "c" && rangeBetween(rows, "c", "c").join() === "c" && rangeBetween(rows, "a", "x").length === 0, "selection: Shift-click takes the rows between, either way round");
+    const by = elementsByModel(sel); ok(by.size === 2 && [...by.get(arc)].sort().join() === "0,1" && by.get(str).length === 3, "selection: each element is highlighted once, per model");
+    const sum = selectionSummary(sel); ok(sum.parts === 3 && sum.elements === 5 && sum.models === 2 && sum.text === "3 parts (5 elements) in 2 models" && selectionSummary([wall]).text === "1 part (1 element)", "selection: the summary line"); }
   console.log("  model tree OK"); }
 
 // the camera path of a video: times from gaps, cuts, old saves with absolute times; smooth between keys, exact at keys

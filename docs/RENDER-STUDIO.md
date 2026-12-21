@@ -72,13 +72,20 @@ The counter at the bottom right shows cells in detail, triangles in detail and i
 
 ## Moving, looking, selecting
 
-- Orbit (drag, right-drag to pan, scroll), Fly and Walk (eye height): W A S D, Q E down and up, Shift faster, drag to look.
+- **Orbit**: drag to turn the model around the point you grab (what is under the pointer when the drag starts), as in
+  Navisworks: a building far from the middle of a large site turns in place. The wheel zooms towards what is under the
+  pointer and stops at it. The middle button (wheel pressed), the right button, or Ctrl or Shift with a drag, pans, and what
+  you grabbed stays under the pointer. A drag that starts on the sky turns around the last point looked at.
+- **Fly** and **Walk** (eye height): W A S D, Q E down and up, Shift faster, drag to look.
+- **Whole model** (top bar) shows everything that is open, whatever the shape of the window. Adding a model that lies outside
+  what was open does the same; a model added inside it leaves the view where it was.
 - **Views**: the viewpoints saved in Navisworks (grouped by folder), and views you save here (**Save this view**). Tick views
   to render them all from Photo, or to make a video from them.
 - **Display**: Quality (High: shadows, ambient occlusion, sharpens fully; Medium: shadows, sharpens a little; Fast: very
   heavy models), outlines, line weight, shadow softness, colours and the detail budget (next section).
 - Click an element that is in detail: it is highlighted, its properties show under **Selected** (Materials workspace), and
-  the Model tree opens at it.
+  the Model tree opens at it. **Ctrl-click** (or Shift-click, Cmd-click on a Mac) adds an element to the selection, or takes
+  it out; **Esc** clears the selection.
 
 ## Display styles
 
@@ -118,7 +125,11 @@ selections and the model stay as they are, nothing is loaded again, and the swit
 Every open model with its branches, as in Navisworks' selection tree (file, level, category, ... down to each element).
 
 - Click a branch or an element to select it: it is highlighted in the view (in the cells that are in detail).
-- **Hide** hides the selected branch or element; **Only this** shows only that branch; **Show all** brings everything back;
+- **Several at once**: Ctrl-click adds a row to the selection or takes it out; Shift-click selects every row from the one
+  clicked before to this one. Rows of different models can be selected together (two model files, a level of one and a
+  branch of another, single elements...), and elements picked in the view with Ctrl-click join the same selection. The
+  **Selected** box lists what is selected.
+- **Hide** hides the selected branches and elements; **Only this** shows only those; **Show all** brings everything back;
   **Zoom to** looks at the selection. Hidden branches are listed under Materials → Rules, where each can be removed.
 - **Find in the tree** searches branch and element names.
 - Branches with very many rows show 250 at a time (**Show more**).
@@ -155,6 +166,9 @@ materials in use. Each has a small picture of how it is drawn.
 - **Selected** (below the editor): click a part in the view or a branch in the model tree (the selection is drawn red), then
   - **Change material** opens the library and gives what you picked to *only this part or branch*, or, your choice in the
     dialog, to *every part drawn with its material*. **Undo change** takes it off again;
+  - with several parts selected (Ctrl-click or Shift-click in the model tree, Ctrl-click in the view), **Change material**
+    gives all of them the one material you pick, across models, and **Undo change** takes it off all of them. Each part
+    keeps its own entry under Rules, so one of them can be changed or undone later;
   - **Edit material: <name>** opens the material it is drawn with in the editor.
 - **Click a material** in the list to edit it: a library material to use instead (**Library...** shows the pictures), colour,
   opacity, a texture (or a **Picture** from this PC), the texture's size in metres, roughness, metal and clear coat. The
