@@ -28,7 +28,9 @@ their clone of the repository and lets you steer it while they watch.
    what each action will do and any warning, then run it. Before a render say the frames and the size. A long render
    answers `running` with an id for `render_studio_receipt`; `render_studio_cancel` stops it. Without MCP, give the
    person the JSON as a `.json` file: they import it with the **{ }** button (Commands) in the studio. A camera path is
-   a file with one `video.add`. Discover, never assume: the studio's address is the link it printed (port 7788 unless
+   a file with one `video.add`. `project.save` with a `path` ending in `.bimjaapp` writes the whole project (models
+   inside) as one file the person can move to another PC; tell them the `file`, `revision` and anything in
+   `not_embedded` from the receipt. Discover, never assume: the studio's address is the link it printed (port 7788 unless
    the person chose another), and the models, views and videos are whatever `render_studio_context` returns now.
    `render_studio_diagnostics` gives measured figures (geometry against the budget, frame time, each camera path in
    metres, seconds and average speed, what was drawn against what steadying made of it, clips against their videos):

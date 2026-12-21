@@ -282,8 +282,12 @@
   <div class="row end"><button class="btn quiet" id="mpClose">Close</button></div></dialog>
 <dialog id="projects" class="rs-dialog"><h2>Projects on this PC</h2>
   <div class="row"><input type="text" id="sceneName" placeholder="Project name"><button class="btn accent" id="sceneSave">Save</button></div>
-  <p class="hint">A project keeps which models are open, the materials, light, views and videos. Saved in the projects folder on this PC.</p>
+  <p class="hint">A project keeps which models are open, the materials, light, views and videos. Saved in the projects folder on this PC (it points at the exported model files; the one file below holds them).</p>
   <div id="scenes" class="list"></div>
+  <h3>The whole project as one file (.bimjaapp)</h3>
+  <div class="row"><input type="text" id="appPath" class="grow" placeholder="C:\Projects\Campus.bimjaapp" spellcheck="false"><button class="btn quiet" id="appBrowse" data-tip="Choose the folder and file name in a Windows window">Browse</button><button class="btn accent" id="appSave" data-tip="Write every open model and everything set into this one file">Save as file</button><button class="btn quiet" id="appOpen">Open file</button></div>
+  <p class="hint" id="appNote"></p><button class="btn quiet" id="appReplace" hidden>Replace that file</button>
+  <div id="appRecent" class="list"></div>
   <div class="row end"><button class="btn quiet" id="projClose">Close</button></div></dialog>
 <dialog id="commands" class="rs-dialog cmd-dialog"><h2>Commands (JSON)</h2>
   <p class="hint">An assistant (the Creative Studio plugin, or any chat) writes a command file: materials, views, camera paths, section box, timeline, renders. Import it or paste it here. The list shows what each action will do before anything changes.</p>

@@ -121,8 +121,14 @@ and the receipt carries a warning that names the models, so that an ambiguous ta
 | `message` | Show a short note on the studio's status line. | `text` (needed) |
 | `models.open` | Open .bimja files from the Library on this PC (the projects folder and the Navisworks export folder), by file name. | `files` (needed), `replace` |
 | `models.remove` | Take one open model out of the scene. Materials, light, views and videos stay. | `model` (needed) |
-| `project.open` | Open a project saved on this PC (models, materials, light, views, videos, timeline). | `name` (needed) |
-| `project.save` | Save everything set in the studio as a project on this PC. | `name` (needed) |
+| `project.open` | Open a project: by name (saved in the projects folder on this PC) or by path (one .bimjaapp file, with its models inside). Models, materials, light, views, videos, timeline. | `name`, `path` |
+| `project.save` | Save the project. path: the whole project as one .bimjaapp file anywhere on this PC, every open model inside (the receipt gives the file written, its revision and size). name: in the projects folder on this PC (it points at the exported model files). Neither: where it was saved or opened last. | `name`, `path`, `overwrite`, `embedded_only`, `media` |
+| `project.inspect` | What a .bimjaapp file holds, without opening it: name, revision, models with sizes and checksums, counts of views, videos and material rules. | `path` |
+| `project.validate` | Check a .bimjaapp file: its directory, the manifest and (deep) every checksum. | `path`, `deep` |
+| `project.recover` | Save what is whole in a damaged or cut-off .bimjaapp file as a new file beside it; says which models were lost. | `path` (needed) |
+| `project.list` | Projects in the projects folder on this PC, and the project files used lately (path, revision, size, still there or not). | none |
+| `project.dependencies` | Where each open model comes from, and whether it can go into a project file. | none |
+| `project.location` | Where this project is saved (path, revision, size). With path: the file the next project.save writes to; nothing is written or moved. | `path` |
 | `camera.set` | Put the camera somewhere. | `position` (needed), `target` (needed), `fov` |
 | `camera.frame` | Look at the whole model, or at the elements of a select. | `select` |
 | `camera.mode` | How the person navigates. | `mode` (needed) |
@@ -340,6 +346,40 @@ Nothing is rendered: the video or the timeline plays in the 3D view, as the Play
   at_seconds, seconds, paused, speed }`, or `null` when nothing plays. A video that reaches its end stops by itself.
 - A render stops what is playing first.
 
+## The whole project as one file
+
+`{ "do": "project.save", "path": "C:\\Projects\\Campus.bimjaapp" }` writes one file that holds every open model
+and everything set in the studio: materials and rules, element changes, what is hidden, views, camera paths with their
+stops and timing, the timeline, section box, light, sun, site and display. The file can be kept in any folder, copied
+to another PC and opened there with `{ "do": "project.open", "path": "..." }`: the models are read from inside it,
+so the exported .bimja files and their folder are not needed. Nothing leaves the PC.
+
+- The receipt names what was written: `file` (the real path), `revision`, `bytes`, `models`, `not_embedded`.
+  Never report a save without reading `file` from the receipt.
+- Saving to the same file again makes the next revision. A file at that path that is another project, or not a project,
+  is refused unless `overwrite: true`. A save that would lose a model (its file has gone, or it is in the file now and
+  cannot be put in again) is refused as well.
+- A model the person opened by picking the file in the browser cannot go into the file (the browser gives the app no
+  path). The save says so in `not_embedded`; `embedded_only: true` refuses instead. `project.dependencies` tells
+  before saving; `models.open` opens the model from the Library, and then it goes in.
+- The save writes a new file beside the old one and swaps them at the end, so a save that is interrupted leaves the
+  earlier file whole. Models are copied from file to file, never held in memory.
+- `project.inspect` reads a file's name, revision, models with sizes and SHA-256 checksums and what it holds, without
+  opening it. `project.validate` checks the directory, the manifest and every checksum. `project.recover` saves
+  what is whole in a damaged or cut-off file as `<name>.recovered.bimjaapp` and names the models that were lost.
+- `project.list` gives the projects in the projects folder and the project files used lately; `project.location`
+  says where the open project is saved, or with `path` sets where the next `project.save` writes.
+- The handover's names run as these: `project.save_as`, `project.export` (the same save with `embedded_only`),
+  `project.import`, `project.location.get`, `project.location.set`.
+- `media`: rendered pictures and films (paths under the renders folder, as render receipts give them) are kept in
+  the file too.
+
+The file is a ZIP without compression (any zip tool lists it): `manifest.json` (format `bimja-app-project`,
+version, id, revision, sizes and checksums), `scene.json` (the studio's settings), `models/NN-<name>.bimja` and
+`media/`. The Navisworks add-in's Project button writes a small file with the same ending that only holds paths; the
+studio tells the two apart and says which one it was given. Not tried here: the Windows folder window behind Browse,
+and files of many gigabytes (the format uses 64-bit sizes; the test files are small invented models).
+
 ## Diagnostics
 
 `scene.diagnostics` (tool `render_studio_diagnostics`, `GET /api/v1/diagnostics`) returns measured figures only; what
@@ -375,10 +415,10 @@ The body of validate and execute is a command file, a list of actions, one actio
 `{ "schemaVersion": "1.0", "requestId": "...", "command": "camera.path.create", "parameters": { ... } }`. A camera path
 there may give `waypoints` with `position`, `lookAt` and `timeSeconds`, and `durationSeconds`.
 
-Names that run (66): `app.health` → `scene.diagnostics`, `app.state` → `scene.context`, `app.version` → `scene.diagnostics`, `project.open` → `project.open`, `project.save` → `project.save`, `model.list` → `scene.context`, `model.load` → `models.open`, `model.unload` → `models.remove`, `model.visibility` → `visibility.set`, `model.isolate` → `visibility.set`, `geometry.stats` → `scene.diagnostics`, `geometry.performance` → `scene.diagnostics`, `geometry.inspect` → `scene.diagnostics`, `geometry.bounds` → `scene.context`, `selection.find` → `select`, `selection.set` → `select`, `selection.clear` → `select`, `selection.isolate` → `visibility.set`, `material.list` → `scene.context`, `material.assign` → `material.set`, `material.replace` → `material.set`, `material.rule.create` → `material.set`, `material.rule.update` → `material.set`, `material.rule.remove` → `material.reset`, `environment.get` → `scene.context`, `environment.set` → `light.set`, `sun.set` → `light.set`, `sky.set` → `light.set`, `lighting.set` → `light.set`, `exposure.set` → `light.set`, `camera.get` → `scene.context`, `camera.target.set` → `camera.set`, `camera.view.save` → `view.save`, `camera.view.load` → `view.go`, `camera.orbit` → `video.move`, `camera.path.list` → `scene.context`, `camera.path.create` → `video.add`, `camera.path.import` → `video.add`, `camera.path.get` → `video.check`, `camera.path.export` → `video.check`, `camera.path.validate` → `video.check`, `camera.path.edit` → `video.edit`, `camera.path.reverse` → `video.set`, `camera.path.duplicate` → `video.copy`, `camera.path.delete` → `video.remove`, `camera.path.preview` → `playback.start`, `playback.speed.set` → `playback.speed`, `section.create` → `section.set`, `section.fit` → `section.set`, `section.update` → `section.set`, `section.disable` → `section.clear`, `timeline.get` → `scene.context`, `timeline.create` → `timeline.clear`, `timeline.export` → `render.film`, `timeline.reorder` → `timeline.move`, `timeline.preview` → `playback.start`, `render.image` → `render.photo`, `geolocation.set` → `site.set`, `geolocation.get` → `scene.context`, `geolocation.preview` → `timeline.intro`, `geolocation.transform` → `site.align`, `diagnostics.performance` → `scene.diagnostics`, `diagnostics.camera` → `scene.diagnostics`, `diagnostics.geometry` → `scene.diagnostics`, `diagnostics.errors` → `scene.diagnostics`, `diagnostics.scene` → `scene.diagnostics`.
+Names that run (71): `app.health` → `scene.diagnostics`, `app.state` → `scene.context`, `app.version` → `scene.diagnostics`, `project.open` → `project.open`, `project.save` → `project.save`, `project.save_as` → `project.save`, `project.export` → `project.save`, `project.import` → `project.open`, `project.location.get` → `project.location`, `project.location.set` → `project.location`, `model.list` → `scene.context`, `model.load` → `models.open`, `model.unload` → `models.remove`, `model.visibility` → `visibility.set`, `model.isolate` → `visibility.set`, `geometry.stats` → `scene.diagnostics`, `geometry.performance` → `scene.diagnostics`, `geometry.inspect` → `scene.diagnostics`, `geometry.bounds` → `scene.context`, `selection.find` → `select`, `selection.set` → `select`, `selection.clear` → `select`, `selection.isolate` → `visibility.set`, `material.list` → `scene.context`, `material.assign` → `material.set`, `material.replace` → `material.set`, `material.rule.create` → `material.set`, `material.rule.update` → `material.set`, `material.rule.remove` → `material.reset`, `environment.get` → `scene.context`, `environment.set` → `light.set`, `sun.set` → `light.set`, `sky.set` → `light.set`, `lighting.set` → `light.set`, `exposure.set` → `light.set`, `camera.get` → `scene.context`, `camera.target.set` → `camera.set`, `camera.view.save` → `view.save`, `camera.view.load` → `view.go`, `camera.orbit` → `video.move`, `camera.path.list` → `scene.context`, `camera.path.create` → `video.add`, `camera.path.import` → `video.add`, `camera.path.get` → `video.check`, `camera.path.export` → `video.check`, `camera.path.validate` → `video.check`, `camera.path.edit` → `video.edit`, `camera.path.reverse` → `video.set`, `camera.path.duplicate` → `video.copy`, `camera.path.delete` → `video.remove`, `camera.path.preview` → `playback.start`, `playback.speed.set` → `playback.speed`, `section.create` → `section.set`, `section.fit` → `section.set`, `section.update` → `section.set`, `section.disable` → `section.clear`, `timeline.get` → `scene.context`, `timeline.create` → `timeline.clear`, `timeline.export` → `render.film`, `timeline.reorder` → `timeline.move`, `timeline.preview` → `playback.start`, `render.image` → `render.photo`, `geolocation.set` → `site.set`, `geolocation.get` → `scene.context`, `geolocation.preview` → `timeline.intro`, `geolocation.transform` → `site.align`, `diagnostics.performance` → `scene.diagnostics`, `diagnostics.camera` → `scene.diagnostics`, `diagnostics.geometry` → `scene.diagnostics`, `diagnostics.errors` → `scene.diagnostics`, `diagnostics.scene` → `scene.diagnostics`.
 
-Names that are refused with their reason, because the studio does not have the feature as a command yet (18):
-`app.capabilities`, `project.list`, `project.create`, `project.export`, `project.recover`, `model.properties`, `selection.properties`, `material.get`, `material.edit`, `material.preview`, `material.rule.preview`, `weather.set`, `render.status`, `render.cancel`, `render.outputs`, `evidence.get`, `evidence.export`, `evidence.list`.
+Names that are refused with their reason, because the studio does not have the feature as a command yet (15):
+`app.capabilities`, `project.create`, `model.properties`, `selection.properties`, `material.get`, `material.edit`, `material.preview`, `material.rule.preview`, `weather.set`, `render.status`, `render.cancel`, `render.outputs`, `evidence.get`, `evidence.export`, `evidence.list`.
 
 ## The receipt
 

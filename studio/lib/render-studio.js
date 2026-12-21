@@ -36,7 +36,7 @@ const agent = hashToken ? { base: pageBase, token: hashToken } : stored?.base ==
 if (hashToken) { try { localStorage.setItem("bimja-render:agent", JSON.stringify(agent)); } catch {} history.replaceState(null, "", location.pathname + location.search); }
 export const api = async (path, init = {}) => {
   const r = await fetch(`${agent.base}/api${path}`, { ...init, headers: { ...(agent.token ? { Authorization: `Bearer ${agent.token}` } : {}), ...(init.headers || {}) } });
-  if (r.status === 401) throw new Error("not connected to BIMja Render on this PC: run `bimja-render studio` and open the link it prints (the token is in it)"); if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || `HTTP ${r.status}`); return r; };
+  if (r.status === 401) throw new Error("not connected to BIMja Render on this PC: run `bimja-render studio` and open the link it prints (the token is in it)"); if (!r.ok) { const j = await r.json().catch(() => ({})); throw Object.assign(new Error(j.error || `HTTP ${r.status}`), { code: j.code || "", status: r.status }); } return r; };
 
 // ---------------------------------------------------------------- renderer, sky, sun, post
 // A plain depth buffer with the near and far planes fitted to the model every frame (fitDepth): the graphics card can then
@@ -382,6 +382,8 @@ async function showLibrary() {
 }
 export const librarySource = (id, name, size) => ({ ...urlSource(name, `${agent.base}/api/bimja/file/${id}`, size, agent.token ? { Authorization: `Bearer ${agent.token}` } : {}), library: id });
 const run = (f) => async (...a) => { try { await f(...a); } catch (e) { info(e.message); console.warn(e); } };
+/** A model inside an open project file (.bimjaapp), read by range from that file. package and index change when the file is saved again. */
+export const packageSource = (pkg, index, name, size) => { const s = { name, size, package: pkg, index, read: async (o, n) => { const r = await fetch(`${agent.base}/api/render-studio/app/pkg/${s.package}/${s.index}`, { headers: { ...(agent.token ? { Authorization: `Bearer ${agent.token}` } : {}), Range: `bytes=${o}-${o + n - 1}` } }); if (!r.ok) throw new Error(`HTTP ${r.status} reading ${name}`); return new Uint8Array(await r.arrayBuffer()); } }; return s; };
 const fromLibrary = (replace) => run(async () => { const picked = [...$("libList").querySelectorAll("input:checked")]; $("library").close(); if (picked.length) await openSources(picked.map((i) => librarySource(i.value, i.dataset.name, Number(i.dataset.size))), { replace }); });
 $("libraryBtn").onclick = showLibrary; $("libClose").onclick = () => $("library").close(); $("libOpen").onclick = fromLibrary(true); $("libAdd").onclick = fromLibrary(false);
 $("open").onchange = run(async (e) => { const files = [...e.target.files]; e.target.value = ""; if (files.length) await openSources(files.map(fileSource), { replace: true }); });
@@ -444,7 +446,7 @@ function loop(now) {
 setScale(1, true); setSun(); setDisplay({}, { quiet: true }); resize(); requestAnimationFrame(loop);
 
 // Scripted use (the browser smoke test in CI, and the plugin): open files and wait for detail.
-window.bimjaStudio = { runtime, sun, hemi, controls, frameHooks, materialHooks, selection, select, selectItems, clearSelection, zoomToSelection, openSources, newScene, removeModel, librarySource, aim, frameAll, setSun, setMode, currentView, allViews, state, renderer, scene, camera, composer, dirty, api, THREE,
+window.bimjaStudio = { runtime, sun, hemi, controls, frameHooks, materialHooks, selection, select, selectItems, clearSelection, zoomToSelection, openSources, newScene, removeModel, librarySource, packageSource, aim, frameAll, setSun, setMode, currentView, allViews, state, renderer, scene, camera, composer, dirty, api, THREE,
   setDisplay, setQuality, STYLES, sky, ground, edge, sharpened: () => accum.count, pointUnder, turnedAbout: () => turn.pivot.toArray(), setSection, clipPlanes };
 const auto = new URLSearchParams(location.search).get("open"); // ?open=<library id>,<library id>: open these from the Library at start
 if (auto && !new URLSearchParams(location.search).get("project")) (async () => { const r = await (await api("/bimja")).json(); const want = auto.split(","); const files = r.files.filter((f) => want.includes(f.id) || want.includes(f.name)); if (files.length) await openSources(files.map((f) => librarySource(f.id, f.name, f.size))); })().catch((e) => info(e.message));
