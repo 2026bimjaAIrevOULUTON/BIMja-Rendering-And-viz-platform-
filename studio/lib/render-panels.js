@@ -306,7 +306,9 @@ export const cameraAtTime = (walk, t) => cameraAt(walk, t);
 const touch = (w) => { delete w._curves; delete w._times; };
 const duration = (w) => walkTimes(w).at(-1) || 0;
 const secs = () => Math.max(0.5, Number($("keySecs").value) || 4);
-function thumb() { try { const c = document.createElement("canvas"); c.width = 160; c.height = 90; const s = renderer.domElement; const k = Math.max(160 / s.width, 90 / s.height); c.getContext("2d").drawImage(s, (160 - s.width * k) / 2, (90 - s.height * k) / 2, s.width * k, s.height * k); return c.toDataURL("image/jpeg", 0.6); } catch { return null; } }
+/** What must not be in a picture that is kept (a thumbnail saved with the project): { hide: () => true when it took something out, show: () => {} }. Google's tiles of the live globe are for looking only. */
+export const keepHooks = [];
+function thumb() { const hid = keepHooks.filter((h) => h.hide()); try { if (hid.length) composer.render(); /* the view again, without what may not be kept */ const c = document.createElement("canvas"); c.width = 160; c.height = 90; const s = renderer.domElement; const k = Math.max(160 / s.width, 90 / s.height); c.getContext("2d").drawImage(s, (160 - s.width * k) / 2, (90 - s.height * k) / 2, s.width * k, s.height * k); return c.toDataURL("image/jpeg", 0.6); } catch { return null; } finally { for (const h of hid) h.show(); if (hid.length) dirty(); } }
 function listWalks() {
   const sel = $("walkSel"); sel.textContent = ""; state.walks.forEach((w, i) => sel.append(new Option(`${w.name} (${duration(w).toFixed(1)} s)`, String(i)))); if (walkSel >= state.walks.length) walkSel = state.walks.length - 1; if (walkSel < 0 && state.walks.length) walkSel = 0; sel.value = String(walkSel);
   const box = $("tlKeys"); box.textContent = ""; const w = state.walks[walkSel]; document.dispatchEvent(new CustomEvent("bimja:walks")); /* the timeline marks clips whose video changed */

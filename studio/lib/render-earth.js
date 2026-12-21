@@ -12,7 +12,7 @@
 // leaves them out (their terms). A presentation backdrop, not a survey. MIT licence, see LICENSE.
 import * as THREE from "three";
 import { renderer, camera, state, runtime, dirty, info, frameHooks } from "./render-studio.js";
-import { sceneParts, saveLocal, finalHooks } from "./render-panels.js"; import { creditHooks, refreshCredits } from "./render-context.js";
+import { sceneParts, saveLocal, finalHooks, keepHooks } from "./render-panels.js"; import { creditHooks, refreshCredits } from "./render-context.js";
 import { setOver } from "./render-globe.js"; import { anchored, checkTemplate, tileHost, OSM_CREDIT, OSM_TILES } from "./site-context.js";
 
 const $ = (id) => document.getElementById(id), KEY = "bimja-render:imagery", GKEY = "bimja-render:google-key", SOURCES = ["off", "streets", "imagery", "google"], R = 6378137;
@@ -83,7 +83,9 @@ export function setGoogleKey(key) { key = String(key || "").trim(); if (key && !
 export const earthState = () => ({ globe: earth.source, running: !!tiles, loading: busy(), tiles_loaded: loaded, tiles_failed: failed, lift_m: earth.lift, google_key_set: !!googleKey(), in_renders: !!tiles && earth.source !== "google" });
 
 /* a rendered picture waits for the globe's pictures at its own size; Google's tiles are left out of it */
-finalHooks.push({ before: async () => { if (!tiles) return; if (earth.source === "google") { hidden = true; setOver(null); credits(); return; } if (!(await earthSettle(20000))) state.earthLate = (state.earthLate || 0) + 1; }, after: () => { if (hidden) { hidden = false; last = ""; setOver({ get texture() { return target?.texture ?? null; }, draw }); credits(); } } });
+const over = () => ({ get texture() { return target?.texture ?? null; }, draw }), hide = () => { if (!tiles || earth.source !== "google" || hidden) return false; hidden = true; setOver(null); credits(); return true; }, show = () => { if (!hidden) return; hidden = false; last = ""; if (tiles) setOver(over()); credits(); };
+finalHooks.push({ before: async () => { if (!tiles || hide()) return; if (earth.source !== "google" && !(await earthSettle(20000))) state.earthLate = (state.earthLate || 0) + 1; }, after: show });
+keepHooks.push({ hide, show }); /* thumbnails of views and clips are saved with the project: Google's tiles stay out of them too */
 frameHooks.push(() => { if (tiles && !state.site) setEarth("off", { quiet: true }).catch(() => {}); else if (tiles && !hidden && sigOf() !== placed) dirty(); /* the site or the model moved: the globe follows */ });
 sceneParts.push({
   save: () => ({ earth: { source: earth.source, lift: earth.lift } }),
