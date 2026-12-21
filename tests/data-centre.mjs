@@ -33,6 +33,10 @@ try {
   const bp = validateSetups(bad).map((p) => p.message).join(" | "); ok(/a setup may use/.test(bp) && /unknown class "unicorns"/.test(bp) && /kryptonite/.test(bp) && /plain words/.test(bp), `bad packs are refused (${bp})`); ok(!SETUP_COMMANDS.some((c) => /render|site|project|models/.test(c)), "no render, site, project or model command in a setup");
 
   // ---- the chat finds a setup only when asked for it
+  eq(setupFor("hide cooling"), null, "hide cooling goes to the hide phrase"); eq(setupFor("make cooling red"), null); eq(setupFor("set up hot and cold aisles please"), "dc-aisles");
+  const ov = buildSetup("dc-overview", demo.context).workflow.actions; ok(ov[0].do === "visibility.set" && ov[0].show === "all" && ov[1].do === "section.clear", "the overview shows everything again first");
+  const sneaky = JSON.parse(JSON.stringify(pack)); sneaky.setups.find((s) => s.id === "dc-demo-film").steps.push({ clip: { do: "render.video", video: "1 Campus" } }); ok(validateSetups(sneaky).some((p) => /not do/.test(p.message)), "a clip cannot carry its own command");
+  ok(!buildSetup("dc-demo-film", demo.context, { pack: sneaky }).workflow.actions.some((a) => a.do === "render.video"), "and is never built into one");
   eq(setupFor("show me the hot and cold aisles"), "dc-aisles"); eq(setupFor("data center film"), "dc-demo-film"); eq(setupFor("make the cooling pipes red"), null, "an edit that mentions cooling goes on to the model"); eq(setupFor("make walls concrete"), null);
   const t1 = await setupTurn("data centre demo", null, { projectsRoot: join(tmp, "projects2") }); ok(t1.workflow?.actions[0].do === "models.open" && existsSync(join(tmp, "projects2", "demo-data-centre", DEMO_FILE)), "the demo is made and opened from the chat");
   const t2 = await setupTurn("power chain", demo.context); ok(t2.workflow && t2.engine === "setups" && /A path: red/.test(t2.reply), "a setup from the chat, with its legend");

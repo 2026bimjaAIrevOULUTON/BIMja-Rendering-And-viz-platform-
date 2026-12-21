@@ -13,6 +13,8 @@ export const SETUPS_FORMAT = "bimja-setups", BUNDLED_SETUPS = join(ROOT, "skills
 /** Commands a setup may name in a plain "do" step: views, looks and the timeline. No renders, no projects, no site or map requests (those send data out). */
 export const SETUP_COMMANDS = ["material.mode", "material.reset", "display.set", "light.set", "camera.frame", "section.clear", "visibility.set", "timeline.clear", "message", "playback.stop"];
 const STEP_KINDS = ["do", "paint", "hide", "only", "section", "frame", "view", "move", "clip", "note"];
+const CLIP_FIELDS = ["video", "name", "in", "fade", "linked"]; /* a clip step can only ever become timeline.add: its own fields are copied one by one, so a "do" inside it is refused, never obeyed */
+const clipAction = (c = {}) => { const out = { do: "timeline.add" }; for (const k of CLIP_FIELDS) if (c[k] !== undefined) out[k] = c[k]; return out; };
 const MAX_SELECTS = 40; // selects per class: a model with many matching tree branches still gives a short plan
 
 const fail = (m, code = "bad_arg") => { throw Object.assign(new Error(m), { code }); };
@@ -47,7 +49,7 @@ export function validateSetups(pack) {
       else if (kind === "view") { if (!isStr(st.view, 80)) p(`${sp}.view`, "a view name"); }
       else if (kind === "note") { if (!isStr(st.note, 500)) p(`${sp}.note`, "text"); }
       else if (kind === "move") { const m = st.move; if (!isStr(m?.name, 80)) p(`${sp}.move.name`, "a video name"); if (m?.around != null) cls(m.around, "move.around"); const c = checkWorkflow([{ do: "video.move", name: m?.name || "x", kind: m?.kind, ...(m?.amount != null ? { amount: m.amount } : {}), ...(m?.seconds != null ? { seconds: m.seconds } : {}) }]); if (!c.ok) p(`${sp}.move`, c.errors.map((e) => `${e.path} ${e.message}`.trim()).join("; ")); }
-      else if (kind === "clip") { const c = checkWorkflow([{ do: "timeline.add", ...st.clip }]); if (!c.ok) p(`${sp}.clip`, c.errors.map((e) => `${e.path} ${e.message}`.trim()).join("; ")); }
+      else if (kind === "clip") { const extraKeys = Object.keys(st.clip || {}).filter((k) => !CLIP_FIELDS.includes(k)); if (extraKeys.length) p(`${sp}.clip`, `only ${CLIP_FIELDS.join(", ")} (not ${extraKeys.join(", ")})`); const c = checkWorkflow([clipAction(st.clip)]); if (!c.ok) p(`${sp}.clip`, c.errors.map((e) => `${e.path} ${e.message}`.trim()).join("; ")); }
       for (const r of ids(st.required)) if (!known.has(r)) p(`${sp}.required`, `unknown class "${r}"`);
     }
   }
@@ -110,7 +112,7 @@ export function buildSetup(id, context, { pack = loadSetups().pack, from } = {})
     else if (st.section) { const have = need(st.section, "section box"); if (have.length) actions.push({ do: "section.set", select: listOf(found, have), ...(st.margin != null ? { margin: st.margin } : {}) }); }
     else if (st.frame) { const have = need(st.frame, "frame"); actions.push(have.length ? { do: "camera.frame", select: listOf(found, have) } : { do: "camera.frame" }); }
     else if (st.move) { const m = st.move, around = m.around ? need(m.around, `video ${m.name}`) : []; if (m.around && !around.length) continue; actions.push(around.length ? { do: "camera.frame", select: listOf(found, around) } : { do: "camera.frame" }); /* each chapter starts framed on its parts, not wherever the last one ended */ actions.push({ do: "video.move", name: m.name, kind: m.kind, ...(m.amount != null ? { amount: m.amount } : {}), ...(m.seconds != null ? { seconds: m.seconds } : {}), ...(around.length ? { select: listOf(found, around) } : {}) }); }
-    else if (st.clip) { if (!actions.some((a) => a.do === "video.move" && a.name === st.clip.video)) continue; actions.push({ do: "timeline.add", ...st.clip }); }
+    else if (st.clip) { if (!actions.some((a) => a.do === "video.move" && a.name === st.clip.video)) continue; actions.push(clipAction(st.clip)); }
   }
   /* a section step whose chapter was left out would cut the next chapter: drop a section.set that is not followed by a video before the next section change */
   for (let i = actions.length - 1; i >= 0; i--) if (actions[i].do === "section.set" && s.id === "dc-demo-film") { const next = actions.slice(i + 1).find((a) => a.do === "video.move" || a.do === "section.set" || a.do === "section.clear"); if (!next || next.do !== "video.move") actions.splice(i, 1); }
@@ -126,12 +128,12 @@ export function buildSetup(id, context, { pack = loadSetups().pack, from } = {})
 /** The setups for a list or a tool: id, title, purpose, phrases, legend, checks. */
 export function listSetups() { const { pack, from } = loadSetups(); return { pack: pack.pack, pack_version: pack.pack_version, from, title: pack.title, about: pack.about, setups: pack.setups.map((s) => ({ id: s.id, title: s.title, purpose: s.purpose, say: s.phrases[0], legend: s.legend || [], checks: s.checks || [], ...(s.run_first ? { run_first: s.run_first } : {}) })) }; }
 
-const norm = (t) => ` ${String(t).toLowerCase().replace(/datacent(re|er)/g, "data centre").replace(/data center/g, "data centre").replace(/[^a-z0-9]+/g, " ").trim()} `;
-const FILLER = new Set("a an the me us our my show set setup set up use apply give make do get view views look looks style please now for of with and in on data centre center dc campus building model whole full ready made preset".split(" "));
+const norm = (t) => ` ${String(t).toLowerCase().replace(/\bset up\b/g, "setup").replace(/datacent(re|er)/g, "data centre").replace(/data center/g, "data centre").replace(/[^a-z0-9]+/g, " ").trim()} `;
+const FILLER = new Set("a an the me us our my show setup up view views look looks style please now for of with and in on data centre center dc campus building model whole full ready made preset".split(" ")); /* no edit verbs (make, set, hide, ...) or colours: "hide cooling" and "make cooling red" go on to their own handlers */
 /** The setup a chat message asks for, or null. The longest phrase that appears wins ("hot and cold aisles" before "aisle"). */
 export function setupFor(text, pack = loadSetups().pack) {
   const t = norm(text); let best = null;
   for (const s of pack.setups) for (const ph of s.phrases) { const p = norm(ph); if (t.includes(p) && (!best || p.length > best.len)) best = { id: s.id, len: p.length, p }; }
   if (!best) return null; /* only when the message asks for the setup itself ("show me the hot and cold aisles"), not for an edit that mentions it ("make the cooling pipes red") */
-  const rest = t.replace(best.p, " ").split(" ").filter((w) => w && !FILLER.has(w)); return rest.length <= 1 ? best.id : null;
+  const rest = t.replace(best.p, " ").split(" ").filter((w) => w && !FILLER.has(w)); return rest.length === 0 ? best.id : null;
 }

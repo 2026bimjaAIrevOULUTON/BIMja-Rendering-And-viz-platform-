@@ -25,6 +25,8 @@
       "phrases": ["data centre overview", "data center overview", "datacentre overview", "data centre look", "data center look", "dc overview", "data centre setup", "data center setup"],
       "purpose": "The whole campus with a material for every recognised part: racks, containment, raised floor, plant, power and the site. The base look for stills and for the film.",
       "steps": [
+        { "do": "visibility.set", "show": "all" },
+        { "do": "section.clear" },
         { "do": "material.mode", "automatic": true },
         { "paint": "roads", "material": "asphalt" },
         { "paint": "fencing", "material": "painted steel green" },
