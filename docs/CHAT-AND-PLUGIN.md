@@ -41,6 +41,8 @@ so its tabs follow, or runs in-process when no app is running.
 
 ## The rendering studio's chat
 
+Data centre setups ("hot and cold aisles", "cooling", "power chain", "data centre film", "data centre setups" for the list), the invented data centre ("data centre demo") and the role skills and their updates from the repository ("skills", "check skill updates") are answered before any model is asked, the same on every PC: docs/DATA-CENTRE-SETUPS.md.
+
 The rendering studio (`render.html`, what opens after Export BIMja) has its own chat: the speech bubble in its
 toolbar. It answers with a command file (docs/STUDIO-COMMANDS.md) shown as a plan, and runs it when the person
 presses Run (`src/studio-chat.js`, `studio/lib/render-chat.js`; routes `GET /api/render-studio/chat/status` and

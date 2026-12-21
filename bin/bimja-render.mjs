@@ -31,6 +31,9 @@ const help = `bimja-render — BIMja Render & Viz platform
   viz render <project> [--state name] [--quality draft|final] [--panorama]   write render jobs with the edits applied
   viz plan <project> [--level name] [--out plan.svg]   plan drawing of a floor with a metre grid, viewpoints and paths
   viz sketch <project> '{"name":"Walk","points":[[x,y],...],"stops":[...]}' | @sketch.json   trace a sketched walkthrough
+  skills [list | check | install <code> | show <id>]   role skills and setups packs: what is on this PC, newer ones in the repository (check shows them, install takes the code it gave)
+  setups [<setup-id> --context ctx.json]   the data centre setups, or one as a command file for a saved scene.context
+  demo data-centre [--out file.bimja]   write the invented data centre (projects/demo-data-centre/) to try the setups on
   tool list | tool <name> '<json arguments>' | tool <name> @args.json   call any MCP tool from a shell (agents without MCP)`;
 if (!cmd || cmd === "help" || cmd === "--help") { console.log(help); process.exit(0); }
 if (cmd === "serve") { const { createAgent } = await import("../src/agent.js"); const a = createAgent({ port: +(opt("--port", arg === "--port" ? rest[0] : 7788)), state: true }); const link = await a.listen();
@@ -39,6 +42,9 @@ if (cmd === "serve") { const { createAgent } = await import("../src/agent.js"); 
   for (const sig of ["SIGINT", "SIGTERM"]) process.once(sig, () => process.exit(0)); }
 else if (cmd === "mcp") { const { serveMcp } = await import("../src/mcp.js"); serveMcp().on("close", () => process.exit(0)); } // the web app started by studio_launch stops with the MCP client
 else if (cmd === "chat" && arg) { const { chatCli } = await import("../src/chat.js"); const r = await chatCli(arg, { project: opt("--project") }); console.log(r.reply); if (r.steps?.length) console.error(r.steps.map((s) => `  ${s.ok ? "✓" : "✗"} ${s.tool} ${s.summary || ""}`).join("\n")); process.exit(0); }
+else if (cmd === "skills") { const sk = await import("../src/skills-online.js"); if (!arg || arg === "list") out(sk.skillsList()); else if (arg === "check") out(await sk.checkOnline()); else if (arg === "install" && rest[0]) { const c = await sk.checkOnline(); if (c.code !== rest[0]) { console.error(c.code ? `The repository now offers a different set (code ${c.code}): read it again with "skills check".` : "Nothing newer to install."); process.exit(1); } out(sk.installChecked({ code: rest[0] })); } else if (arg === "show" && rest[0]) console.log(sk.skillText(rest[0]).text); else if (arg === "reset") out(sk.resetInstalled()); else { console.error(help); process.exit(2); } }
+else if (cmd === "setups") { await import("../src/skills-online.js"); const st = await import("../src/studio-setups.js"); if (!arg) out(st.listSetups()); else { if (!opt("--context")) { console.error("--context ctx.json: a scene.context saved from the studio (render_studio_context)"); process.exit(2); } out(st.buildSetup(arg, json(opt("--context")))); } }
+else if (cmd === "demo" && (!arg || arg === "data-centre" || arg === "data-center")) { const d = await import("../src/demo-data-centre.js"); const f = opt("--out") || join(process.env.BIMJA_PROJECTS || (await import("node:url")).fileURLToPath(new URL("../projects", import.meta.url)), d.DEMO_FOLDER, d.DEMO_FILE); const r = d.writeDemoDataCentre(f); console.log(`${r.file}: invented data centre, ${r.elements} elements. Open it from the studio's Library (or say "data centre demo" in the studio chat).`); }
 else if (cmd === "engines") { const { detectEngines } = await import("../src/engines.js"); out(detectEngines()); }
 else if (cmd === "shots") { const { sceneBBox } = await import("../src/mcp.js"); const { autoShots } = await import("../studio/lib/shots.js"); const b = sceneBBox(arg); out({ ...b, shots: autoShots(b.bbox) }); }
 else if (cmd === "estimate") { const { estimate } = await import("../src/job.js"); out(estimate(json(arg))); }
