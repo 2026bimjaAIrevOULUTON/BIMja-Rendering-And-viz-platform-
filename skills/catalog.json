@@ -1,0 +1,57 @@
+{
+  "format": "bimja-skills-catalog",
+  "version": 1,
+  "repository": "https://github.com/2026bimjaAIrevOULUTON/BIMja-Rendering-And-viz-platform-",
+  "items": [
+    {
+      "id": "bimja-design-manager",
+      "kind": "skill",
+      "title": "Design manager",
+      "version": "1.0.0",
+      "path": "plugin/skills/bimja-design-manager/SKILL.md",
+      "bytes": 3032,
+      "sha256": "397c448f04bf4a2f94c3531f044d1b4dabcfdc69928d3f7d9867a2f60c80c5ab",
+      "summary": "Brief, audience, shot list from the setups, review gates and sign-off before a film or image set is rendered."
+    },
+    {
+      "id": "bimja-vdc",
+      "kind": "skill",
+      "title": "VDC lead",
+      "version": "1.0.0",
+      "path": "plugin/skills/bimja-vdc/SKILL.md",
+      "bytes": 3051,
+      "sha256": "d59047080e8c550b7346ab04f71d20e289a3767e1b353bec02ee8fd06f357b03",
+      "summary": "Model readiness, federation, coordinates, recognition of data centre parts and looks applied as command files with receipts."
+    },
+    {
+      "id": "bimja-discipline-lead",
+      "kind": "skill",
+      "title": "Discipline lead",
+      "version": "1.0.0",
+      "path": "plugin/skills/bimja-discipline-lead/SKILL.md",
+      "bytes": 2880,
+      "sha256": "6155f7f4ad305923727fc69d322356240e2559bef3e9bea61200c5ae8b47c37b",
+      "summary": "Checks each discipline (architecture, structure, cooling, white space, power, fire) is shown correctly before rendering."
+    },
+    {
+      "id": "bimja-engineering",
+      "kind": "skill",
+      "title": "Engineering review",
+      "version": "1.0.0",
+      "path": "plugin/skills/bimja-engineering/SKILL.md",
+      "bytes": 2725,
+      "sha256": "6bf50509ccf58f3addba5d9a5a6765cb4866047dd869a21c48f384395fc8b8a9",
+      "summary": "Technical correctness before issue: cooling path, aisle orientation, A/B power, redundancy, honest labels, no implied analysis."
+    },
+    {
+      "id": "setups-data-centre",
+      "kind": "setups",
+      "title": "Data centre setups",
+      "version": "1.0.0",
+      "path": "skills/data-centre/setups.json",
+      "bytes": 18575,
+      "sha256": "9b799124f55d5717a177c0b042c2d214aa28f696c5642e8f2515eb78886a112c",
+      "summary": "Overview, white space, hot and cold aisles, cooling and MEP, power chain, MEP coordination, section and a chaptered demonstration film."
+    }
+  ]
+}

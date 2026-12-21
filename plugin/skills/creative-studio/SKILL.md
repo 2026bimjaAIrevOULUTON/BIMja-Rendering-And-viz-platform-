@@ -50,6 +50,19 @@ their clone of the repository and lets you steer it while they watch.
    renders). Say an action was done only when its receipt
    row says `ok`. Details: docs/STUDIO-COMMANDS.md.
 
+7. Data centres: `render_studio_setups` lists ready-made setups (overview, white space, hot and cold aisles, cooling and
+   MEP, power chain, MEP coordination, section, a chaptered demonstration film). `render_studio_setup {setup}` turns one
+   into a command file from the names in the open model and says what it found, what is missing, the legend and the
+   checks; dry run it, show the person, then run. Never say a part is shown when the setup lists it as missing. To try
+   it without a real model, the person types "data centre demo" in the studio chat (an invented data centre).
+8. Role skills, newest first: at the start of a production call `studio_skills` and read the ones that apply with
+   `studio_skill {id}`: `bimja-design-manager` (brief, shot list, review gates), `bimja-vdc` (model readiness, setups as
+   command files), `bimja-discipline-lead` (each discipline shown correctly), `bimja-engineering` (technical review
+   before issue). They also ship in this plugin; `studio_skill` gives the newer one when the person has installed an
+   update. `studio_skills_check` fetches newer skills and setups from the repository online and lists them with a code:
+   show the person the list and only after they agree call `studio_skills_install {code}`. Details:
+   docs/DATA-CENTRE-SETUPS.md.
+
 The app also has its own chat box (bottom right) that does the same from the browser, with a free local model through
 Ollama or built-in commands. If `studio_setup` is the only tool, the repository isn't found yet: give the person its steps.
 

@@ -11,8 +11,8 @@ const lines = (receipt, ul) => { const out = []; for (const a of receipt.actions
 
 const button = document.getElementById("tbChat");
 export const chat = mountChat({ agent: agentInfo(), toggle: button, events: false, key: "bimja-render:studio-chat", title: "Studio chat", paths: { chat: "/render-studio/chat", status: "/render-studio/chat/status" },
-  placeholder: "e.g. make the walls concrete, white model with outlines, an orbit of 10 seconds", hint: "Say what you want done. You see the plan first; nothing changes until you press Run.", style: "top: 64px; bottom: auto; right: 12px; height: min(560px, calc(100vh - 90px));",
-  body: async (messages) => ({ messages, context: await sceneContext({ tree_depth: 0 }) }),
+  placeholder: "e.g. make the walls concrete, hot and cold aisles, data centre film, data centre demo", hint: "Say what you want done. You see the plan first; nothing changes until you press Run.", style: "top: 64px; bottom: auto; right: 12px; height: min(560px, calc(100vh - 90px));",
+  body: async (messages) => ({ messages, context: await sceneContext({ tree_depth: 4 }) }),
   onReply: async (r, bubble) => { if (!r.workflow) return ""; const ul = document.createElement("ul"); ul.className = "bj-plan"; bubble.append(ul); const dry = await runCommands(r.workflow, { dry: true }), said = lines(dry, ul); if (!dry.ok) return `(plan not runnable: ${said.join("; ")})`;
     const run = Object.assign(document.createElement("button"), { type: "button", className: "bj-run", textContent: `Run (${r.workflow.actions.length} step${r.workflow.actions.length === 1 ? "" : "s"})` }); bubble.append(run);
     run.onclick = async () => { run.disabled = true; run.textContent = "Running..."; const done = document.createElement("ul"); done.className = "bj-plan"; try { const rec = await runCommands(r.workflow); bubble.append(done); lines(rec, done); run.textContent = rec.ok ? "Done" : "Stopped"; } catch (e) { run.textContent = "Stopped"; const li = document.createElement("li"); li.className = "bad"; li.textContent = e.message; done.append(li); bubble.append(done); } };

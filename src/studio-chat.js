@@ -10,7 +10,7 @@
 //
 // What the model sees: the request, the names in the open scene (models, categories, views, videos, materials). With a
 // model on this PC nothing leaves it; with BIMJA_CHAT_URL set to a service, that service gets them. MIT licence, see LICENSE.
-import { COMMANDS, COMMAND_FORMAT, COMMAND_VERSION, checkWorkflow } from "../studio/lib/commands.js"; import { findModel, askModel, forgetModel, chatStatus } from "./chat.js";
+import { COMMANDS, COMMAND_FORMAT, COMMAND_VERSION, checkWorkflow } from "../studio/lib/commands.js"; import { findModel, askModel, forgetModel, chatStatus } from "./chat.js"; import { setupTurn, setupPrompt, SETUP_PHRASES } from "./studio-chat-setups.js";
 
 const fail = (m) => { throw Object.assign(new Error(m), { code: "bad_arg" }); };
 const OFFERED = ["material.set", "material.reset", "visibility.set", "camera.frame", "view.save", "view.go", "light.set", "display.set", "section.set", "section.clear", "video.add", "video.move", "video.set", "timeline.add", "timeline.clear", "timeline.intro", "site.set", "site.align", "site.context", "playback.start", "playback.stop", "render.photo", "render.video", "render.film", "message"];
@@ -25,12 +25,12 @@ export function sceneSheet(c) {
     c.bounds ? `Model box in metres (z up): min ${JSON.stringify(c.bounds.min)}, max ${JSON.stringify(c.bounds.max)}.` : "", `Saved views: ${(c.views || []).slice(0, 30).map((v) => v.name).join(", ") || "none"}.`, `Videos: ${(c.videos || []).map((v) => `${v.name} (${v.seconds} s)`).join(", ") || "none"}.`, `Timeline clips: ${(c.timeline || []).map((t) => t.name).join(", ") || "none"}.`,
     `Materials to use by name: ${(c.materials?.library || []).slice(0, 60).join(", ")}.`, `Display style now: ${c.display?.style || "?"}. Site: ${c.site ? `${c.site.latitude}, ${c.site.longitude}` : "not placed"}.`].filter(Boolean).join("\n"), 5000);
 }
-function systemPrompt(scene) {
+function systemPrompt(scene, more = "") {
   return [`You plan work in the BIMja rendering studio, a web app on the person's PC that shows BIM models and makes presentation pictures and films.`,
     `Answer with one JSON object and nothing else: {"say": "<one or two short sentences to the person>", "actions": [ ... ]}. Each action is {"do": "<command>", ...its fields}. Use an empty list when the person only asks a question, and answer it in "say".`,
     `A "select" picks elements: {"category": "Walls"} or {"name": "pump"} or {"class": "IfcWall"} or {"layer": "..."} or {"all": true}, or a list of those. Only use names that are listed below. Positions are metres, z up.`,
     `The person sees the plan and presses Run; renders are only added when they ask for a picture or a film. Never invent a site location: ask for it in "say".`,
-    `Commands (a ? marks an optional field):\n${commandSheet()}`, `Open now:\n${scene}`].join("\n\n");
+    `Commands (a ? marks an optional field):\n${commandSheet()}`, `Open now:\n${scene}`, more].filter(Boolean).join("\n\n");
 }
 /** The JSON object in a model's answer: plain, in a code fence, or with words around it. */
 export function jsonIn(text) {
@@ -43,7 +43,7 @@ const workflowOf = (actions, name) => ({ format: COMMAND_FORMAT, version: COMMAN
 // ---------------------------------------------------------------- without a model: a few plain phrases
 const norm = (s) => String(s).toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
 const pick = (q, list) => { const n = norm(q); if (!n) return null; const sing = n.replace(/ies$/, "y").replace(/s$/, ""); return list.find((x) => norm(x) === n) || list.find((x) => norm(x).replace(/s$/, "") === sing) || list.find((x) => norm(x).startsWith(n)) || list.find((x) => norm(x).includes(sing)) || null; };
-export const PHRASES = ["make <category> <material> (for example: make walls concrete)", "hide <category>, show everything", "reset materials", "white model, realistic, hidden line, illustration, x-ray", "sun 9am (5 to 20)", "go to <view>, save view <name>", "orbit 10 seconds (also dolly, crane, pan, truck)", "section around <category>, no section", "render picture, render film", "play <video>, stop"];
+export const PHRASES = [...SETUP_PHRASES, "make <category> <material> (for example: make walls concrete)", "hide <category>, show everything", "reset materials", "white model, realistic, hidden line, illustration, x-ray", "sun 9am (5 to 20)", "go to <view>, save view <name>", "orbit 10 seconds (also dolly, crane, pan, truck)", "section around <category>, no section", "render picture, render film", "play <video>, stop"];
 export function phraseTurn(text, c) {
   const t = String(text).trim().replace(/[.!?]+$/, ""), lo = t.toLowerCase(), cats = [...new Set((c?.models || []).flatMap((m) => Object.keys(m.categories || {})))].filter((x) => x !== "(none)"), lib = c?.materials?.library || [], views = (c?.views || []).map((v) => v.name), videos = (c?.videos || []).map((v) => v.name); let m;
   const sel = (words) => { const w = norm(words).replace(/^(the|all|every)\s+/, ""); if (!w || w === "everything" || w === "all" || w === "model") return { all: true }; const cat = pick(w, cats); return cat ? { category: cat } : { name: words.trim() }; }, plan = (say, ...actions) => ({ say, actions });
@@ -67,22 +67,23 @@ export function phraseTurn(text, c) {
 }
 
 /** One turn. body: { messages: [{ role, content }], context: the page's scene.context }. Returns { reply, workflow | null, engine, model?, problems? }. */
-export async function studioChatTurn(body, chat) {
+export async function studioChatTurn(body, chat, { projectsRoot } = {}) {
   const msgs = (Array.isArray(body?.messages) ? body.messages : []).filter((m) => m && ["user", "assistant"].includes(m.role) && typeof m.content === "string").slice(-8).map((m) => ({ role: m.role, content: m.content.slice(0, 3000) })); const last = [...msgs].reverse().find((m) => m.role === "user"); if (!last) fail("messages: at least one {role: 'user', content}");
   const scene = body.context && typeof body.context === "object" ? body.context : null, done = (plan, extra) => { const actions = Array.isArray(plan?.actions) ? plan.actions : []; if (!actions.length) return { reply: String(plan?.say || "Done.").slice(0, 2000), workflow: null, ...extra }; const c = checkWorkflow(workflowOf(actions, last.content)); return c.ok ? { reply: String(plan.say || "Here is the plan.").slice(0, 2000), workflow: c.workflow, ...extra } : { reply: null, errors: c.errors, ...extra }; };
   const phrases = () => { const p = phraseTurn(last.content, scene); if (p) { const r = done(p, { engine: "commands" }); if (r.reply != null) return r; } return null; };
   const { cfg, found, local } = await findModel(chat);
+  const pre = await setupTurn(last.content, scene, { projectsRoot, model: found.engine === "llm" }); if (pre) return pre; /* ready-made setups, the demo and the skills: the same answer with or without a model */
   if (found.engine !== "llm") { const st = await chatStatus(chat); return phrases() || { reply: `I didn't catch that. Without a language model I understand:\n- ${PHRASES.join("\n- ")}\n\n${st.enable_model}`, workflow: null, engine: "commands" }; }
   if (last.content.trim().split(/\s+/).length <= 6 && !/,|;|\band\b|\bthen\b/i.test(last.content)) { const p = phraseTurn(last.content, scene); if (p?.actions?.length) { const r = done(p, { engine: "commands" }); if (r.reply != null) return r; } } /* a short plain phrase needs no model: a model on a CPU can take minutes */
-  const convo = [{ role: "system", content: systemPrompt(sceneSheet(scene)) }, ...msgs], extra = { engine: "llm", model: found.model, local };
+  const convo = [{ role: "system", content: systemPrompt(sceneSheet(scene), setupPrompt(last.content)) }, ...msgs], extra = { engine: "llm", model: found.model, local };
   try { let text = await askModel(cfg, found.model, convo), plan = jsonIn(text), r = plan ? done(plan, extra) : { reply: null, errors: [{ path: "", message: "the answer was not a JSON object" }] };
     if (r.reply == null) { text = await askModel(cfg, found.model, [...convo, { role: "assistant", content: text.slice(0, 3000) }, { role: "user", content: `That could not be used: ${r.errors.slice(0, 6).map((e) => `${e.path} ${e.message}`.trim()).join("; ")}. Answer again with one corrected JSON object only.` }]); plan = jsonIn(text); r = plan ? done(plan, extra) : r; }
     if (r.reply != null) return r; const p = phrases(); return p ? { ...p, note: "The model's plan did not pass the checks, so the built-in phrases were used." } : { reply: `The model (${found.model}) did not give a plan I can check: ${r.errors.slice(0, 3).map((e) => `${e.path} ${e.message}`.trim()).join("; ")}. Say it another way, or use one of: ${PHRASES.slice(0, 4).join("; ")}.`, workflow: null, problems: r.errors.slice(0, 10), ...extra };
   } catch (e) { forgetModel(); const p = phrases(); const why = `The model at ${cfg.url} did not answer (${e.name === "TimeoutError" ? `no answer in ${cfg.timeout_s} s` : e.message}).`; return p ? { ...p, note: `${why} The built-in phrases were used.` } : { reply: `${why} Without it I understand:\n- ${PHRASES.join("\n- ")}`, workflow: null, engine: "commands" }; }
 }
 /** The agent's routes: GET /api/render-studio/chat/status, POST /api/render-studio/chat. */
-export function studioChatRoutes({ json, readBody, chat }) {
+export function studioChatRoutes({ json, readBody, chat, projectsRoot }) {
   return async (req, res, p) => { if (p === "/api/render-studio/chat/status" && req.method === "GET") { const s = await chatStatus(chat); return json(res, 200, { ...s, phrases: PHRASES }); }
     if (p !== "/api/render-studio/chat" || req.method !== "POST") return false;
-    try { const b = JSON.parse((await readBody(req, 4 * 1024 * 1024)).toString("utf8") || "{}"); return json(res, 200, await studioChatTurn(b, chat)); } catch (e) { return json(res, e.code === "bad_arg" || e instanceof SyntaxError ? 400 : 500, { error: e.message }); } };
+    try { const b = JSON.parse((await readBody(req, 4 * 1024 * 1024)).toString("utf8") || "{}"); return json(res, 200, await studioChatTurn(b, chat, { projectsRoot })); } catch (e) { return json(res, e.code === "bad_arg" || e instanceof SyntaxError ? 400 : 500, { error: e.message }); } };
 }
