@@ -1,0 +1,75 @@
+{
+ "format": "bimja-studio-commands",
+ "version": 1,
+ "name": "Example: one raw MP4 clip of the invented data centre, no titles or labels",
+ "requires": {
+  "models": [
+   "Invented data centre"
+  ]
+ },
+ "actions": [
+  {
+   "do": "display.set",
+   "style": "realistic"
+  },
+  {
+   "do": "video.add",
+   "name": "Raw clip 01 aerial",
+   "keys": [
+    {
+     "position": [
+      -70,
+      -80,
+      70
+     ],
+     "target": [
+      110,
+      70,
+      5
+     ]
+    },
+    {
+     "position": [
+      110,
+      -110,
+      60
+     ],
+     "target": [
+      110,
+      70,
+      5
+     ],
+     "seconds": 4
+    },
+    {
+     "position": [
+      290,
+      -80,
+      70
+     ],
+     "target": [
+      110,
+      70,
+      5
+     ],
+     "seconds": 4
+    }
+   ]
+  },
+  {
+   "do": "video.check",
+   "name": "Raw clip 01 aerial",
+   "fps": 24
+  },
+  {
+   "do": "render.video",
+   "video": "Raw clip 01 aerial",
+   "width": 1280,
+   "height": 720,
+   "fps": 24,
+   "quality": "standard",
+   "name": "raw-clip-01-aerial",
+   "note": "8 s at 24 frames a second is 193 frames at 1280 by 720: tell the person before running"
+  }
+ ]
+}

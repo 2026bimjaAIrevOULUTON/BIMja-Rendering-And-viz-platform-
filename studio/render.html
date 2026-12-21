@@ -256,6 +256,13 @@
         <label>Tile address for satellite pictures<input type="text" id="ctxTiles" placeholder="https://.../{z}/{x}/{y}.jpg?key=YOUR-KEY" autocomplete="off" spellcheck="false" data-tip="From your imagery provider (MapTiler, Mapbox, Esri and others), with your key. Kept in this browser only. Its terms decide what you may render and publish"></label>
         <label>Credit line for those pictures<input type="text" id="ctxCredit" maxlength="120" placeholder="as your provider asks, for example © Provider"></label>
         <p class="hint" id="ctxNote">Nothing is fetched until you press a button here.</p>
+        <p class="hint"><b>Reference picture.</b> A site plan, an aerial photo or a page of a PDF saved as a picture, laid flat over the site from places you know in both. It stays on this PC, and the model is never moved. A visual reference, not a survey.</p>
+        <div class="row"><label class="btn" tabindex="0" data-tip="A PNG, JPG or WebP picture from this PC">Add a picture<input type="file" id="ovFile" accept="image/png,image/jpeg,image/webp" hidden></label><label class="grow">Picture<select id="ovList"></select></label></div>
+        <div class="row"><label class="grow">See-through to solid<input type="range" id="ovOpacity" min="0" max="1" step="0.05" value="0.7"></label><label>Height (m)<input type="number" id="ovElev" step="0.1" data-tip="The height the picture lies at, in the model's metres"></label><label class="check"><input type="checkbox" id="ovShow" checked> Show</label></div>
+        <div class="row wrap"><button class="btn" id="ovPoints" data-tip="Click a place on the picture, then the same place on the model. Three places or more put the picture where it belongs">Place with points</button><button class="btn small" id="ovTop" data-tip="Look straight down, north up, to compare the picture with the model">Look from above</button><button class="btn small" id="ovApprove" data-tip="Keep this placement with the project as the approved one">Approve</button></div>
+        <div class="row"><label>Turn (°)<input type="number" id="ovTurn" step="0.1" value="0"></label><label>East (m)<input type="number" id="ovDx" step="0.1" value="0"></label><label>North (m)<input type="number" id="ovDy" step="0.1" value="0"></label><button class="btn small" id="ovNudge" data-tip="Turn and move the picture by these amounts, by hand">Adjust</button></div>
+        <div class="row wrap"><button class="btn small" id="ovUndo" data-tip="Take back the last change to this picture">Undo</button><button class="btn small" id="ovReset" data-tip="Back to how it was added: not placed, over the model">Reset</button><button class="btn small" id="ovRemove">Remove</button></div>
+        <p class="hint" id="ovNote"></p>
         <p class="hint"><b>Live globe.</b> The real Earth under the model, streamed while you look: fly up to see the site in its district and on the planet. It fetches pictures for what you look at, so the map service sees where the site is.</p>
         <label>Live globe under the model<select id="earthSrc"><option value="off">Off</option><option value="streets">Streets map (OpenStreetMap)</option><option value="nasa">NASA daily satellite from afar, streets map near (no key)</option><option value="imagery">Satellite pictures (my own tile address)</option><option value="google">Google 3D tiles (my own Google key, for looking only)</option></select></label>
         <div class="row"><label class="grow">Google Map Tiles API key<input type="password" id="earthKey" autocomplete="off" spellcheck="false" placeholder="your own key" data-tip="From your own Google Cloud account, with the Map Tiles API turned on. Kept in this browser only, never in the project or a command file. Google's terms: nothing saved, nothing traced, so rendered pictures and films leave these tiles out"></label><label>Model above its ground (m)<input type="number" id="earthLift" step="0.5" value="0" data-tip="Raise or lower the model on the globe"></label></div>
@@ -289,6 +296,10 @@
   <p class="hint" id="appNote"></p><button class="btn quiet" id="appReplace" hidden>Replace that file</button>
   <div id="appRecent" class="list"></div>
   <div class="row end"><button class="btn quiet" id="projClose">Close</button></div></dialog>
+<dialog id="ovDialog" class="rs-dialog"><h2>Place the picture with points</h2>
+  <p class="hint">Click a place on the picture that you can also find on the model (a building corner, a gate, a road crossing). The picture steps aside: click the same place on the model. Three places or more, spread out and not on one line. Tick <b>check</b> on an extra place to measure how well the picture fits without using it.</p>
+  <canvas id="ovCanvas" class="ov-pic"></canvas><div id="ovPts" class="list"></div><p class="hint" id="ovFit"></p>
+  <div class="row end"><button class="btn quiet" id="ovClose">Close</button><button class="btn accent" id="ovApply">Place the picture</button></div></dialog>
 <dialog id="commands" class="rs-dialog cmd-dialog"><h2>Commands (JSON)</h2>
   <p class="hint">An assistant (the Creative Studio plugin, or any chat) writes a command file: materials, views, camera paths, section box, timeline, renders. Import it or paste it here. The list shows what each action will do before anything changes.</p>
   <div class="row"><label class="btn accent" tabindex="0">Import JSON file<input type="file" id="cmdFile" accept=".json,application/json" hidden></label><span class="grow hint" id="cmdFileName"></span><button class="btn quiet" id="cmdContext" data-tip="What is open (models, tree, views, videos, materials) as a file for the assistant">Save scene context</button><button class="btn quiet" id="cmdCatalogue" data-tip="Every command with its fields, as a file for the assistant">Save command list</button></div>
@@ -300,6 +311,7 @@
 <script type="module" src="lib/render-tree.js"></script>
 <script type="module" src="lib/render-panels.js"></script>
 <script type="module" src="lib/render-interior.js"></script>
+<script type="module" src="lib/render-overlay.js"></script>
 <script type="module" src="lib/render-commands.js"></script>
 <script type="module" src="lib/render-path-editor.js"></script>
 <script type="module" src="lib/render-chat.js"></script>

@@ -184,3 +184,5 @@ body[data-mode=video] #hud, body[data-mode=video] .rs-info, body[data-mode=film]
 .path-edit .path-no { text-align: center; font-size: 12px; opacity: .85; align-self: center; } .path-edit .row.three { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; } .path-edit .row.three input { width: 100%; min-width: 0; } .path-edit .row.wrap { flex-wrap: wrap; gap: 4px; }
 .tl-side { display: grid; gap: 4px; justify-items: stretch; text-align: right; } .tl-side .btn { text-align: center; font-size: 12px; padding: 3px 8px; }
 .tl-side [data-tip]:hover::after { left: auto; right: 0; }
+.ov-pic { display: block; max-width: 100%; margin: 6px auto; cursor: crosshair; border: 1px solid var(--line); border-radius: var(--r-s); }
+#ovPts .item { cursor: default; } #ovPts .item input[type=number] { width: 92px; } #ovPts .item label { display: flex; gap: 4px; align-items: center; margin: 0; }
