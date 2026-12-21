@@ -364,8 +364,13 @@ The same panel places the model on the Earth and brings its surroundings in.
   line they ask for. The address stays in this browser; it is not saved in the project file.
 - **Live globe under the model.** The real Earth in place of the studio's own sky and ground, streamed while you look.
   Choose **Streets map (OpenStreetMap)** or **Satellite pictures (my own tile address)** and fly up: the site sits in
-  its district, its country and on the planet, and a site intro comes down onto real map pictures. These two are also
-  in rendered pictures and films. **Google 3D tiles** shows Google's photorealistic 3D city model around the site with
+  its district, its country and on the planet, and a site intro comes down onto real map pictures. **NASA daily satellite** needs no key
+  or account: the real satellite picture of the latest full day (NASA GIBS, clouds included, about 250 m a pixel) on
+  the planet and the region, and the streets map near the site, where that picture is too coarse. These are also
+  in rendered pictures and films. Sharp satellite pictures of the site itself are not free of a key anywhere: Esri's
+  World Imagery needs an ArcGIS account (a free ArcGIS Location Platform key covers 2 million tiles a month; paste
+  its tile address under **Tile address for satellite pictures**), MapTiler and Mapbox the same, and Sentinel-2
+  cloudless (EOX) needs their licence for commercial work. **Google 3D tiles** shows Google's photorealistic 3D city model around the site with
   your own Google Map Tiles API key (from your Google Cloud account; kept in this browser only). It is for looking
   only: rendered pictures and films leave Google's tiles out, because Google's terms allow no saving and no tracing.
   **Model above its ground** raises or lowers the model on the globe. The globe is drawn behind the model, so ground
