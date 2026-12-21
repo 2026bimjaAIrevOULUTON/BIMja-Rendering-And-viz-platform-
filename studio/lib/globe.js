@@ -42,7 +42,8 @@ export function introKeys(intro, { seconds = 12, step = 0.25 } = {}) {
   if (!(seconds >= 2 && seconds <= 600)) throw new Error("seconds: 2 to 600"); const n = Math.max(8, Math.round(seconds / step)); return Array.from({ length: n + 1 }, (_, i) => { const c = introCamera(intro, i / n); return { position: c.position, target: c.target, fov: c.fov, d: i ? seconds / n : 0 }; });
 }
 /** A site as typed: numbers checked, with the reason when one is wrong. */
-export function checkSite({ latitude, longitude, north = 0 } = {}) {
+export function checkSite({ latitude, longitude, north = 0, at } = {}) {
   if (!(Number.isFinite(latitude) && latitude >= -90 && latitude <= 90)) throw new Error("latitude: -90 to 90 degrees (north is positive)"); if (!(Number.isFinite(longitude) && longitude >= -180 && longitude <= 180)) throw new Error("longitude: -180 to 180 degrees (east is positive)");
-  if (!Number.isFinite(north)) throw new Error("north: degrees"); return { lat: latitude, lon: longitude, north };
+  if (!Number.isFinite(north)) throw new Error("north: degrees"); if (at != null && !(Array.isArray(at) && Number.isFinite(at[0]) && Number.isFinite(at[1]))) throw new Error("at: [x, y], the model point that sits at the latitude and longitude");
+  return { lat: latitude, lon: longitude, north, ...(at ? { at: [at[0], at[1]] } : {}) }; /* without `at` the middle of the model sits there */
 }
