@@ -122,7 +122,7 @@ and the receipt carries a warning that names the models, so that an ambiguous ta
 | `models.open` | Open .bimja files from the Library on this PC (the projects folder and the Navisworks export folder), by file name. | `files` (needed), `replace` |
 | `models.remove` | Take one open model out of the scene. Materials, light, views and videos stay. | `model` (needed) |
 | `project.open` | Open a project: by name (saved in the projects folder on this PC) or by path (one .bimjaapp file, with its models inside). Models, materials, light, views, videos, timeline. | `name`, `path` |
-| `project.save` | Save the project. path: the whole project as one .bimjaapp file anywhere on this PC, every open model inside (the receipt gives the file written, its revision and size). name: in the projects folder on this PC (it points at the exported model files). Neither: where it was saved or opened last. | `name`, `path`, `overwrite`, `embedded_only`, `media` |
+| `project.save` | Save the project. path: the whole project as one .bimjaapp file anywhere on this PC, every open model inside (the receipt gives the file written, its revision and size). name: in the projects folder on this PC (it points at the exported model files). Neither: where it was saved or opened last. | `name`, `path`, `overwrite`, `embedded_only`, `media`, `keep_media` |
 | `project.inspect` | What a .bimjaapp file holds, without opening it: name, revision, models with sizes and checksums, counts of views, videos and material rules. | `path` |
 | `project.validate` | Check a .bimjaapp file: its directory, the manifest and (deep) every checksum. | `path`, `deep` |
 | `project.recover` | Save what is whole in a damaged or cut-off .bimjaapp file as a new file beside it; says which models were lost. | `path` (needed) |
@@ -371,8 +371,9 @@ so the exported .bimja files and their folder are not needed. Nothing leaves the
   says where the open project is saved, or with `path` sets where the next `project.save` writes.
 - The handover's names run as these: `project.save_as`, `project.export` (the same save with `embedded_only`),
   `project.import`, `project.location.get`, `project.location.set`.
-- `media`: rendered pictures and films (paths under the renders folder, as render receipts give them) are kept in
-  the file too.
+- `media`: rendered pictures and films go into the file too, by the `file` path their render receipt gives. They stay
+  in it across later saves (`keep_media: false` leaves them out); a file that is not found is named in
+  `media_not_found`.
 
 The file is a ZIP without compression (any zip tool lists it): `manifest.json` (format `bimja-app-project`,
 version, id, revision, sizes and checksums), `scene.json` (the studio's settings), `models/NN-<name>.bimja` and
