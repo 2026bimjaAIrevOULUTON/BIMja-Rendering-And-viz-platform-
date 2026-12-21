@@ -28,7 +28,13 @@ their clone of the repository and lets you steer it while they watch.
    what each action will do and any warning, then run it. Before a render say the frames and the size. A long render
    answers `running` with an id for `render_studio_receipt`; `render_studio_cancel` stops it. Without MCP, give the
    person the JSON as a `.json` file: they import it with the **{ }** button (Commands) in the studio. A camera path is
-   a file with one `video.add`. Details: docs/STUDIO-COMMANDS.md.
+   a file with one `video.add`. Discover, never assume: the studio's address is the link it printed (port 7788 unless
+   the person chose another), and the models, views and videos are whatever `render_studio_context` returns now.
+   `render_studio_diagnostics` gives measured figures (geometry against the budget, frame time, each camera path in
+   metres, seconds and average speed, what was drawn against what steadying made of it, clips against their videos):
+   read it before explaining a long or odd camera path. A walk at walking speed across a site runs for many minutes;
+   `video.set {name, duration}` fits the same path into a film length. Say an action was done only when its receipt
+   row says `ok`. Details: docs/STUDIO-COMMANDS.md.
 
 The app also has its own chat box (bottom right) that does the same from the browser, with a free local model through
 Ollama or built-in commands. If `studio_setup` is the only tool, the repository isn't found yet: give the person its steps.

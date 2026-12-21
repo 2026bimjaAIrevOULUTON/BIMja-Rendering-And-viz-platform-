@@ -33,3 +33,42 @@ export function cameraAtTime(walk, t) {
   const f0 = k[i].fov || 50, f1 = k[i + 1].fov || 50;
   return { position: curve((x) => x.position), target: curve((x) => x.target), fov: f0 + (f1 - f0) * u };
 }
+
+// ---------------------------------------------------------------- measuring and re-timing a video
+/** Metres the camera travels in a video (a cut travels nothing). Along the curve for short videos, stop to stop for long ones. */
+export function pathLength(walk) {
+  const k = walk.keys || [], n = k.length; if (n < 2) return 0; const T = walkTimes(walk); let L = 0;
+  for (let i = 1; i < n; i++) { if (k[i].cut || T[i] <= T[i - 1]) continue;
+    if (n > 300) { L += dist(k[i].position, k[i - 1].position); continue; }
+    let p = k[i - 1].position; for (let s = 1; s <= 8; s++) { const q = cameraAtTime(walk, T[i - 1] + ((T[i] - T[i - 1]) * s) / 8 - (s === 8 ? 1e-9 : 0)).position; L += dist(p, q); p = q; } }
+  return L;
+}
+/**
+ * The same camera path in `seconds`: every move takes the same share of the time as before. Stops that would come closer
+ * together than `minGap` seconds are left out (the curve through the others is the same road), cuts and the two ends stay.
+ */
+export function retimeKeys(keys, seconds, minGap = 0.08) {
+  const n = keys.length, T = walkTimes({ keys }), total = T[n - 1] || 0; const copy = (k, d) => { const { t: _t, ...rest } = k; return { ...rest, position: [...k.position], target: [...k.target], d }; };
+  if (n < 2 || !(total > 0) || !(seconds > 0)) return keys.map((k, i) => copy(k, i ? T[i] - T[i - 1] : 0));
+  const f = seconds / total, out = []; let last = 0;
+  for (let i = 0; i < n; i++) { const t = T[i] * f, k = keys[i]; if (i && !k.cut && i < n - 1 && !keys[i + 1].cut && (t - last < minGap || seconds - t < minGap)) continue; out.push(copy(k, i && !k.cut ? Math.max(0.05, t - last) : 0)); last = t; }
+  return out;
+}
+/** The same camera path run backwards: last stop first, the same seconds between the same two stops, cuts where they were. */
+export function reverseKeys(keys) {
+  const n = keys.length, T = walkTimes({ keys });
+  return keys.map((_, j) => { const m = n - 1 - j, k = keys[m]; const { t: _t, cut: _c, ...rest } = k; const cut = j > 0 && !!keys[m + 1].cut; return { ...rest, position: [...k.position], target: [...k.target], d: j && !cut ? T[m + 1] - T[m] : 0, ...(cut ? { cut: true } : {}) }; });
+}
+/** A short fingerprint of a camera path (positions, targets, lens, timing): two videos with the same one move the same. */
+export function walkSig(keys) {
+  let h = 2166136261; const add = (v) => { h ^= Math.round(v * 1000) | 0; h = Math.imul(h, 16777619); };
+  for (const k of keys || []) { for (const v of k.position) add(v); for (const v of k.target) add(v); add(k.fov || 50); add(typeof k.d === "number" ? k.d : typeof k.t === "number" ? k.t : 4); add(k.cut ? 1 : 0); }
+  return `${(keys || []).length}-${(h >>> 0).toString(36)}`;
+}
+/** What a video is, in numbers: stops, metres, seconds, average speed, and for a walk drawn on a plan what was drawn and what steadying made of it. */
+export function pathReport(walk) {
+  const r3 = (v) => Number(v.toFixed(3)); const T = walkTimes(walk), seconds = T.at(-1) || 0, length = pathLength(walk), w = walk.interior;
+  const drawn = w?.drawn?.length > 1 ? w.drawn.slice(1).reduce((s, p, i) => s + Math.hypot(p[0] - w.drawn[i][0], p[1] - w.drawn[i][1]), 0) : null;
+  return { name: walk.name, revision: walkSig(walk.keys), kind: w ? "walk drawn on a plan" : "stops", stops: walk.keys.length, length_m: r3(length), seconds: r3(seconds), average_speed_m_per_s: seconds > 0 ? r3(length / seconds) : 0, units: "metres", up: "z",
+    ...(w ? { drawn: { points: w.drawn?.length || 0, length_m: drawn == null ? null : r3(drawn) }, added_by_steadying_m: drawn == null ? null : r3(length - drawn), floor_m: w.floor ?? null, eye_height_m: w.eye ?? null, timing: w.timing || "walking speed", ...(w.timing === "film length" ? { asked_seconds: w.seconds } : { walking_speed_m_per_s: w.speed ?? null }), went_around_obstacles: "the steadied line stays within 0.9 m of the drawn one" } : {}) };
+}

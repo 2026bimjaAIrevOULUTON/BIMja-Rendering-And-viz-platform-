@@ -24,6 +24,7 @@ const cmd = (name, description, properties = {}, required = [], extra = {}) => (
 /** Every command: { name, description, schema (JSON Schema of its fields besides "do"), changes (false: only reads), slow (true: renders) }. */
 export const COMMANDS = [
   cmd("scene.context", "What is open: models, views, videos, timeline clips, materials in use, light, display style, section box. tree_depth adds the model tree's branches down to that depth with element counts.", { tree_depth: num("0 to 6 (default 0: no tree)", 0, 6) }, [], { changes: false }),
+  cmd("scene.diagnostics", "Measured figures of the studio as it runs: geometry held in detail against the budget, parts loading or failed, draw calls, frame time, memory where the browser tells it, every video with its length in metres and seconds (and for a drawn walk what was drawn against what steadying made), timeline clips against their videos.", {}, [], { changes: false }),
   cmd("message", "Show a short note on the studio's status line.", { text: str("the note", 500) }, ["text"], { changes: false }),
   cmd("models.open", "Open .bimja files from the Library on this PC (the projects folder and the Navisworks export folder), by file name.", { files: { type: "array", items: str("file name, for example site.bimja", 300), minItems: 1, maxItems: 100 }, replace: bool("true: close what is open first (default false: add)") }, ["files"]),
   cmd("models.remove", "Take one open model out of the scene. Materials, light, views and videos stay.", { model: str("the model's name", 300) }, ["model"]),
@@ -44,10 +45,13 @@ export const COMMANDS = [
   cmd("display.set", "The display style of the view and of what is rendered.", { style: { type: "string", enum: ["realistic", "white", "hidden", "illustration", "xray"] }, outlines: bool("drawn outlines on or off (where the style allows)") }),
   cmd("section.set", "Switch a section box on: a box given, or one around the elements of a select (margin in metres around them).", { box, select, margin: num("metres around the select (default 0.3)", 0, 50) }),
   cmd("section.clear", "Switch the section box off."),
-  cmd("video.add", "Make a video (a camera path): a list of stops the camera travels through, or the names of saved views. A video of the same name is replaced. This is also the format of a saved camera path.", { name: str("video name", 80), keys: { type: "array", items: key, minItems: 2, maxItems: 2000 }, views: { type: "array", items: str("view name"), minItems: 2, maxItems: 500 }, seconds: num("seconds between stops where a stop gives none (default 4)", 0.1, 600) }, ["name"]),
-  cmd("video.check", "Check a video before rendering: length, frames at a frame rate, fastest move, stops outside the model or below its ground, stops inside the section box.", { name: str("video name", 80), fps: num("frames a second (default 30)", 1, 120) }, ["name"], { changes: false }),
+  cmd("video.add", "Make a video (a camera path): a list of stops the camera travels through, or the names of saved views. A video of the same name is replaced. This is also the format of a saved camera path.", { name: str("video name", 80), keys: { type: "array", items: key, minItems: 2, maxItems: 2000 }, views: { type: "array", items: str("view name"), minItems: 2, maxItems: 500 }, seconds: num("seconds between stops where a stop gives none (default 4)", 0.1, 600), duration: num("film length: the whole video in this many seconds, whatever the stops' own times add up to (each move keeps its share)", 1, 7200) }, ["name"]),
+  cmd("video.set", "Change a video as a whole: duration fits the same camera path into that many seconds (a film length instead of a walking speed), reverse runs it backwards, rename gives it a new name.", { name: str("video name", 80), duration: num("seconds for the whole video", 1, 7200), reverse: bool("run the path backwards"), rename: str("new name", 80) }, ["name"]),
+  cmd("video.copy", "Copy a video under a new name.", { name: str("video name", 80), as: str("name of the copy (default: the name with a number)", 80) }, ["name"]),
+  cmd("video.check", "Check a video before rendering: length, frames at a frame rate, fastest move, stops outside the model or below its ground, stops inside the section box.", { name: str("video name", 80), fps: num("frames a second (default 30)", 1, 120), keys: bool("also return the video as a camera path file, under path_file (the format of Save path)") }, ["name"], { changes: false }),
   cmd("video.remove", "Remove a video.", { name: str("video name", 80) }, ["name"]),
-  cmd("timeline.add", "Put a video on the timeline as a clip, with the section box and display style that are on.", { video: str("video name", 80), name: str("clip name (default: the video's)", 80), in: { type: "string", enum: ["cut", "fade"], description: "how the clip starts (default cut)" }, fade: num("seconds of the fade", 0.1, 10) }, ["video"]),
+  cmd("timeline.add", "Put a video on the timeline as a clip, with the section box and display style that are on.", { video: str("video name", 80), name: str("clip name (default: the video's)", 80), in: { type: "string", enum: ["cut", "fade"], description: "how the clip starts (default cut)" }, fade: num("seconds of the fade", 0.1, 10), linked: bool("true: the clip follows its video when the video changes; false (default): it keeps the path it was added with and is marked when the video changes") }, ["video"]),
+  cmd("timeline.update", "Bring clips up to date with the videos they were made from. Without clip: every clip whose video changed since.", { clip: str("clip name (default: all that fell behind)", 80) }),
   cmd("timeline.clear", "Take every clip off the timeline."),
   cmd("render.photo", "Render an image and save it on this PC (renders folder).", { view: str("a saved view to render (default: the view on screen)"), ...size, format: { type: "string", enum: ["jpg", "png"] }, samples: num("passes per image, more is cleaner (default 8)", 1, 64), name: str("file name without extension", 60) }, [], { slow: true }),
   cmd("render.video", "Render a video to an MP4 (H.264) and save it on this PC.", { video: str("video name", 80), ...size, fps: num("frames a second (default 30)", 1, 120), quality: { type: "string", enum: ["standard", "high", "best"] }, name: str("file name without extension", 60) }, ["video"], { slow: true }),
@@ -59,7 +63,7 @@ export const commandNamed = (name) => BY_NAME.get(name) || null;
 /** What the studio can and cannot do through commands, for an assistant that plans a production. */
 export const CAPABILITIES = {
   supported: ["several models in one scene", "model tree and selects by id, tree branch, name, category, class, layer, material, source file", "visibility", "library materials and colours as studio overrides (the model file is never changed)", "saved views and Navisworks viewpoints", "camera paths (videos) with timed stops and cuts", "section box", "timeline of clips with cuts and fades", "display styles", "sun, sky and ground", "JPG and PNG images", "MP4 (H.264) videos and films", "projects saved on this PC", "receipts for every run"],
-  not_yet: ["globe and geographic placement", "annotations anchored to the model", "imported video footage, footage tracking, motion graphics", "audio, music and narration", "more than one video track"],
+  not_yet: ["globe and geographic placement", "element properties", "weather", "playing a video in the view by command", "trimming, splitting and reordering clips by command", "collision avoidance beyond the walk drawn on a floor plan", "dolly, crane and orbit moves as ready-made modes (a video.add with stops makes them)", "annotations anchored to the model", "imported video footage, footage tracking, motion graphics", "audio, music and narration", "more than one video track"],
   units: "metres, z up, the model's own frame (as exported from Navisworks)",
 };
 
@@ -90,6 +94,7 @@ function extra(a) {
   if (a.do === "material.reset") { sel(false); if (a.select == null && a.all !== true) out.push({ path: "select", message: "give a select, or all: true" }); }
   if (a.do === "section.set") { sel(false); if ((a.box == null) === (a.select == null)) out.push({ path: "box", message: "give a box or a select (one of them)" }); else if (a.box && a.box.min?.some?.((v, i) => !(v < a.box.max?.[i]))) out.push({ path: "box", message: "min must be below max on every axis" }); }
   if (a.do === "video.add" && (a.keys == null) === (a.views == null)) out.push({ path: "keys", message: "give keys or views (one of them)" });
+  if (a.do === "video.set" && a.duration == null && a.reverse !== true && a.rename == null) out.push({ path: "duration", message: "give duration, reverse: true or rename" });
   if (a.do === "camera.set" || a.do === "view.save") { if ((a.position == null) !== (a.target == null)) out.push({ path: "position", message: "position and target go together" }); }
   for (const [i, k] of (a.do === "video.add" && Array.isArray(a.keys) ? a.keys : []).entries()) if (Array.isArray(k?.position) && Array.isArray(k?.target) && k.position.every((v, n) => v === k.target[n])) out.push({ path: `keys[${i}]`, message: "position and target are the same point" });
   return out;
@@ -102,14 +107,18 @@ function extra(a) {
 export function checkWorkflow(input) {
   const errors = []; let w = input; if (typeof w === "string") { try { w = JSON.parse(w); } catch (e) { return { ok: false, name: null, actions: [], workflow: null, errors: [{ action: null, path: "", message: `not JSON: ${e.message}` }] }; } }
   if (Array.isArray(w)) w = { format: COMMAND_FORMAT, version: COMMAND_VERSION, actions: w }; else if (w && typeof w === "object" && typeof w.do === "string") w = { format: COMMAND_FORMAT, version: COMMAND_VERSION, actions: [w] };
+  if (w && typeof w === "object" && typeof w.command === "string" && w.actions == null) w = { format: COMMAND_FORMAT, version: COMMAND_VERSION, actions: [w] }; /* one command in the handover's envelope */
   if (!w || typeof w !== "object") return { ok: false, name: null, actions: [], workflow: null, errors: [{ action: null, path: "", message: "a command file is a JSON object" }] };
+  if (Array.isArray(w.actions)) w = { ...w, actions: w.actions.map(plainAction) };
   if (w.format !== COMMAND_FORMAT) errors.push({ action: null, path: "format", message: `must be "${COMMAND_FORMAT}"` });
   if (w.version != null && !(Number.isInteger(w.version) && w.version >= 1 && w.version <= COMMAND_VERSION)) errors.push({ action: null, path: "version", message: `this studio reads version ${COMMAND_VERSION}` });
   if (w.name != null && (typeof w.name !== "string" || w.name.length > 120)) errors.push({ action: null, path: "name", message: "must be text of 120 characters or fewer" });
   if (!Array.isArray(w.actions) || !w.actions.length) errors.push({ action: null, path: "actions", message: "must be a list with one action or more" }); else if (w.actions.length > 2000) errors.push({ action: null, path: "actions", message: "takes 2,000 actions at most" });
   const actions = [];
   for (const [i, a] of (Array.isArray(w.actions) ? w.actions.slice(0, 2000) : []).entries()) {
-    const c = a && typeof a === "object" && !Array.isArray(a) ? commandNamed(a.do) : null; actions.push({ index: i, do: a?.do ?? null, changes: c ? c.changes !== false : false, slow: !!c?.slow });
+    const c = a && typeof a === "object" && !Array.isArray(a) ? commandNamed(a.do) : null; const other = !c && typeof a?.do === "string" ? OTHER_NAMES.get(a.do) : null;
+    if (other && !other.do) { actions.push({ index: i, do: a.do, changes: false, slow: false }); errors.push({ action: i, do: a.do, path: "do", message: `"${a.do}" is not available in this studio: ${other.note}` }); continue; }
+    actions.push({ index: i, do: a?.do ?? null, changes: c ? c.changes !== false : false, slow: !!c?.slow });
     if (!c) { errors.push({ action: i, do: a?.do ?? null, path: "do", message: typeof a?.do === "string" ? `unknown command "${a.do}" (commands: ${COMMANDS.map((x) => x.name).join(", ")})` : "every action needs \"do\": the command's name" }); continue; }
     const { do: _do, note: _note, ...fields } = a; const found = []; if (a.note != null && typeof a.note !== "string") found.push({ path: "note", message: "must be text" }); check(fields, c.schema, "", found); if (!found.length) found.push(...extra(a));
     for (const f of found) errors.push({ action: i, do: a.do, ...f });
@@ -117,10 +126,48 @@ export function checkWorkflow(input) {
   return { ok: !errors.length, name: typeof w.name === "string" ? w.name : null, continue_on_error: w.continue_on_error === true, actions, errors, workflow: errors.length ? null : { format: COMMAND_FORMAT, version: COMMAND_VERSION, name: typeof w.name === "string" ? w.name : null, continue_on_error: w.continue_on_error === true, actions: w.actions } };
 }
 
+/**
+ * Other names for the commands: the catalogue of the Creative Studio handover (app.*, model.*, camera.path.*, ...). A name
+ * with `do` runs as that command (`with`: fields it sets); a name without is not there yet, and says so when a file uses it.
+ */
+const also = (name, to, note = "", w = null) => [name, { name, do: to, note, with: w }];
+const READ = "read it from scene.context", DIAG = "read it from scene.diagnostics";
+export const OTHER_NAMES = new Map([
+  also("app.health", "scene.diagnostics"), also("app.state", "scene.context"), also("app.version", "scene.diagnostics"), also("app.capabilities", null, "the catalogue is GET /api/v1/capabilities, or the tool render_studio_commands"),
+  also("project.open", "project.open"), also("project.save", "project.save"), also("project.list", null, "projects are opened by name with project.open; a list command is not there yet"), also("project.create", null, "project.save under a new name makes a project"), also("project.export", null, "not there yet"), also("project.recover", null, "the studio restores the last settings of a model by itself; a command is not there yet"),
+  also("model.list", "scene.context"), also("model.load", "models.open"), also("model.unload", "models.remove"), also("model.visibility", "visibility.set"), also("model.isolate", "visibility.set", "", { show: "only" }), also("model.properties", null, "element properties are not read through commands yet"),
+  also("geometry.stats", "scene.diagnostics"), also("geometry.performance", "scene.diagnostics"), also("geometry.inspect", "scene.diagnostics"), also("geometry.bounds", "scene.context"),
+  also("selection.find", "select"), also("selection.set", "select"), also("selection.clear", "select"), also("selection.isolate", "visibility.set", "", { show: "only" }), also("selection.properties", null, "element properties are not read through commands yet"),
+  also("material.list", "scene.context"), also("material.assign", "material.set"), also("material.replace", "material.set"), also("material.rule.create", "material.set"), also("material.rule.update", "material.set"), also("material.rule.remove", "material.reset"),
+  also("material.get", null, READ), also("material.edit", null, "editing a library material's look is not a command yet; material.set takes a colour"), also("material.preview", null, "run the file with dry_run: it says what each action would change"), also("material.rule.preview", null, "run the file with dry_run: it says how many elements each select picks"),
+  also("environment.get", "scene.context"), also("environment.set", "light.set"), also("sun.set", "light.set"), also("sky.set", "light.set"), also("lighting.set", "light.set"), also("exposure.set", "light.set"), also("weather.set", null, "weather is not there yet"),
+  also("camera.get", "scene.context"), also("camera.target.set", "camera.set"), also("camera.view.save", "view.save"), also("camera.view.load", "view.go"), also("camera.orbit", null, "make an orbit as a video: video.add with stops around the target"),
+  also("camera.path.list", "scene.context"), also("camera.path.create", "video.add"), also("camera.path.import", "video.add"), also("camera.path.get", "video.check", "", { keys: true }), also("camera.path.export", "video.check", "", { keys: true }), also("camera.path.validate", "video.check"), also("camera.path.edit", "video.set"), also("camera.path.reverse", "video.set", "", { reverse: true }), also("camera.path.duplicate", "video.copy"), also("camera.path.delete", "video.remove"), also("camera.path.preview", null, "playing in the view is not a command yet; video.check gives the figures, render.video the film"),
+  ...["start", "pause", "resume", "seek", "stop", "speed.set"].map((n) => also(`playback.${n}`, null, "playing in the view is not a command yet")),
+  also("section.create", "section.set"), also("section.fit", "section.set"), also("section.update", "section.set"), also("section.disable", "section.clear"),
+  also("timeline.get", "scene.context"), also("timeline.create", "timeline.clear"), also("timeline.export", "render.film"), ...["reorder", "trim", "split", "preview"].map((n) => also(`timeline.${n}`, null, "not a command yet (the Timeline workspace moves clips)")),
+  also("render.image", "render.photo"), also("render.status", null, "ask for the receipt of the run: GET /api/v1/jobs/<id>, or render_studio_receipt"), also("render.cancel", null, "POST /api/v1/jobs/<id>/cancel, or render_studio_cancel"), also("render.outputs", null, "the receipt of a run lists its outputs"),
+  ...["get", "set", "preview", "transform"].map((n) => also(`geolocation.${n}`, null, "geographic placement is not there yet")),
+  ...["performance", "camera", "geometry", "errors", "scene"].map((n) => also(`diagnostics.${n}`, "scene.diagnostics")),
+  ...["get", "export", "list"].map((n) => also(`evidence.${n}`, null, "receipts: GET /api/v1/receipts/<id>, or render_studio_receipt")),
+]);
+/** One action in the studio's own words: the handover's envelope ({ command, parameters, requestId }) and its other names and field names are translated. */
+function plainAction(a) {
+  if (!a || typeof a !== "object" || Array.isArray(a)) return a; let x = a;
+  if (typeof x.command === "string" && x.do == null) { const { command, parameters, requestId, schemaVersion: _s, ...rest } = x; x = { do: command, ...rest, ...(parameters && typeof parameters === "object" ? parameters : {}), ...(requestId != null && rest.note == null ? { note: `request ${String(requestId).slice(0, 80)}` } : {}) }; }
+  const other = typeof x.do === "string" && !commandNamed(x.do) ? OTHER_NAMES.get(x.do) : null; if (!other?.do) return x; const from = x.do; x = { ...x, ...(other.with || {}), do: other.do };
+  if (other.do === "video.add" || other.do === "video.set") { // a camera path in the handover's fields
+    const { waypoints, durationSeconds, mode: _m, coordinateSystem: _c, units: _u, upAxis: _a, eyeHeightMetres: _e, interpolation: _i, collisionAvoidance: _v, preview: _p, ...rest } = x; x = rest; if (durationSeconds != null && x.duration == null) x.duration = durationSeconds;
+    if (Array.isArray(waypoints) && x.keys == null) { const timed = waypoints.every((p) => typeof p?.timeSeconds === "number"); x.keys = waypoints.map((p, i) => { const { lookAt, timeSeconds, fieldOfView, ...k } = p || {}; return { ...k, ...(lookAt && k.target == null ? { target: lookAt } : {}), ...(fieldOfView != null && k.fov == null ? { fov: fieldOfView } : {}), ...(timed && i && k.seconds == null ? { seconds: Math.max(0.1, timeSeconds - waypoints[i - 1].timeSeconds) } : {}) }; }); if (timed && durationSeconds === waypoints.at(-1)?.timeSeconds) delete x.duration; } }
+  if (from === "selection.clear") delete x.select;
+  return x;
+}
+
 /** The catalogue an assistant reads first: format, commands with schemas, an example, what is not there yet. */
 export function catalogue() {
   return { format: COMMAND_FORMAT, version: COMMAND_VERSION, file: { format: COMMAND_FORMAT, version: COMMAND_VERSION, name: "optional title", continue_on_error: "optional, default false: stop at the first action that fails", actions: "[{ do: <command>, ...fields, note: optional text }]" },
-    commands: COMMANDS.map(({ name, description, schema, changes, slow }) => ({ name, description, changes: changes !== false, slow: !!slow, schema })), capabilities: CAPABILITIES, example: EXAMPLE };
+    commands: COMMANDS.map(({ name, description, schema, changes, slow }) => ({ name, description, changes: changes !== false, slow: !!slow, schema })), capabilities: CAPABILITIES, example: EXAMPLE,
+    other_names: { about: "Names from the Creative Studio handover. implemented: runs as the command under \"use\" (same fields; a camera path may give waypoints with position, lookAt, timeSeconds and durationSeconds). unavailable: a file that uses it is refused with this note.", envelope: "{ schemaVersion, requestId, command, parameters } is read as one action", names: [...OTHER_NAMES.values()].map((o) => (o.do ? { name: o.name, status: "implemented", use: o.do, ...(o.with ? { sets: o.with } : {}) } : { name: o.name, status: "unavailable", note: o.note })) } };
 }
 
 /** A video as a command file with one video.add: the saved camera path (Save path in the Video workspace). */
