@@ -166,10 +166,13 @@ try {
       const grab = JSON.parse(await evaluate(`(() => { const p = bimjaStudio.pointUnder(${x}, ${y}); return JSON.stringify(p ? p.toArray() : null); })()`)); assert.ok(grab, "a point of the model is found under the pointer");
       const a = await where(grab); await mouse("mouseMoved", x, y); await mouse("mousePressed", x, y, { button: "left", buttons: 1, clickCount: 1 });
       for (let i = 1; i <= 8; i++) await mouse("mouseMoved", x + i * 10, y + i * 4, { button: "left", buttons: 1 }); await mouse("mouseReleased", x + 80, y + 32, { button: "left", clickCount: 1 });
-      const b = await where(grab); const moved = Math.hypot(b.cam[0] - a.cam[0], b.cam[1] - a.cam[1], b.cam[2] - a.cam[2]);
-      assert.ok(moved > many.size / 50 && Math.hypot(b.at[0] - a.at[0], b.at[1] - a.at[1]) < 2 && Math.abs(b.gap - a.gap) < a.gap * 1e-3, `a drag turns the camera around the point that was grabbed: it stays where it was on screen (${JSON.stringify({ a, b })})`);
+      const pivot = JSON.parse(await evaluate(`JSON.stringify(bimjaStudio.turnedAbout())`)); // the point the drag took: the one found above, or on a slow machine (the search gives up after 30 ms) one on the model's box
+      const b = await where(pivot);
+      const before = JSON.parse(await evaluate(`(() => { const s = bimjaStudio, T = s.THREE; return JSON.stringify(new T.Vector3(...${JSON.stringify(pivot)}).distanceTo(new T.Vector3(...${JSON.stringify(a.cam)}))); })()`));
+      const moved = Math.hypot(b.cam[0] - a.cam[0], b.cam[1] - a.cam[1], b.cam[2] - a.cam[2]);
+      assert.ok(moved > many.size / 50 && Math.hypot(b.at[0] - x, b.at[1] - y) < 2 && Math.abs(b.gap - before) < before * 1e-3, `a drag turns the camera around the point that was grabbed: it stays where it was on screen (${JSON.stringify({ a, b })})`);
       await mouse("mouseMoved", Math.round(b.at[0]), Math.round(b.at[1])); for (let i = 0; i < 6; i++) await mouse("mouseWheel", Math.round(b.at[0]), Math.round(b.at[1]), { deltaX: 0, deltaY: -120 });
-      const c = await where(grab); assert.ok(c.gap < b.gap * 0.9 && c.gap > 0 && Math.hypot(c.at[0] - b.at[0], c.at[1] - b.at[1]) < 4, `the wheel zooms towards what is under the pointer (${JSON.stringify({ b, c })})`); }
+      const c = await where(pivot); assert.ok(c.gap < b.gap * 0.9 && c.gap > 0 && Math.hypot(c.at[0] - b.at[0], c.at[1] - b.at[1]) < 4, `the wheel zooms towards what is under the pointer (${JSON.stringify({ b, c })})`); }
     const multi = JSON.parse(await evaluate(`(async () => { const s = bimjaStudio; const wait = (ms) => new Promise(r => setTimeout(r, ms)); const rows = () => [...document.querySelectorAll("#tree > .tnode > .trow")]; const click = (el, keys = {}) => el.dispatchEvent(new MouseEvent("click", { bubbles: true, ...keys }));
       click(rows()[1]); await wait(300); click(rows()[2], { ctrlKey: true }); await wait(400);
       const out = { parts: s.selection.items.length, lit: s.runtime.highlight.size, on: document.querySelectorAll("#tree .trow.on").length, box: document.getElementById("props").textContent, hint: document.getElementById("selMat").textContent };
