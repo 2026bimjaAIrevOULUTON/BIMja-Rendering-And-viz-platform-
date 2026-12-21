@@ -333,6 +333,60 @@ before; **Duplicate** puts the same clip again after it. The video the clip came
 that is updated from its video (⟳, or a clip that follows its video) takes the same seconds of the changed path. By
 command: `timeline.trim`, `timeline.split`, `timeline.copy`, `timeline.move`, `timeline.remove`.
 
+## Site intro from the globe
+
+**Timeline**, **Site: place, surroundings, map and intro**: type the site's latitude and longitude (and the angle of north, the same
+as under Photo, Sun), put the view on screen where the intro should arrive, and press **Add the intro, ending at this
+view**. The timeline gets a first clip that starts with the whole Earth, north up, a ring around the site, and comes
+down in one steady zoom to that view of the model; over the last stretch the camera turns to the view's side.
+
+- The Earth is drawn by the studio itself from an outline of the land (Natural Earth 1:110m, public domain) that is
+  part of the download. Nothing is fetched, and the location is not sent anywhere: it is saved with the project only.
+- It is a stylised globe: sea, land, a line every 15 degrees, a band of air. There are no map tiles, satellite pictures
+  or terrain, so near the ground the land is one plain colour to the horizon, under a sky. The model keeps its shadow.
+- The intro is a clip like any other: Play shows it in the view, it can be trimmed, split and followed by a fade, and
+  **Render the film** renders it with the rest. Adding it again replaces it (for another view or length).
+- By command: `site.set`, `timeline.intro` (docs/STUDIO-COMMANDS.md).
+
+## The site's place, surroundings and map
+
+The same panel places the model on the Earth and brings its surroundings in.
+
+- **Place from coordinates.** When the model's own x and y are eastings and northings (shared coordinates), type the
+  system under **Model drawn in** (`UTM 43N`, `EPSG:32643`) and press **Place from coordinates**: latitude, longitude
+  and north are worked out. Survey points are aligned with a command file (`site.align`, which an assistant writes
+  from the survey data): it reports how well the points fit. Built in are UTM on WGS 84, EPSG:4326 and EPSG:3857;
+  for other systems give the points' latitude and longitude.
+- **Get the surroundings.** Buildings, roads, water and green within 250 m to 2 km of the model come from
+  OpenStreetMap and stand around the model as plain white massing. They are kept on this PC after the first request.
+- **Map on the ground.** OpenStreetMap's streets map, or satellite pictures from your own imagery provider: paste the
+  tile address they give you (it holds your key and looks like `https://.../{z}/{x}/{y}.jpg?key=...`) and the credit
+  line they ask for. The address stays in this browser; it is not saved in the project file.
+- **What is sent.** Until you press one of these buttons nothing leaves the PC. Pressing them sends the area around
+  the site to the map service, which tells it where the site is. On a confidential project, leave them alone.
+- **Credits.** "© OpenStreetMap contributors" (and your imagery credit) shows in the view and is drawn into the
+  corner of every rendered picture and film while the map data is in the scene. Your imagery provider's terms decide
+  what you may publish. Google Earth and Google Maps pictures cannot be used here: their terms forbid it.
+- Limits: everything lies flat at the model's ground level (no terrain), building heights are as mapped (8 m where
+  nothing is mapped), and the result is a presentation backdrop, not a survey. Not yet tried on a real site from this
+  repository's tests, which use an invented neighbourhood and a stand-in map service.
+
+## The studio's chat
+
+The speech bubble in the toolbar opens a chat. Say what you want ("make the walls concrete", "white model with
+outlines", "an orbit of 10 seconds"); the answer is a plan, listed step by step as a dry run. Nothing changes until
+you press **Run**.
+
+- With a language model server on this PC the model writes the plan. It is found by itself on 127.0.0.1 port 11434
+  (Ollama), 8000 (`transformers serve`, vLLM), 1234 (LM Studio) or 8080 (llama.cpp); the chat's first line names the
+  model. The model gets your request and the names in the open scene (models, categories, views, videos, materials),
+  nothing else, and nothing leaves the PC. A model on a CPU can take minutes for one answer (`BIMJA_CHAT_TIMEOUT`,
+  seconds, default 240).
+- Short plain phrases are answered at once without the model, and are all there is when no model runs: say `help`
+  in the chat for the list.
+- The plan is an ordinary command file (docs/STUDIO-COMMANDS.md), checked against the command schemas before you see
+  it. A plan the model gets wrong goes back to it once; after that the chat says what was wrong instead of running it.
+
 ## What a render checks
 
 Before an image or a video frame is rendered, the studio waits until the parts the picture shows are loaded, and for a

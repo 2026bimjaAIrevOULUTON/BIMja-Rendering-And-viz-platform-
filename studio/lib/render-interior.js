@@ -12,6 +12,7 @@ import { runtime, state, renderer, scene, camera, sky, ground, controls, clipPla
 import { walkSig, sliceKeys } from "./walk-path.js";
 import { setWorkspace, stopPlay, busy, renderFrame, renderFrames, sceneParts, saveLocal, currentWalk, addWalk, removeWalk, viewThumb } from "./render-panels.js";
 import { elementsByModel } from "./model-tree.js";
+import { setGlobe } from "./render-globe.js"; import { introKeys, checkSite } from "./globe.js"; import { alignSite } from "./geo.js";
 import { rayBox, normalizeBox, growBox, assetsInBox, steadyPath, pacePath, clipSeconds, filmLayout, filmAt, clipSection, clipCamera } from "./film.js";
 
 const $ = (id) => document.getElementById(id);
@@ -178,6 +179,17 @@ export function refreshFilm() { listFilm(); }
 /** Linked clips follow their video: bring those that fell behind up to date. Returns how many changed. */
 export function syncClips() { let n = 0; for (const c of film.clips) if (c.linked && clipState(c) === "changed" && updateClip(c)) n++; if (n) saveLocal(); return n; }
 export function clipOfWalk(w, { linked = $("filmLinked").checked } = {}) { const box = w.interior ? w.interior.box : state.section; return { id: clipId(), source: { video: w.name, revision: walkSig(w.keys) }, linked: !!linked, name: w.name, kind: w.interior ? "interior" : "video", keys: keysOf(w.keys), section: box ? { from: null, to: box } : null, style: state.display.style, in: "cut", fade: Number($("filmFade").value) || 1, thumb: w.keys[0]?.thumb || null }; }
+/** Where the site is: { lat, lon, north } or null. Kept with the project, never sent anywhere. */
+export function setSite(site, { save = true } = {}) { state.site = site ? checkSite({ latitude: Number(site.latitude ?? site.lat), longitude: Number(site.longitude ?? site.lon), north: Number(site.north ?? 0), at: site.at }) : null; const s = state.site; if (document.activeElement !== $("siteLat")) $("siteLat").value = s ? String(s.lat) : ""; if (document.activeElement !== $("siteLon")) $("siteLon").value = s ? String(s.lon) : ""; $("siteNorth").value = String(s ? s.north : 0); if (save) saveLocal(); return s; }
+/**
+ * The site intro as the first clip of the timeline: from the whole Earth down to `end` (a view; default the view on
+ * screen). The Earth is drawn behind the model while this clip shows (render-globe.js). A second intro replaces the first.
+ */
+export function addIntro({ end = currentView(), seconds = 12, from_km = 20000, tilt = 25, name = "Site intro" } = {}) {
+  const s = state.site; if (!s) throw new Error("the site has no location yet: give its latitude and longitude first"); const b = modelBounds(), site = s.at ? [s.at[0], s.at[1], b.min[2]] : [(b.min[0] + b.max[0]) / 2, (b.min[1] + b.max[1]) / 2, b.min[2]];
+  const view = { position: [...end.position], target: [...end.target], fov: end.fov || 50 }, keys = introKeys({ end: view, from_km, tilt, north: s.north }, { seconds }); const old = film.clips.findIndex((c) => c.kind === "intro"); if (old >= 0) film.clips.splice(old, 1);
+  const clip = { id: clipId(), name, kind: "intro", keys, intro: { lat: s.lat, lon: s.lon, north: s.north, site, from_km }, section: null, style: state.display.style, in: "cut", fade: 1, thumb: null }; film.clips.unshift(clip); listFilm(); saveLocal(); return clip;
+}
 export function addClip(clip) { if (!clip.id) clip.id = clipId(); film.clips.push(clip); if (!clip.thumb) clip.thumb = viewThumb(); listFilm(); saveLocal(); return clip; }
 /** A clip in which the section box closes in from the whole model to the box that is on, while the camera moves from where the clip before ends to the view on screen. */
 function sectionMove() {
@@ -191,7 +203,7 @@ $("walkToFilm").onclick = () => { const w = currentWalk(); if (!w || w.keys.leng
 function listFilm() {
   syncClips(); const box = $("filmClips"); box.textContent = ""; const lay = filmLayout(film.clips);
   if (!film.clips.length) { box.innerHTML = "<p class='hint'>No clips yet. In <b>Video</b>: Add this video to the timeline. In <b>Interior</b>: add a walk, or a move into the section. They play here one after another.</p>"; $("filmTotal").textContent = ""; return; }
-  film.clips.forEach((c, i) => { const d = document.createElement("div"); d.className = "tl-key"; d.dataset.i = String(i); const kind = c.kind === "interior" ? "walk" : c.kind === "section" ? "into section" : "video";
+  film.clips.forEach((c, i) => { const d = document.createElement("div"); d.className = "tl-key"; d.dataset.i = String(i); const kind = c.kind === "interior" ? "walk" : c.kind === "section" ? "into section" : c.kind === "intro" ? "from the globe" : "video";
     d.innerHTML = `${i ? `<div class="tl-gap"><button class="tl-cut" title="${c.in === "fade" ? "Fade: this clip fades in over the end of the one before. Click for a cut." : "Cut: the picture jumps to this clip. Click for a fade."}">${c.in === "fade" ? "◐" : "✂"}</button><small>${c.in === "fade" ? `${lay.at[i].fade.toFixed(1)} s` : "cut"}</small></div>` : ""}
       <div class="tl-card" title="${esc(c.name)} (${kind}${c.section ? ", section box" : ""}${c.style && c.style !== "realistic" ? `, ${esc(c.style)}` : ""}): go to its start"><div class="tl-thumb"${c.thumb ? ` style="background-image:url(${c.thumb})"` : ""}></div><span>${esc(c.name)}</span><small>${clipSeconds(c).toFixed(1)} s${c.linked ? " · linked" : ""}</small>${clipState(c) === "changed" ? `<button class="tl-up" title="The video ${esc(c.source.video)} was changed after this clip was made. The clip keeps the path it was made with: click to take the new one.">⟳</button>` : ""}<button class="x" title="Take this clip off the timeline">✕</button><div class="mv"><button title="Earlier">◀</button><button title="Later">▶</button></div></div>`;
     d.querySelector(".tl-card").onclick = () => { stopFilm(); showClip(c, 0); };
@@ -215,7 +227,7 @@ $("filmClear").onclick = () => { if (!film.clips.length) return; stopFilm(); fil
 $("filmFade").addEventListener("change", () => { const f = Number($("filmFade").value) || 1; for (const c of film.clips) if (c.in === "fade") c.fade = f; listFilm(); saveLocal(); });
 /** Put a clip on screen at its local time t: its section box, its display style, its camera. Returns the camera. */
 function showClip(clip, t, { settle = false } = {}) {
-  cut(clipSection(clip, t)); if (clip.style && clip.style !== state.display.style) setDisplay({ style: clip.style }, { quiet: true }); const c = clipCamera(clip, t);
+  setGlobe(clip.intro || null); cut(clipSection(clip, t)); if (clip.style && clip.style !== state.display.style) setDisplay({ style: clip.style }, { quiet: true }); const c = clipCamera(clip, t);
   if (settle) aim(c); else { camera.position.copy(toThree(c.position)); controls.target.copy(toThree(c.target)); camera.lookAt(controls.target); if (camera.fov !== c.fov) { camera.fov = c.fov; camera.updateProjectionMatrix(); } dirty(); }
   return c;
 }
@@ -233,7 +245,7 @@ export const filmState = () => (playing ? { playing: "timeline", clip: playing.c
 export function setFilmPlay({ paused, seconds, speed } = {}) { if (!playing) return null; if (speed != null) playing.speed = Number(speed) || 1; if (seconds != null) playing.pos = Math.max(0, Math.min(playing.layout.total, Number(seconds) || 0)); if (paused != null) playing.paused = !!paused; playing.clock = performance.now(); showFilm(); return filmState(); }
 export function stopFilm() {
   if (!playing) return; const p = playing; playing = null; quiet--; $("filmPlay").textContent = "▶ Play"; for (const d of $("filmClips").querySelectorAll(".tl-key.now")) d.classList.remove("now");
-  if (p.was.style !== state.display.style) setDisplay({ style: p.was.style }, { quiet: true }); setSection(p.was.section); runtime.plan(true);
+  setGlobe(null); if (p.was.style !== state.display.style) setDisplay({ style: p.was.style }, { quiet: true }); setSection(p.was.section); runtime.plan(true);
 }
 frameHooks.push((now) => { if (!playing) return false; if (playing.paused) { const d = playing.dirty; playing.dirty = false; return !!d; } playing.pos += ((now - playing.clock) / 1000) * playing.speed; playing.clock = now;
   if (playing.pos >= playing.layout.total) { playing.pos = playing.layout.total; showFilm(); /* the film ends on its last picture, however late this frame came */ stopFilm(); return true; } showFilm(); return true; });
@@ -248,19 +260,22 @@ export async function renderFilm({ clips = film.clips, name = "Film", fps = Numb
   const shot = async (p, o) => { showClip(clips[p.index], p.t, { settle: true }); await runtime.settle(30000); return renderFrame(o.width, o.height, o.samples); };
   try { return await renderFrames({ name, seconds: layout.total, fps, width, height, quality, samples, frame: async (f, o) => { const at = filmAt(clips, f / fps, layout), a = await shot(at.a, o); if (!at.b || at.b.weight <= 0) return a;
     const b = await shot(at.b, o), g = a.getContext("2d"); g.globalAlpha = at.b.weight; g.drawImage(b, 0, 0); g.globalAlpha = 1; return a; } });
-  } finally { quiet--; if (was.style !== state.display.style) setDisplay({ style: was.style }, { quiet: true }); setSection(was.section); aim(was.view); }
+  } finally { quiet--; setGlobe(null); if (was.style !== state.display.style) setDisplay({ style: was.style }, { quiet: true }); setSection(was.section); aim(was.view); }
 }
 $("renderFilm").onclick = run(async () => { const r = await renderFilm({ name: `${($("title").textContent || "Film").replace(/[^\w .()-]+/g, "-").slice(0, 32)} film` }); if (r.encoded) info(`Film ready: ${r.frames} frames, ${(r.bytes / 1e6).toFixed(1)} MB${r.file ? `, saved ${r.file}` : ""}.`); });
 
 // ---------------------------------------------------------------- with the scene: saved in projects, restored with the model
 sceneParts.push({
   quiet: () => { stopFilm(); closePlan(); },
-  save: () => ({ section: state.section, interior: { floor: Number($("floorZ").value) || 0, ...walkOptions() }, film: { clips: film.clips.map((c) => ({ ...c })) } }),
-  load: (s) => { stopFilm(); closePlan(); setSection(normalizeBox(s.section)); const i = s.interior || {}; $("floorZ").value = String(Number.isFinite(i.floor) ? i.floor : modelBounds().min[2].toFixed(2)); $("eyeH").value = String(i.eye || 1.6); $("walkSpeed").value = String(i.speed || 1.1);
+  save: () => ({ site: state.site || null, section: state.section, interior: { floor: Number($("floorZ").value) || 0, ...walkOptions() }, film: { clips: film.clips.map((c) => ({ ...c })) } }),
+  load: (s) => { stopFilm(); closePlan(); try { setSite(s.site || null, { save: false }); } catch { setSite(null, { save: false }); } setSection(normalizeBox(s.section)); const i = s.interior || {}; $("floorZ").value = String(Number.isFinite(i.floor) ? i.floor : modelBounds().min[2].toFixed(2)); $("eyeH").value = String(i.eye || 1.6); $("walkSpeed").value = String(i.speed || 1.1);
     film.clips = Array.isArray(s.film?.clips) ? s.film.clips.filter((c) => Array.isArray(c?.keys) && c.keys.length >= 2).map((c) => ({ ...c, section: c.section?.to ? { from: normalizeBox(c.section.from), to: normalizeBox(c.section.to) } : null })) : []; showSection(); listAssets(); listWalks(); listFilm(); },
 });
 document.addEventListener("bimja:workspace", (e) => { const m = e.detail.mode; if (m !== "film" && m !== "interior") { stopFilm(); closePlan(); } if (m === "interior") { showSection(); listAssets(); listWalks(); } if (m === "film") listFilm(); });
 document.addEventListener("bimja:opened", () => { showSection(); if (!Number($("floorZ").value)) $("floorZ").value = modelBounds().min[2].toFixed(2); });
 document.addEventListener("bimja:closed", () => { stopFilm(); closePlan(); setSection(null); film.clips = []; listFilm(); listWalks(); });
 showSection(); listFilm();
-window.bimjaInterior = { filmState, setFilmPlay, trimClip, splitClip, copyClip, moveClip, renameSource, refreshFilm, clipState, updateClip, syncClips, clipOfWalk, setSection, capturePlan, openPlan, usePath, addClip, renderFilm, playFilm, stopFilm, film, plan: () => plan, line: () => line, steadied: () => steadied, setWorkspace };
+for (const id of ["siteLat", "siteLon", "siteNorth"]) $(id).addEventListener("change", () => { if ($("siteLat").value === "" || $("siteLon").value === "") return; try { const s = setSite({ latitude: Number($("siteLat").value), longitude: Number($("siteLon").value), north: Number($("siteNorth").value) || 0, at: state.site?.at }); info(`Site at ${s.lat}, ${s.lon}. It is kept with the project on this PC.`); } catch (e) { info(e.message.replace(/^./, (c) => c.toUpperCase())); } });
+$("siteFromCrs").onclick = () => { try { if (!runtime.models.length) throw new Error("open a model first"); const b = modelBounds(), r = alignSite({ model_crs: $("siteCrs").value, box: { min: [b.min[0], b.min[1]], max: [b.max[0], b.max[1]] } }), s = setSite(r.site); info(`Site placed at ${s.lat}, ${s.lon}, north ${s.north} degrees, from the model's coordinates in ${r.crs}.${r.warnings.length ? ` ${r.warnings.join(" ")}` : ""}`); } catch (e) { info(e.message.replace(/^./, (c) => c.toUpperCase())); } };
+$("siteAdd").onclick = () => { try { stopFilm(); if ($("siteLat").value !== "" && $("siteLon").value !== "") setSite({ latitude: Number($("siteLat").value), longitude: Number($("siteLon").value), north: Number($("siteNorth").value) || 0, at: state.site?.at }); const c = addIntro({ seconds: Number($("siteSecs").value) || 12 }); info(`${c.name} is the first clip: ${clipSeconds(c).toFixed(0)} s from the whole Earth down to this view. Press Play.`); } catch (e) { info(e.message.replace(/^./, (c) => c.toUpperCase())); } };
+window.bimjaInterior = { setSite, addIntro, filmState, setFilmPlay, trimClip, splitClip, copyClip, moveClip, renameSource, refreshFilm, clipState, updateClip, syncClips, clipOfWalk, setSection, capturePlan, openPlan, usePath, addClip, renderFilm, playFilm, stopFilm, film, plan: () => plan, line: () => line, steadied: () => steadied, setWorkspace };

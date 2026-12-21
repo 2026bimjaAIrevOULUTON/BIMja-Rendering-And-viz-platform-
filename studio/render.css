@@ -13,6 +13,7 @@ body.rs > header, body.rs > main { min-width: 0; }
 #hud { position: absolute; right: 10px; bottom: 10px; margin: 0; font: 12px/1.45 ui-monospace, Menlo, Consolas, monospace; background: rgba(15, 20, 28, .72); color: #e8edf3; padding: 8px 10px; border-radius: 8px; white-space: pre; pointer-events: none; }
 .rs-info { position: absolute; left: 10px; bottom: 10px; margin: 0; max-width: 60%; font-size: 12.5px; background: rgba(15, 20, 28, .72); color: #e8edf3; padding: 6px 10px; border-radius: 8px; }
 .rs-info:empty { display: none; }
+.rs-credit { position: absolute; left: 10px; top: 10px; margin: 0; white-space: nowrap; font-size: 11px; background: rgba(255, 255, 255, .78); color: #1b2027; padding: 2px 7px; border-radius: 4px; pointer-events: none; } /* map credits must stay readable */
 .list { display: flex; flex-direction: column; gap: 4px; margin: 6px 0; }
 .list .item { display: flex; gap: 6px; align-items: center; background: var(--bg); border: 1px solid var(--line); border-radius: var(--r-s); padding: 5px 8px; cursor: pointer; font-size: 13px; }
 .list .item:hover { border-color: #566376; } .list .item.on { border-color: var(--sun); box-shadow: inset 3px 0 0 var(--sun); }

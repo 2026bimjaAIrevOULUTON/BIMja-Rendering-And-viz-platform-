@@ -163,6 +163,8 @@ function hideForOutlines() {
   off(sky); off(runtime.highlightMaterial); if (kind === "real") eachMaterial((m) => { if (m.transparent) off(m); }); else off(styleMats.glassOf(kind));
   return showAgain;
 }
+/** A picture drawn behind the model instead of the sky (the Earth of a site intro: render-globe.js). Null: the studio's own sky. */
+export const backdropOver = { texture: null }; const shadowOnly = new THREE.ShadowMaterial({ opacity: 0.38 });
 /** Draw with the current style, light settings and quality (state.display, state.light). Called after any of them changes. */
 export function applyDisplay() {
   const d = state.display, S = STYLES[d.style], L = state.light;
@@ -171,6 +173,7 @@ export function applyDisplay() {
   renderer.toneMapping = S.tone === "user" ? TONE_MAP[d.tone] : S.tone === "neutral" ? THREE.NeutralToneMapping : S.tone === "soft" ? THREE.ReinhardToneMapping : THREE.NoToneMapping;
   renderer.toneMappingExposure = S.tone === "user" || S.tone === "neutral" ? L.exposure ?? 1 : 1;
   const size = state.modelBox.getSize(_v).length() || 200; haze.near = size * 0.6; haze.far = size * 6; scene.fog = L.fog && S.sky ? haze : null;
+  if (backdropOver.texture) { sky.visible = false; scene.background = backdropOver.texture; scene.fog = null; /* from space there is no haze box around the model */ if (ground.visible) ground.material = shadowOnly; /* the Earth is the ground: the studio's own ground disc keeps only the model's shadow */ }
   bloom.enabled = !!L.bloom && S.tone === "user"; gtao.enabled = aoOn() && !moving;
   edge.enabled = outlineOn(d); edge.setLine({ color: S.line.color, strength: S.line.strength, width: d.line });
   for (const b of $("styleBar").children) b.setAttribute("aria-pressed", String(b.dataset.style === d.style));

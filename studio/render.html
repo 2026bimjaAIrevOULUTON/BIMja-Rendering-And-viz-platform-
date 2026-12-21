@@ -29,6 +29,7 @@
   <symbol id="i-photo" viewBox="0 0 24 24"><path d="M4 7h3l2-3h6l2 3h3a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1zM12 10a3.500 3.500 0 1 0 0 7 3.500 3.500 0 0 0 0-7z"/></symbol>
   <symbol id="i-video" viewBox="0 0 24 24"><path d="M4 6h11a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1zM16 10l5-3v10l-5-3"/></symbol>
   <symbol id="i-interior" viewBox="0 0 24 24"><path d="M4 20V5l9-2v17M13 6h6v14M2 20h20M9.500 12v1.500"/></symbol>
+  <symbol id="i-chat" viewBox="0 0 24 24"><path d="M4 5h16v11H9l-5 4z"/></symbol>
   <symbol id="i-json" viewBox="0 0 24 24"><path d="M8 4H7a2 2 0 0 0-2 2v4a2 2 0 0 1-2 2 2 2 0 0 1 2 2v4a2 2 0 0 0 2 2h1M16 4h1a2 2 0 0 1 2 2v4a2 2 0 0 0 2 2 2 2 0 0 0-2 2v4a2 2 0 0 1-2 2h-1"/></symbol>
   <symbol id="i-film" viewBox="0 0 24 24"><path d="M3 5h18v14H3zM3 9h18M3 15h18M7 5v4M12 5v4M17 5v4M7 15v4M12 15v4M17 15v4"/></symbol>
 </svg>
@@ -43,6 +44,7 @@
     <button class="tool" id="tbSave" data-tip="Save project: models, materials, light, views and videos" aria-label="Save project"><svg><use href="#i-save"/></svg></button>
     <button class="tool" id="tbProjects" data-tip="Projects saved on this PC" aria-label="Projects"><svg><use href="#i-project"/></svg></button>
     <button class="tool" id="tbCommands" data-tip="Commands: import a JSON command file from an assistant, see what it will do, run it" aria-label="Commands (JSON)"><svg><use href="#i-json"/></svg></button>
+    <button class="tool" id="tbChat" data-tip="Chat: say what you want done; you see the plan before anything changes. Uses a language model on this PC when there is one" aria-label="Chat"><svg><use href="#i-chat"/></svg></button>
     <span class="sep"></span>
     <button class="tool" id="frameAll" data-tip="Look at the whole model" aria-label="Whole model"><svg><use href="#i-frame"/></svg></button>
     <button class="tool" data-nav="orbit" aria-pressed="true" data-tip="Orbit: drag turns around the point you grab, the wheel zooms to the pointer, the middle button pans" aria-label="Orbit"><svg><use href="#i-orbit"/></svg></button>
@@ -89,7 +91,7 @@
       <p class="hint">Pick the style on the bar over the model (keys 1 to 5). When you stop moving, the picture sharpens: edges come out clean and the shadows get the soft edge of a real sun. Photos and videos are rendered the same way. The whole model is always drawn; full detail fills in near the camera within the triangle budget.</p>
     </details>
   </aside>
-  <div class="rs-view"><canvas id="view"></canvas><canvas id="pathOver" hidden></canvas><pre id="hud">no model</pre><p id="info" class="rs-info"></p>
+  <div class="rs-view"><canvas id="view"></canvas><canvas id="pathOver" hidden></canvas><pre id="hud">no model</pre><p id="mapCredit" class="rs-credit" hidden></p><p id="info" class="rs-info"></p>
     <div class="viewbar" role="toolbar" aria-label="Display style and light">
       <div class="styles" id="styleBar" role="group" aria-label="Display style"></div>
       <select id="lightQuick" aria-label="Light" data-tip="Light: time of day, sun and sky in one choice. Fine-tune it in Photo or Video."></select>
@@ -242,6 +244,19 @@
       <div class="row"><label class="grow">From (s)<input type="number" id="clipFrom" min="0" step="0.5" value="0"></label><label class="grow">To (s)<input type="number" id="clipTo" min="0" step="0.5"></label></div>
       <div class="row wrap"><button class="btn small" id="clipTrim" data-tip="Keep only the part of this clip between From and To">Trim</button><button class="btn small" id="clipSplit" data-tip="Cut this clip in two at From">Split at From</button><button class="btn small" id="clipCopy" data-tip="The same clip again, right after it">Duplicate</button></div>
       <label class="check" data-tip="On: a clip you add follows its video, so a later change to the video changes the clip. Off: the clip keeps the path it was added with, and is marked when the video changes"><input type="checkbox" id="filmLinked"> New clips follow their video</label>
+      <details id="siteIntro" class="path-edit"><summary>Site: place, surroundings, map and intro</summary>
+        <p class="hint">Where the model sits on the Earth. Type it, or place it from the model's own coordinates. It stays on this PC until you ask for the surroundings or a map below.</p>
+        <div class="row"><label class="grow">Latitude (°N)<input type="number" id="siteLat" min="-90" max="90" step="0.0001" placeholder="28.6139"></label><label class="grow">Longitude (°E)<input type="number" id="siteLon" min="-180" max="180" step="0.0001" placeholder="77.2090"></label></div>
+        <div class="row"><label class="grow">North (°)<input type="number" id="siteNorth" step="1" value="0" data-tip="The angle of north, as under Photo, Sun"></label><label class="grow">Seconds<input type="number" id="siteSecs" min="2" max="600" step="1" value="12"></label></div>
+        <div class="row"><label class="grow">Model drawn in<input type="text" id="siteCrs" placeholder="UTM 43N or EPSG:32643" data-tip="When the model's own x and y are eastings and northings (shared coordinates): name the system and the site is worked out from them. Survey points are aligned by command file (site.align)"></label><button class="btn" id="siteFromCrs">Place from coordinates</button></div>
+        <button class="btn" id="siteAdd" data-tip="Adds a clip at the start of the timeline: from the whole Earth down to the view on screen">Add the intro, ending at this view</button>
+        <p class="hint"><b>Surroundings and map.</b> Buildings, roads, water and green around the site come from OpenStreetMap as plain massing. Asking tells the map service where the site is, so it only happens when you press a button here.</p>
+        <div class="row"><label class="grow">Around the model<select id="ctxRadius"><option value="250">250 m</option><option value="500" selected>500 m</option><option value="1000">1 km</option><option value="2000">2 km</option></select></label><button class="btn" id="ctxGet">Get the surroundings</button><button class="btn" id="ctxClear" data-tip="Take the surroundings and the map out of the scene">Remove</button></div>
+        <label>Map on the ground<select id="ctxMap"><option value="none">No map</option><option value="streets">Streets map (OpenStreetMap)</option><option value="imagery">Satellite pictures (my own tile address)</option></select></label>
+        <label>Tile address for satellite pictures<input type="text" id="ctxTiles" placeholder="https://.../{z}/{x}/{y}.jpg?key=YOUR-KEY" autocomplete="off" spellcheck="false" data-tip="From your imagery provider (MapTiler, Mapbox, Esri and others), with your key. Kept in this browser only. Its terms decide what you may render and publish"></label>
+        <label>Credit line for those pictures<input type="text" id="ctxCredit" maxlength="120" placeholder="as your provider asks, for example © Provider"></label>
+        <p class="hint" id="ctxNote">Nothing is fetched until you press a button here.</p>
+      </details>
       <button class="btn primary" id="renderFilm">Render the film (MP4)</button>
       <p class="hint" id="filmNote">Clips come from <b>Video</b> (Add this video to the timeline) and from <b>Interior</b> (walks and moves into a section). Each clip keeps its camera move, its section box and its display style.</p>
     </section>
@@ -279,6 +294,7 @@
 <script type="module" src="lib/render-interior.js"></script>
 <script type="module" src="lib/render-commands.js"></script>
 <script type="module" src="lib/render-path-editor.js"></script>
+<script type="module" src="lib/render-chat.js"></script>
 <script type="module" src="lib/render-live.js"></script>
 </body>
 </html>

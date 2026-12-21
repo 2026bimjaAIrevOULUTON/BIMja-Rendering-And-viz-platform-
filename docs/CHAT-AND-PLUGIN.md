@@ -39,6 +39,25 @@ what ran.
 From a shell: `bimja-render chat "open pavilion" [--project id]` (or `npm run chat -- "..."`) talks to the running app,
 so its tabs follow, or runs in-process when no app is running.
 
+## The rendering studio's chat
+
+The rendering studio (`render.html`, what opens after Export BIMja) has its own chat: the speech bubble in its
+toolbar. It answers with a command file (docs/STUDIO-COMMANDS.md) shown as a plan, and runs it when the person
+presses Run (`src/studio-chat.js`, `studio/lib/render-chat.js`; routes `GET /api/render-studio/chat/status` and
+`POST /api/render-studio/chat { messages, context }`).
+
+- The model is asked for plain JSON, not tool calls, so small local servers work: with no `BIMJA_CHAT_URL` the app
+  looks on 127.0.0.1 for Ollama (11434), `transformers serve` or vLLM (8000), LM Studio (1234) and llama.cpp (8080),
+  and uses the first that lists a model. `BIMJA_CHAT_LOCAL_URLS` (comma separated, local addresses only) changes the
+  list; `BIMJA_CHAT_URL`, `BIMJA_CHAT_MODEL`, `BIMJA_CHAT_KEY` name one server; `BIMJA_CHAT=commands` turns models off.
+- A model already on the PC under `transformers serve` (for example gpt-oss-20b) is started by the person, bound to
+  127.0.0.1, for example `transformers serve <model folder> --host 127.0.0.1 --port 8000`; the studio then finds it
+  on its next chat message. Whether a given model loads and how fast it answers on that PC is for the person to try:
+  a 20B model on a CPU can take minutes an answer, which is why short plain phrases never go to the model.
+- The model sees the request and the names in the open scene (models, categories, views, videos, material names).
+  With a local server nothing leaves the PC. With `BIMJA_CHAT_URL` set to a service, that service receives them: on
+  client projects keep to a local model. The browser never talks to the model server; the app does.
+
 ## Live commands (`studio_show`)
 
 Every open tab listens on `GET /api/events?token=…` (server-sent events). A `show` command can carry `project` (open it
