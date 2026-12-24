@@ -49,6 +49,8 @@ jobs:
         run: BIMJA_CHROME="$(command -v google-chrome || command -v chromium)" BIMJA_SHOTS="$RUNNER_TEMP/shots" node tests/site-overlay.mjs
       - name: Annotations, undo and Ctrl+K in the real studio page
         run: BIMJA_CHROME="$(command -v google-chrome || command -v chromium)" BIMJA_SHOTS="$RUNNER_TEMP/shots" node tests/annotations-browser.mjs
+      - name: City builder, ArcGIS key and GitHub links in the real studio page
+        run: BIMJA_CHROME="$(command -v google-chrome || command -v chromium)" BIMJA_SHOTS="$RUNNER_TEMP/shots" node tests/city.mjs
       - uses: actions/upload-artifact@v4
         if: always()
         with:

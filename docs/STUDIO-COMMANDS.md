@@ -103,6 +103,9 @@ MCP, so an assistant connected to this PC needs no browser automation. Everythin
 Annotations (`annotation.*`: labels, pins, dimensions, areas, routes, titles, also in what is rendered) have their own
 page: [ANNOTATIONS.md](ANNOTATIONS.md). `history.undo` and `history.redo` take back and bring back changes.
 
+The city around the site (`city.build`), ArcGIS satellite pictures and command files from a GitHub link:
+[CITY-BUILDER.md](CITY-BUILDER.md).
+
 ### Selects
 
 Commands that act on elements take a `select`: one of `id` and `tree` (exact), or `name`, `category`, `class`,

@@ -8,6 +8,8 @@ description: Use when the person wants to open, show, present or render a BIM mo
 BIMja Render is a web app that runs on the person's own PC (127.0.0.1, protected by a token). This plugin starts it from
 their clone of the repository and lets you steer it while they watch.
 
+0. For anything to be rendered, filmed, annotated or presented, follow the `bimja-brief` skill first: a few questions,
+   agreed requirements, a check against the model, then the output.
 1. `studio_launch` starts the app (or finds the one already running) and returns a link. Give the person the link; pass
    `open: true` only when they are at this PC and asked you to open it. The app stops when this Claude session ends,
    unless they started it themselves with `npm start`.
@@ -49,6 +51,12 @@ their clone of the repository and lets you steer it while they watch.
    pictures on a true Earth; `google` is Google's 3D tiles with the person's own key, for looking only and left out of
    renders). Say an action was done only when its receipt
    row says `ok`. Details: docs/STUDIO-COMMANDS.md.
+
+   Annotations: `annotation.auto` and `annotation.add` (labels, pins, dimensions, areas, routes, titles) are drawn in
+   photos, videos and films too; read `annotation.list {view}` and correct `layout.problems` before a render, and use
+   `annotations: false` for a clean copy. `city.build` makes the city around the site from open building data (it asks
+   a map service, so get a yes first). `render_studio_run` also takes `url`, a public JSON file on GitHub: always with
+   `dry_run: true` first. `history.undo` takes the last command file back.
 
 7. Data centres: `render_studio_setups` lists ready-made setups (overview, white space, hot and cold aisles, cooling and
    MEP, power chain, MEP coordination, section, a chaptered demonstration film). `render_studio_setup {setup}` turns one
