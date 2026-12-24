@@ -2,7 +2,7 @@
 // section box, light, display, the site and the annotations (history.js keeps the steps). The camera stays where the person
 // put it, and models that were opened or closed are not undone. MIT licence, see LICENSE.
 import { state, runtime, info } from "./render-studio.js";
-import { changeHooks, restoreParts, sceneState } from "./render-panels.js"; import { restoreInterior } from "./render-interior.js"; import { restoreAnnotations } from "./render-annotate.js"; import { History } from "./history.js";
+import { changeHooks, restoreParts, saveLocal, sceneState } from "./render-panels.js"; import { restoreInterior } from "./render-interior.js"; import { restoreAnnotations } from "./render-annotate.js"; import { History } from "./history.js";
 
 const $ = (id) => document.getElementById(id), WAIT = 350, history = new History();
 const NAMES = { materials: "materials", views: "views", walks: "videos", film: "timeline", section: "section box", light: "light", sun: "sun", display: "display style", site: "site location", annotations: "annotations", annotate: "annotations shown" };
@@ -21,7 +21,7 @@ document.addEventListener("bimja:scene", restart); document.addEventListener("bi
 export function groupHistory(name) { if (timer || settling) keep(); group++; let open = true; return () => { if (!open) return; open = false; if (--group) return; groupLabel = name; try { keep(); } finally { groupLabel = null; } }; }
 async function step(way) {
   if (busy) return null; if (timer || group) keep(); const s = history[way](); if (!s) return null; busy = true;
-  try { const v = Object.fromEntries(s.parts.map((k) => [k, JSON.parse(s.state[k])])); if (v.film || "section" in v || "site" in v) restoreInterior({ film: v.film, ...("section" in v ? { section: v.section } : {}), ...("site" in v ? { site: v.site } : {}) }); if (v.annotations || v.annotate) restoreAnnotations(v.annotations || state.annotations, v.annotate); await restoreParts(v); }
+  try { const v = Object.fromEntries(s.parts.map((k) => [k, JSON.parse(s.state[k])])); if (v.film || "section" in v || "site" in v) restoreInterior({ film: v.film, ...("section" in v ? { section: v.section } : {}), ...("site" in v ? { site: v.site } : {}) }); if (v.annotations || v.annotate) restoreAnnotations(v.annotations || state.annotations, v.annotate); await restoreParts(v); saveLocal(); /* the browser's copy too, or a reload brings back what was undone; still busy, so it is no step of its own */ }
   finally { busy = false; clearTimeout(timer); timer = null; history.now = take(); show(); }
   return s.label;
 }
