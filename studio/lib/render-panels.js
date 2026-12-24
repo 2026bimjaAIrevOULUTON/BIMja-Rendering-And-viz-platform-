@@ -17,7 +17,7 @@ const run = (f) => async (...a) => { try { await f(...a); } catch (e) { info(e.m
 
 // ---------------------------------------------------------------- workspaces: Materials, Photo, Video, Interior, Timeline (the last two: render-interior.js)
 export function setWorkspace(mode) {
-  if (!["materials", "photo", "video", "interior", "film"].includes(mode)) mode = "materials"; document.body.dataset.mode = mode; state.workspace = mode;
+  if (!["materials", "photo", "video", "interior", "annotate", "film"].includes(mode)) mode = "materials"; document.body.dataset.mode = mode; state.workspace = mode;
   for (const b of document.querySelectorAll(".modes [data-mode]")) b.setAttribute("aria-selected", String(b.dataset.mode === mode));
   for (const p of document.querySelectorAll("[data-modes]")) p.hidden = !p.dataset.modes.split(" ").includes(mode);
   $("matEdit").hidden = mode !== "materials" || !editing; if (mode === "video") listWalks(); try { localStorage.setItem("bimja-studio:workspace", mode); } catch {} document.dispatchEvent(new CustomEvent("bimja:workspace", { detail: { mode } })); dirty();
@@ -358,9 +358,11 @@ $("tlFromViews").onclick = () => { const ticked = allViews().filter((v) => ticke
   state.walks.push({ name: ticked.length >= 2 ? "Ticked views" : "All views", keys: views.map((v, i) => ({ position: v.view.position, target: v.view.target, fov: v.view.fov, d: i ? secs() : 0 })) }); walkSel = state.walks.length - 1; listWalks(); saveLocal(); info(`A video through ${views.length} views${ticked.length >= 2 ? " (the ticked ones)" : ""}. Tick views in the Views list to choose which.`); };
 $("tlOrbit").onclick = () => { const v = currentView(); const c = v.target, p = v.position; const r = Math.hypot(p[0] - c[0], p[1] - c[1]) || 30; const a0 = Math.atan2(p[1] - c[1], p[0] - c[0]); const steps = 12, total = Math.max(12, secs() * 6);
   state.walks.push({ name: "Orbit", keys: Array.from({ length: steps + 1 }, (_, i) => { const a = a0 + (i / steps) * Math.PI * 2; return { position: [c[0] + r * Math.cos(a), c[1] + r * Math.sin(a), p[2]], target: c, fov: v.fov, d: i ? total / steps : 0 }; }) }); walkSel = state.walks.length - 1; listWalks(); saveLocal(); };
-export function stopPlay() { playing = null; $("tlPlay").textContent = "▶ Play"; for (const d of $("tlKeys").querySelectorAll(".tl-key.now")) d.classList.remove("now"); }
+/** Which moment is on screen or being rendered: { video, video_t, clip, clip_t, intro, dt } (annotations that belong to a video or a clip show by it). */
+export const shot = { now: {} };
+export function stopPlay() { if (playing) shot.now = {}; playing = null; $("tlPlay").textContent = "▶ Play"; for (const d of $("tlKeys").querySelectorAll(".tl-key.now")) d.classList.remove("now"); }
 /* Playing has its own clock (seconds into the video), so it can be paused, moved to a time and run faster or slower. */
-function showPlay() { const t = playing.pos, c = cameraAt(playing.w, t); camera.position.copy(toThree(c.position)); controls.target.copy(toThree(c.target)); camera.lookAt(controls.target); camera.fov = c.fov; camera.updateProjectionMatrix();
+function showPlay() { const t = playing.pos, c = cameraAt(playing.w, t); camera.position.copy(toThree(c.position)); controls.target.copy(toThree(c.target)); camera.lookAt(controls.target); camera.fov = c.fov; camera.updateProjectionMatrix(); shot.now = { video: playing.w.name, video_t: t };
   let i = 0; while (i < playing.T.length - 1 && t >= playing.T[i + 1]) i++; for (const d of $("tlKeys").children) d.classList?.toggle("now", Number(d.dataset.i) === i); playing.dirty = true; }
 /** What is playing in the Video workspace: { playing: "video", name, at_seconds, seconds, paused, speed }, or null. */
 export const playState = () => (playing ? { playing: "video", name: playing.w.name, at_seconds: Number(playing.pos.toFixed(2)), seconds: Number(playing.T.at(-1).toFixed(2)), paused: playing.paused, speed: playing.speed } : null);
@@ -384,6 +386,9 @@ export function busy(text) { let o = document.querySelector(".rs-busy"); if (!te
  */
 /** Things to get ready before a final picture is drawn at its size, and to put back after it: { before: async () => {}, after: () => {} } (the live globe waits for its map pictures). */
 export const finalHooks = [];
+/** Drawings that belong in the finished picture (annotations): (g, width, height) => void, called with the camera at the picture's own shape. What a render leaves out is said by renderWith. */
+export const stampHooks = []; export const renderWith = { annotations: null };
+const withAnnotations = async (want, fn) => { const was = renderWith.annotations; renderWith.annotations = want ?? null; try { return await fn(); } finally { renderWith.annotations = was; } };
 export async function renderFrame(width, height, samples) {
   const prev = { pr: renderer.getPixelRatio(), aspect: camera.aspect }; const max = renderer.capabilities.maxTextureSize;
   if (width > max || height > max) throw new Error(`this graphics card draws at most ${max} pixels a side`);
@@ -395,7 +400,8 @@ export async function renderFrame(width, height, samples) {
       if (s && soft > 0 && shadowsOn()) { aimSun(s, soft); sun.shadow.needsUpdate = true; } // only where the style draws shadows: X-ray has none, so its shadow map is not drawn again
       camera.setViewOffset(width, height, jx, jy, width, height); composer.render(); g.globalAlpha = 1 / (s + 1); g.drawImage(renderer.domElement, 0, 0, width, height);
       if (s % 4 === 3) await new Promise((r) => setTimeout(r, 0)); }
-    g.globalAlpha = 1; if (state.credits?.length) { const t = state.credits.join(" · "), px = Math.max(10, Math.round(height / 72)); g.font = `${px}px system-ui, sans-serif`; const w = g.measureText(t).width + px; g.fillStyle = "rgba(255,255,255,.72)"; g.fillRect(width - w - px * 0.5, height - px * 1.9, w, px * 1.5); g.fillStyle = "#1b2027"; g.textBaseline = "middle"; g.fillText(t, width - w, height - px * 1.15); } /* map data and pictures are shown with their credit, also in what is rendered */
+    g.globalAlpha = 1; camera.clearViewOffset(); for (const h of stampHooks) h(g, width, height);
+    if (state.credits?.length) { const t = state.credits.join(" · "), px = Math.max(10, Math.round(height / 72)); g.font = `${px}px system-ui, sans-serif`; const w = g.measureText(t).width + px; g.fillStyle = "rgba(255,255,255,.72)"; g.fillRect(width - w - px * 0.5, height - px * 1.9, w, px * 1.5); g.fillStyle = "#1b2027"; g.textBaseline = "middle"; g.fillText(t, width - w, height - px * 1.15); } /* map data and pictures are shown with their credit, also in what is rendered */
     return out;
   } finally { for (const h of finalHooks) try { h.after?.(); } catch { /* the picture is done either way */ } camera.clearViewOffset(); aimSun(); shadowDirty(); renderer.setPixelRatio(prev.pr); composer.setPixelRatio(prev.pr); camera.aspect = prev.aspect; resize(); holdRefine(false); }
 }
@@ -408,7 +414,8 @@ async function saveOnPc(blob, name, ext) { try { const r = await fetch(`${base()
  * Render an image of the current view (or opts.view): format "jpg" or "png". Waits until every cell this camera needs is in
  * full detail. Saved in the renders folder on this PC; without the studio server it downloads in the browser.
  */
-export async function renderStill({ width, height, samples, save = true, name = "image", view, format } = {}) {
+export const renderStill = ({ annotations, ...o } = {}) => withAnnotations(annotations, () => still(o));
+async function still({ width, height, samples, save = true, name = "image", view, format } = {}) {
   [width, height] = width ? [width, height] : sizeOf("outSize"); samples ??= Number($("samples").value); format = format === "jpeg" ? "jpg" : format || $("imgFormat").value;
   if (view) aim(view); busy("Loading detail for this view..."); runtime.setFinal(true); try { const prev = camera.aspect; camera.aspect = width / height; camera.updateProjectionMatrix(); let settled; try { settled = await runtime.settle(120000); } finally { camera.aspect = prev; camera.updateProjectionMatrix(); } /* the cells the picture's own shape shows */
     busy(`Rendering ${width} × ${height}, ${samples} samples...`);
@@ -425,9 +432,10 @@ export function readyNote(r) { if (!r || (r.complete && r.settled !== false)) re
  * without an H.264 encoder falls back to FFmpeg on this PC (frames are sent to the studio server), and without FFmpeg the
  * frames are kept as PNG files.
  */
-export async function renderVideo({ walk = state.walks[walkSel], fps = Number($("fps").value), width, height, samples, name, quality = $("vidQuality").value } = {}) {
+export const renderVideo = ({ annotations, ...o } = {}) => withAnnotations(annotations, () => video(o));
+async function video({ walk = state.walks[walkSel], fps = Number($("fps").value), width, height, samples, name, quality = $("vidQuality").value } = {}) {
   if (!walk || walk.keys.length < 2) throw new Error("a video needs two views or more: add them in the strip under the model"); [width, height] = width ? [width, height] : sizeOf("vidSize");
-  stopPlay(); return renderFrames({ name: name || walk.name, seconds: duration(walk), fps, width, height, samples, quality, frame: (f) => { aim(cameraAt(walk, f / fps)); } });
+  stopPlay(); return renderFrames({ name: name || walk.name, seconds: duration(walk), fps, width, height, samples, quality, frame: (f) => { shot.now = { video: walk.name, video_t: f / fps, dt: f ? 1 / fps : 0 }; aim(cameraAt(walk, f / fps)); } }).finally(() => { shot.now = {}; });
 }
 /**
  * Render frames into one MP4: the loop behind a video and a film. frame(f, { width, height, samples }) sets up frame f (the
@@ -485,10 +493,18 @@ export function useScene(s) {
   $("autoMat").checked = state.materials.auto; $("time").value = state.sun.hour; $("day").value = state.sun.day; $("lat").value = state.sun.lat; $("north").value = state.sun.north;
   setDisplay(s.display || {}, { replace: true, quiet: true }); // a project saved before the display styles opens as Realistic: the picture it had
   setLight({ preset: null, ...(s.light || {}) }); listRules(); listWalks(); listViews(); useFrame(s.frame); /* the frame the views, videos and section box were saved in */ if (s.camera) aim(s.camera); showFov(); applyMaterials();
-  for (const p of sceneParts) p.load(s); // a project saved before these existed: no section box, an empty timeline
+  for (const p of sceneParts) p.load(s); document.dispatchEvent(new CustomEvent("bimja:scene")); // a project saved before these existed: no section box, an empty timeline
 }
 const localKey = () => runtime.models.length ? `bimja-studio:${runtime.models.map((m) => m.manifest.batch?.set || m.name).sort().join("|")}` : null;
-let saveTimer = null; export function saveLocal() { const k = localKey(); if (!k) return; clearTimeout(saveTimer); saveTimer = setTimeout(() => { try { localStorage.setItem(k, JSON.stringify(sceneState())); } catch { /* storage full (large texture pictures): the project file still holds everything */ } }, 400); }
+/** Told after every change that is kept (render-history.js: undo). */
+export const changeHooks = [];
+/** The parts of a scene that undo puts back here; only those given change. The camera stays. Returns when the materials are on. */
+export async function restoreParts({ materials, views, walks, light, sun, display } = {}) {
+  if (display) setDisplay(display, { replace: true, quiet: true }); if (sun) { Object.assign(state.sun, sun); $("time").value = sun.hour; $("day").value = sun.day; $("lat").value = sun.lat; $("north").value = sun.north; setSun(); } if (light) { for (const k of Object.keys(state.light)) if (!(k in light)) delete state.light[k]; setLight(light); if (sun) setSun(sun); }
+  if (views) { state.views = views; listViews(); } if (walks) { stopPlay(); state.walks = walks; if (walkSel >= walks.length) walkSel = walks.length - 1; listWalks(); }
+  if (materials) { for (const k of Object.keys(state.materials)) delete state.materials[k]; Object.assign(state.materials, materials); setEdits(state.materials.edits, dirty); setSynced(state.materials.synced); $("autoMat").checked = state.materials.auto; editing = null; $("matEdit").hidden = true; listRules(); await applyMaterials(); }
+}
+let saveTimer = null; export function saveLocal() { const k = localKey(); if (!k) return; for (const h of changeHooks) h(); clearTimeout(saveTimer); saveTimer = setTimeout(() => { try { localStorage.setItem(k, JSON.stringify(sceneState())); } catch { /* storage full (large texture pictures): the project file still holds everything */ } }, 400); }
 document.addEventListener("bimja:views", saveLocal); document.addEventListener("bimja:display", saveLocal);
 let pendingScene = null; // a project being opened: applied when its models are open
 document.addEventListener("bimja:opened", (ev) => {
@@ -563,4 +579,4 @@ listRules(); listWalks(); listMaterials();
   if (project) (async () => { let sources = []; const want = (q.get("open") || "").split(",").filter(Boolean);
     if (want.length) { try { const lib = (await (await api("/bimja")).json()).files; const seen = new Set(); sources = lib.filter((f) => (want.includes(f.id) || want.includes(f.name)) && !seen.has(f.name) && seen.add(f.name)).map((f) => librarySource(f.id, f.name, f.size)); } catch { /* no Library: the saved project still opens */ } }
     await openProjectOr(project, sources); })().catch((e) => info(e.message)); }
-window.bimjaRender = { renderStill, renderVideo, renderFrames, cameraAtTime, applyMaterials, setLight, setDisplay, useScene, sceneState, openProject, saveProjectFile, openProjectFile, appFile, setWorkspace, editMaterial, pickMaterial, syncFromNavisworks, state, LIGHT };
+window.bimjaRender = { stampHooks, renderStill, renderVideo, renderFrames, cameraAtTime, applyMaterials, setLight, setDisplay, useScene, sceneState, openProject, saveProjectFile, openProjectFile, appFile, setWorkspace, editMaterial, pickMaterial, syncFromNavisworks, state, LIGHT };

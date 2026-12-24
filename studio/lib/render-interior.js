@@ -10,7 +10,7 @@
 import * as THREE from "three";
 import { runtime, state, renderer, scene, camera, sky, ground, controls, clipPlanes, dirty, aim, currentView, selection, select, info, esc, frameHooks, setSection, setDisplay, modelName } from "./render-studio.js";
 import { walkSig, sliceKeys } from "./walk-path.js";
-import { setWorkspace, stopPlay, busy, renderFrame, renderFrames, sceneParts, saveLocal, currentWalk, addWalk, removeWalk, viewThumb } from "./render-panels.js";
+import { shot, renderWith, setWorkspace, stopPlay, busy, renderFrame, renderFrames, sceneParts, saveLocal, currentWalk, addWalk, removeWalk, viewThumb } from "./render-panels.js";
 import { elementsByModel } from "./model-tree.js";
 import { setGlobe } from "./render-globe.js"; import { introKeys, checkSite } from "./globe.js"; import { alignSite } from "./geo.js";
 import { rayBox, normalizeBox, growBox, assetsInBox, steadyPath, pacePath, clipSeconds, filmLayout, filmAt, clipSection, clipCamera } from "./film.js";
@@ -226,7 +226,8 @@ $("clipCopy").onclick = clipTool((c) => { const d = copyClip(c); info(`${d.name}
 $("filmClear").onclick = () => { if (!film.clips.length) return; stopFilm(); film.clips.length = 0; listFilm(); saveLocal(); };
 $("filmFade").addEventListener("change", () => { const f = Number($("filmFade").value) || 1; for (const c of film.clips) if (c.in === "fade") c.fade = f; listFilm(); saveLocal(); });
 /** Put a clip on screen at its local time t: its section box, its display style, its camera. Returns the camera. */
-function showClip(clip, t, { settle = false } = {}) {
+function showClip(clip, t, { settle = false, dt = undefined } = {}) {
+  shot.now = { clip: clip.name, clip_t: t, intro: !!clip.intro, ...(clip.source ? { video: clip.source.video, video_t: t + (clip.part ? clip.part[0] : 0) } : {}), ...(dt != null ? { dt } : {}) };
   setGlobe(clip.intro || null); cut(clipSection(clip, t)); if (clip.style && clip.style !== state.display.style) setDisplay({ style: clip.style }, { quiet: true }); const c = clipCamera(clip, t);
   if (settle) aim(c); else { camera.position.copy(toThree(c.position)); controls.target.copy(toThree(c.target)); camera.lookAt(controls.target); if (camera.fov !== c.fov) { camera.fov = c.fov; camera.updateProjectionMatrix(); } dirty(); }
   return c;
@@ -244,7 +245,7 @@ export const filmState = () => (playing ? { playing: "timeline", clip: playing.c
 /** Pause or resume, move to a time, change the speed of the film that plays. Null when none plays. */
 export function setFilmPlay({ paused, seconds, speed } = {}) { if (!playing) return null; if (speed != null) playing.speed = Number(speed) || 1; if (seconds != null) playing.pos = Math.max(0, Math.min(playing.layout.total, Number(seconds) || 0)); if (paused != null) playing.paused = !!paused; playing.clock = performance.now(); showFilm(); return filmState(); }
 export function stopFilm() {
-  if (!playing) return; const p = playing; playing = null; quiet--; $("filmPlay").textContent = "▶ Play"; for (const d of $("filmClips").querySelectorAll(".tl-key.now")) d.classList.remove("now");
+  if (!playing) { if (shot.now.clip) shot.now = {}; return; } const p = playing; playing = null; shot.now = {}; quiet--; $("filmPlay").textContent = "▶ Play"; for (const d of $("filmClips").querySelectorAll(".tl-key.now")) d.classList.remove("now");
   setGlobe(null); if (p.was.style !== state.display.style) setDisplay({ style: p.was.style }, { quiet: true }); setSection(p.was.section); runtime.plan(true);
 }
 frameHooks.push((now) => { if (!playing) return false; if (playing.paused) { const d = playing.dirty; playing.dirty = false; return !!d; } playing.pos += ((now - playing.clock) / 1000) * playing.speed; playing.clock = now;
@@ -254,13 +255,14 @@ $("filmPlay").onclick = () => { if (playing) stopFilm(); else playFilm(); };
  * Render the film as one MP4: every clip with its section box and its display style; a clip that fades in is blended over
  * the end of the clip before, picture by picture. The scene is put back as it was afterwards.
  */
-export async function renderFilm({ clips = film.clips, name = "Film", fps = Number($("filmFps").value), width, height, quality = $("filmQuality").value, samples } = {}) {
+export async function renderFilm({ annotations, clips = film.clips, name = "Film", fps = Number($("filmFps").value), width, height, quality = $("filmQuality").value, samples } = {}) {
   if (!clips.length) throw new Error("the timeline is empty: add clips from Video or Interior"); stopFilm(); stopPlay(); /* also a preview still running in Video: it would move the camera between frames */ [width, height] = width ? [width, height] : $("filmSize").value.split("x").map(Number);
   const layout = filmLayout(clips), was = { section: state.section, style: state.display.style, view: currentView() }; quiet++;
-  const shot = async (p, o) => { showClip(clips[p.index], p.t, { settle: true }); await runtime.settle(30000); return renderFrame(o.width, o.height, o.samples); };
-  try { return await renderFrames({ name, seconds: layout.total, fps, width, height, quality, samples, frame: async (f, o) => { const at = filmAt(clips, f / fps, layout), a = await shot(at.a, o); if (!at.b || at.b.weight <= 0) return a;
-    const b = await shot(at.b, o), g = a.getContext("2d"); g.globalAlpha = at.b.weight; g.drawImage(b, 0, 0); g.globalAlpha = 1; return a; } });
-  } finally { quiet--; setGlobe(null); if (was.style !== state.display.style) setDisplay({ style: was.style }, { quiet: true }); setSection(was.section); aim(was.view); }
+  const picture = async (p, o, dt) => { showClip(clips[p.index], p.t, { settle: true, dt }); await runtime.settle(30000); return renderFrame(o.width, o.height, o.samples); };
+  const annotated = renderWith.annotations; renderWith.annotations = annotations ?? null; const dt = (f) => (f ? 1 / fps : 0);
+  try { return await renderFrames({ name, seconds: layout.total, fps, width, height, quality, samples, frame: async (f, o) => { const at = filmAt(clips, f / fps, layout), a = await picture(at.a, o, dt(f)); if (!at.b || at.b.weight <= 0) return a;
+    const b = await picture(at.b, o, dt(f)), g = a.getContext("2d"); g.globalAlpha = at.b.weight; g.drawImage(b, 0, 0); g.globalAlpha = 1; return a; } });
+  } finally { quiet--; renderWith.annotations = annotated; shot.now = {}; setGlobe(null); if (was.style !== state.display.style) setDisplay({ style: was.style }, { quiet: true }); setSection(was.section); aim(was.view); }
 }
 $("renderFilm").onclick = run(async () => { const r = await renderFilm({ name: `${($("title").textContent || "Film").replace(/[^\w .()-]+/g, "-").slice(0, 32)} film` }); if (r.encoded) info(`Film ready: ${r.frames} frames, ${(r.bytes / 1e6).toFixed(1)} MB${r.file ? `, saved ${r.file}` : ""}.`); });
 
@@ -269,8 +271,11 @@ sceneParts.push({
   quiet: () => { stopFilm(); closePlan(); },
   save: () => ({ site: state.site || null, section: state.section, interior: { floor: Number($("floorZ").value) || 0, ...walkOptions() }, film: { clips: film.clips.map((c) => ({ ...c })) } }),
   load: (s) => { stopFilm(); closePlan(); try { setSite(s.site || null, { save: false }); } catch { setSite(null, { save: false }); } setSection(normalizeBox(s.section)); const i = s.interior || {}; $("floorZ").value = String(Number.isFinite(i.floor) ? i.floor : modelBounds().min[2].toFixed(2)); $("eyeH").value = String(i.eye || 1.6); $("walkSpeed").value = String(i.speed || 1.1);
-    film.clips = Array.isArray(s.film?.clips) ? s.film.clips.filter((c) => Array.isArray(c?.keys) && c.keys.length >= 2).map((c) => ({ ...c, section: c.section?.to ? { from: normalizeBox(c.section.from), to: normalizeBox(c.section.to) } : null })) : []; showSection(); listAssets(); listWalks(); listFilm(); },
+    film.clips = Array.isArray(s.film?.clips) ? s.film.clips.filter((c) => Array.isArray(c?.keys) && c.keys.length >= 2).map(clipIn) : []; showSection(); listAssets(); listWalks(); listFilm(); },
 });
+const clipIn = (c) => ({ ...c, section: c.section?.to ? { from: normalizeBox(c.section.from), to: normalizeBox(c.section.to) } : null });
+/** Undo: put the timeline, the section box or the site back; only what is given changes. */
+export function restoreInterior({ film: f, section, site } = {}) { stopFilm(); if (site !== undefined) setSite(site, { save: false }); if (section !== undefined) { setSection(normalizeBox(section)); showSection(); listAssets(); } if (f) { film.clips = f.clips.map(clipIn); listFilm(); } }
 document.addEventListener("bimja:workspace", (e) => { const m = e.detail.mode; if (m !== "film" && m !== "interior") { stopFilm(); closePlan(); } if (m === "interior") { showSection(); listAssets(); listWalks(); } if (m === "film") listFilm(); });
 document.addEventListener("bimja:opened", () => { showSection(); if (!Number($("floorZ").value)) $("floorZ").value = modelBounds().min[2].toFixed(2); });
 document.addEventListener("bimja:closed", () => { stopFilm(); closePlan(); setSection(null); film.clips = []; listFilm(); listWalks(); });

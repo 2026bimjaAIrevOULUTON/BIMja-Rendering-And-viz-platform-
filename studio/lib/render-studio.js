@@ -317,7 +317,7 @@ view.addEventListener("wheel", (e) => { if (mode !== "orbit") return; const now 
   wheelAt = { x: e.clientX, y: e.clientY, t: now }; const p = pointUnder(e.clientX, e.clientY); if (p) seatTarget(p, true); }, { capture: true, passive: true });
 canvas.addEventListener("pointermove", (e) => { if (turn.on) { turnAbout(e.clientX - turn.last[0], e.clientY - turn.last[1]); turn.last = [e.clientX, e.clientY]; return; } if (!dragging) return; yaw -= (e.clientX - last[0]) * 0.0035; pitch = THREE.MathUtils.clamp(pitch - (e.clientY - last[1]) * 0.0035, -1.45, 1.45); last = [e.clientX, e.clientY]; camera.quaternion.setFromEuler(new THREE.Euler(pitch, yaw, 0, "YXZ")); dirty(); });
 const endTurn = () => { if (turn.on) { turn.on = false; controls.enableRotate = true; } }; canvas.addEventListener("pointercancel", endTurn); addEventListener("blur", endTurn);
-canvas.addEventListener("pointerup", (e) => { endTurn(); dragging = false; if (down && e.button === 0 && Math.hypot(e.clientX - down[0], e.clientY - down[1]) < 4) pickAt(e); down = null; });
+canvas.addEventListener("pointerup", (e) => { endTurn(); dragging = false; if (down && e.button === 0 && Math.hypot(e.clientX - down[0], e.clientY - down[1]) < 4 && !clickHooks.some((h) => h(e))) pickAt(e); down = null; });
 function stepMove(dt) {
   if (mode === "orbit" || !keys.size) return false; const size = state.modelBox.getSize(new THREE.Vector3()).length();
   const speed = (mode === "walk" ? 1.6 : Math.max(4, size / 15)) * (keys.has("ShiftLeft") || keys.has("ShiftRight") ? 4 : 1);
@@ -325,6 +325,8 @@ function stepMove(dt) {
   const v = new THREE.Vector3(); if (keys.has("KeyW")) v.add(fwd); if (keys.has("KeyS")) v.sub(fwd); if (keys.has("KeyD")) v.add(right); if (keys.has("KeyA")) v.sub(right); if (keys.has("KeyE")) v.y += 1; if (keys.has("KeyQ")) v.y -= 1;
   if (!v.lengthSq()) return false; camera.position.addScaledVector(v.normalize(), speed * dt); return true;
 }
+/** A click in the view that something else takes (a drawing tool): (event) => true, and no part is selected. */
+export const clickHooks = [];
 /** Hook for camera animation (the Video strip): called each frame with the time; returns true while it moves the camera. */
 export const frameHooks = [];
 

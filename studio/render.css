@@ -9,7 +9,9 @@ body.rs > header, body.rs > main { min-width: 0; }
 .rs-left section, .rs-right section { padding: 12px 14px; border-bottom: 1px solid var(--line); }
 .rs-view { position: relative; min-width: 0; min-height: 0; background: #b9c6d4; }
 .rs-view canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
-#pathOver { pointer-events: none; } #pathOver[hidden] { display: none; }
+#pathOver, #annOver { pointer-events: none; } #pathOver[hidden], #annOver[hidden] { display: none; }
+.ann-tools { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-bottom: 8px; } .ann-tools .btn { margin: 0; text-align: center; } .ann-tools .btn[aria-pressed=true] { background: var(--sun); border-color: var(--sun); color: #2a1d08; }
+#annList { max-height: 34vh; overflow-y: auto; } .rs [hidden] { display: none !important; }
 #hud { position: absolute; right: 10px; bottom: 10px; margin: 0; font: 12px/1.45 ui-monospace, Menlo, Consolas, monospace; background: rgba(15, 20, 28, .72); color: #e8edf3; padding: 8px 10px; border-radius: 8px; white-space: pre; pointer-events: none; }
 .rs-info { position: absolute; left: 10px; bottom: 10px; margin: 0; max-width: 60%; font-size: 12.5px; background: rgba(15, 20, 28, .72); color: #e8edf3; padding: 6px 10px; border-radius: 8px; }
 .rs-info:empty { display: none; }
@@ -87,7 +89,7 @@ progress { width: 100%; margin-top: 8px; accent-color: var(--sun); }
 .rs-left details > .list, .rs-left details > .tree { margin-top: 8px; }
 .rs-left details > :last-child { margin-bottom: 12px; }
 .rs-left input[type=search], .rs-right input[type=search] { margin: 8px 0 0; }
-.rs-left details > input[type=search] { width: calc(100% - 24px); }
+.rs-left details > input[type=search] { width: calc(100% - 24px); margin-left: 12px; }
 .rs-right section details { border: 0; } .rs-right section details > summary { padding: 6px 0; color: var(--muted); }
 .list small.folder { color: var(--muted); font-size: 11.5px; margin-top: 6px; text-transform: none; }
 .list .item.model input, .list .item input[type=checkbox] { width: auto; flex: none; }
@@ -186,3 +188,12 @@ body[data-mode=video] #hud, body[data-mode=video] .rs-info, body[data-mode=film]
 .tl-side [data-tip]:hover::after { left: auto; right: 0; }
 .ov-pic { display: block; max-width: 100%; margin: 6px auto; cursor: crosshair; border: 1px solid var(--line); border-radius: var(--r-s); }
 #ovPts .item { cursor: default; } #ovPts .item input[type=number] { width: 92px; } #ovPts .item label { display: flex; gap: 4px; align-items: center; margin: 0; }
+
+/* ---- find anything (Ctrl+K) and the list of shortcuts */
+.palette { width: min(620px, 92vw); margin-top: 12vh; } .palette input[type=search] { width: 100%; font-size: 15px; padding: 10px 12px; margin: 0; }
+.palette .list { max-height: 46vh; } .palette .item small { flex: none; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.palette .item[aria-selected=true] { border-color: var(--sun); box-shadow: inset 3px 0 0 var(--sun); }
+.keys { display: grid; grid-template-columns: max-content 1fr; gap: 6px 16px; font-size: 13.5px; } .keys dt { font: 600 12.5px ui-monospace, Menlo, Consolas, monospace; color: var(--sun); } .keys dd { margin: 0; }
+.tool:disabled { opacity: .35; cursor: default; } .tool:disabled:hover { background: transparent; border-color: transparent; }
+/* narrower windows: the workspace names stay, their icons and the long title go first */
+@media (max-width: 1560px) { .modes svg { display: none; } .modes button { padding: 7px 10px; } } @media (max-width: 1380px) { .rs-top .brand { font-size: 0; } .rs-top .brand strong { font-size: 17px; } } @media (max-width: 1200px) { .rs-top { flex-wrap: wrap; } .rs-top .project { display: none; } }
