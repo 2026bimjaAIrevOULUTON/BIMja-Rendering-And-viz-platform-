@@ -199,7 +199,10 @@ const sameFile = (a, b) => a.name === b.name && a.size === b.size;
  * Open .bimja sources. replace: close what is open first (Open); otherwise add them to the scene (Add): the models already
  * open, their materials, views and videos stay as they are, and batches of one export line up in place.
  */
-export async function openSources(sources, { replace = true } = {}) {
+let opening = null; /** Resolves when the files being opened are in and the camera has been placed (at once when nothing is opening). */
+export const opened = async () => { while (opening) { const o = opening; await o.catch(() => {}); if (opening === o) opening = null; } };
+export function openSources(sources, options) { return (opening = openFiles(sources, options)); }
+async function openFiles(sources, { replace = true } = {}) {
   if (replace) newScene({ quiet: true });
   const fresh = sources.filter((s) => !runtime.models.some((m) => sameFile(m.source, s))); const skipped = sources.length - fresh.length; const had = runtime.models.length;
   const before = had ? state.modelBox.clone() : null;
@@ -448,7 +451,7 @@ function loop(now) {
 setScale(1, true); setSun(); setDisplay({}, { quiet: true }); resize(); requestAnimationFrame(loop);
 
 // Scripted use (the browser smoke test in CI, and the plugin): open files and wait for detail.
-window.bimjaStudio = { runtime, sun, hemi, controls, frameHooks, materialHooks, selection, select, selectItems, clearSelection, zoomToSelection, openSources, newScene, removeModel, librarySource, packageSource, aim, frameAll, setSun, setMode, currentView, allViews, state, renderer, scene, camera, composer, dirty, api, THREE,
+window.bimjaStudio = { opened, runtime, sun, hemi, controls, frameHooks, materialHooks, selection, select, selectItems, clearSelection, zoomToSelection, openSources, newScene, removeModel, librarySource, packageSource, aim, frameAll, setSun, setMode, currentView, allViews, state, renderer, scene, camera, composer, dirty, api, THREE,
   setDisplay, setQuality, STYLES, sky, ground, edge, sharpened: () => accum.count, pointUnder, turnedAbout: () => turn.pivot.toArray(), setSection, clipPlanes };
 const auto = new URLSearchParams(location.search).get("open"); // ?open=<library id>,<library id>: open these from the Library at start
 if (auto && !new URLSearchParams(location.search).get("project")) (async () => { const r = await (await api("/bimja")).json(); const want = auto.split(","); const files = r.files.filter((f) => want.includes(f.id) || want.includes(f.name)); if (files.length) await openSources(files.map((f) => librarySource(f.id, f.name, f.size))); })().catch((e) => info(e.message));

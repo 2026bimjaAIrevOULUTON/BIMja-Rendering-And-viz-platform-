@@ -3,7 +3,7 @@
 // (src/studio-commands.js: MCP tools render_studio_*), and it saves and loads camera paths as files. Nothing here reaches
 // outside this PC. MIT licence, see LICENSE.
 import * as THREE from "three";
-import { info, esc, api, state, runtime, camera, aim, currentView, allViews, listViews, frameAll, frameBox, setMode, setSection, setSun, setDisplay, selectItems, clearSelection, openSources, removeModel, modelName, librarySource, renderer, perfNow } from "./render-studio.js";
+import { opened, info, esc, api, state, runtime, camera, aim, currentView, allViews, listViews, frameAll, frameBox, setMode, setSection, setSun, setDisplay, selectItems, clearSelection, openSources, removeModel, modelName, librarySource, renderer, perfNow } from "./render-studio.js";
 import { playWalk, setPlay, playState, addMove, walkEdited, retimeWalk, reverseWalk, copyWalk, applyMaterials, rulesChanged, setLight, addWalk, removeWalk, currentWalk, renderStill, renderVideo, openProject, saveProject, saveProjectFile, openProjectFile, appFile, appInspect, appValidate, appRecover, appRecent, projectModels, saveLocal, viewThumb, busy, stopPlay, readyNote } from "./render-panels.js";
 import { setSite, addIntro, playFilm, stopFilm, filmState, setFilmPlay, addClip, renderFilm, clipState, updateClip, renameSource, refreshFilm, trimClip, splitClip, copyClip, moveClip } from "./render-interior.js";
 import { alignSite, looksLikeUtm } from "./geo.js"; import { getContext, addBuildings, clearContext, setMap, contextState } from "./render-context.js"; import { setEarth, earthState } from "./render-earth.js"; import { LIBRARY, ruleMatches } from "./render-materials.js"; import { walkTimes, pathReport, retimeKeys, reverseKeys, walkSig, editKeys, moveKeys } from "./walk-path.js"; import { growBox, normalizeBox, clipSeconds } from "./film.js"; import { checkSite } from "./globe.js";
@@ -302,7 +302,7 @@ function undeclaredNotes(d) { const word = { views: "saved view", videos: "video
 export async function runCommands(input, { dry = false, id = null, progress = null } = {}) {
   const c = checkWorkflow(input); const t0 = Date.now(); const receipt = { format: RECEIPT_FORMAT, version: COMMAND_VERSION, id: id || `r${t0.toString(36)}`, name: c.name, dry_run: dry, ok: false, status: "invalid", started: new Date(t0).toISOString(), finished: null, seconds: 0, actions: [], outputs: [], errors: c.errors };
   const end = (status) => { receipt.status = status; receipt.ok = status === "done"; receipt.finished = new Date().toISOString(); receipt.seconds = Number(((Date.now() - t0) / 1000).toFixed(2)); return receipt; };
-  if (!c.ok) return end("invalid");
+  if (!c.ok) return end("invalid"); await opened(); /* a model that is still opening places the camera when it is in: a command before that would be undone by it */
   if (running && !dry) { receipt.errors = [{ action: null, path: "", message: "another command file is running in the studio: wait for it, or cancel it" }]; return end("failed"); }
   receipt.dependencies = c.dependencies; { const miss = missingRequired(c.workflow); if (miss.length) { receipt.errors = miss.map((message) => ({ action: null, path: "requires", message })); return end("failed"); } } /* what the file says it needs is not there: nothing is run */
   if (dry) { const w = undeclaredNotes(c.dependencies); if (w.length) receipt.warnings = w; }

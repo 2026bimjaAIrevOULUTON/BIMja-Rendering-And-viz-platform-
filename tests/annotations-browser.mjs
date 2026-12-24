@@ -6,7 +6,7 @@ const CHROME = process.env.BIMJA_CHROME; if (!CHROME) { console.log("annotations
 let checks = 0, failed = null; const ok = (v, m) => { assert.ok(v, m); checks++; }, eq = (a, b, m) => { assert.deepEqual(a, b, m); checks++; };
 const p = await studioPage({ chromePath: CHROME, prepare: (d) => ensureDemo(d), open: DEMO_FILE });
 try {
-  const { evaluate, waitFor, run, shot, click, mouse, key } = p; await waitFor("window.bimjaStudio && window.bimjaCommands && window.bimjaAnnotate && window.bimjaPalette && bimjaStudio.runtime.models.length === 1 && bimjaStudio.runtime.stats.cells > 0"); await evaluate("bimjaStudio.runtime.settle(60000)");
+  const { evaluate, waitFor, run, shot, click, mouse, key } = p; await waitFor("window.bimjaStudio && window.bimjaCommands && window.bimjaAnnotate && window.bimjaPalette && bimjaStudio.runtime.models.length === 1 && bimjaStudio.runtime.stats.cells > 0"); await evaluate("bimjaStudio.opened().then(() => bimjaStudio.runtime.settle(60000))");
   const J = async (e) => JSON.parse(await evaluate(`(async () => JSON.stringify(await (${e})))()`)), sleep = (ms) => new Promise((r) => setTimeout(r, ms)), names = () => J("bimjaStudio.state.annotations.map(a => a.name)");
   const ctx = (await run({ do: "scene.context" }))[0].context, b = ctx.bounds; const first = ctx.views[0];
   // commands: labels for what is in view, a dimension, an area, a route and a title; read back
