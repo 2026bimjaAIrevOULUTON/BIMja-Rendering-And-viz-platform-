@@ -12,10 +12,10 @@
 // leaves them out (their terms). A presentation backdrop, not a survey. MIT licence, see LICENSE.
 import * as THREE from "three";
 import { renderer, camera, state, runtime, dirty, info, frameHooks } from "./render-studio.js";
-import { sceneParts, saveLocal, finalHooks, keepHooks } from "./render-panels.js"; import { creditHooks, refreshCredits } from "./render-context.js";
+import { sceneParts, saveLocal, finalHooks, keepHooks } from "./render-panels.js"; import { creditHooks, refreshCredits, arcgisAddress, setArcgisKey } from "./render-context.js"; import { ARCGIS_CREDIT, ARCGIS_ZOOM, askArcgis } from "./arcgis.js";
 import { setOver } from "./render-globe.js"; import { anchored, checkTemplate, tileHost, OSM_CREDIT, OSM_TILES } from "./site-context.js";
 
-const $ = (id) => document.getElementById(id), KEY = "bimja-render:imagery", GKEY = "bimja-render:google-key", SOURCES = ["off", "streets", "nasa", "imagery", "google"], R = 6378137;
+const $ = (id) => document.getElementById(id), KEY = "bimja-render:imagery", GKEY = "bimja-render:google-key", SOURCES = ["off", "streets", "nasa", "arcgis", "imagery", "google"], R = 6378137;
 const boxOf = (b) => ({ min: [b.min.x, -b.max.z, b.min.y], max: [b.max.x, -b.min.z, b.max.y] });
 const imagery = () => { try { return JSON.parse(localStorage.getItem(KEY)) || {}; } catch { return {}; } };
 let memKey = ""; const googleKey = () => { try { return localStorage.getItem(GKEY) || memKey; } catch { return memKey; } };
@@ -54,24 +54,25 @@ function surfaceAt() { if (!tiles || !sigOf()) return null; const s = where(); r
 /** Google's tiles have real ground heights: bring the ground under the model's anchor to the model's own ground. */
 function settleGround() { if (earth.source !== "google") return; const y = surfaceAt(); if (y == null) return; const d = y - (state.groundZ ?? 0) + earth.lift; /* lift: the model that much above the globe's ground */ if (Math.abs(d) > 0.05) { terrain += d; version++; dirty(); } }
 function credits() {
-  const c = []; if (tiles && !hidden) { if (earth.source === "streets") c.push(OSM_CREDIT); else if (earth.source === "nasa") c.push(NASA_CREDIT, OSM_CREDIT); else if (earth.source === "imagery") { const i = imagery(); c.push(i.credit || `Imagery: ${tileHost(i.url)}`); } else if (earth.source === "google") { const a = tiles.getAttributions([]).filter((x) => x.type === "string").map((x) => String(x.value)).join("; "); c.push(`Google${a ? `: ${a.length > 160 ? `${a.slice(0, 160)}...` : a}` : ""}`); } } credit = c; refreshCredits(); note();
+  const c = []; if (tiles && !hidden) { if (earth.source === "streets") c.push(OSM_CREDIT); else if (earth.source === "nasa") c.push(NASA_CREDIT, OSM_CREDIT); else if (earth.source === "arcgis") c.push(ARCGIS_CREDIT); else if (earth.source === "imagery") { const i = imagery(); c.push(i.credit || `Imagery: ${tileHost(i.url)}`); } else if (earth.source === "google") { const a = tiles.getAttributions([]).filter((x) => x.type === "string").map((x) => String(x.value)).join("; "); c.push(`Google${a ? `: ${a.length > 160 ? `${a.slice(0, 160)}...` : a}` : ""}`); } } credit = c; refreshCredits(); note();
 }
 creditHooks.push(() => credit);
 function note(text) { const el = $("earthNote"); if (!el) return; el.textContent = text || (earth.source === "off" ? "Off. Turning it on fetches map pictures for what you look at, which tells the map service where the site is." : !tiles ? "The globe of this project starts when its map service can be reached." : `${earth.source === "google" ? "Google 3D tiles: for looking only, rendered pictures and films leave them out." : "Map pictures on the real globe, also in rendered pictures and films."} ${busy() ? "Loading..." : `${loaded} tiles in.`}${failed ? ` ${failed} could not be loaded.` : ""}`); }
 function dispose() { if (tiles) { earthScene.remove(tiles.group); try { tiles.dispose(); } catch { /* already gone */ } tiles = null; } if (target) { target.dispose(); target = null; } last = placed = ""; failed = loaded = 0; terrain = 0; credit = []; }
 function ui() { if ($("earthSrc")) { $("earthSrc").value = earth.source; $("earthLift").value = String(earth.lift); } }
 
-/** The live globe: "off", "streets" (OpenStreetMap), "imagery" (the tile address typed in the studio) or "google" (Google 3D tiles with the key typed in the studio). */
+/** The live globe: "off", "streets" (OpenStreetMap), "arcgis" (Esri World Imagery with the key typed in the studio), "imagery" (the tile address typed in the studio) or "google" (Google 3D tiles with the key typed in the studio). */
 export async function setEarth(source, { quiet = false, lift, rewrite = null } = {}) {
-  if (!SOURCES.includes(source)) throw new Error("globe: off, streets, nasa, imagery or google"); if (lift != null) { if (!(Math.abs(lift) <= 9000)) throw new Error("lift_m: at most 9000 metres up or down"); earth.lift = Number(lift); } const my = ++run;
+  if (!SOURCES.includes(source)) throw new Error("globe: off, streets, nasa, arcgis, imagery or google"); if (lift != null) { if (!(Math.abs(lift) <= 9000)) throw new Error("lift_m: at most 9000 metres up or down"); earth.lift = Number(lift); } const my = ++run;
   if (source === "off") { const was = earth.source; dispose(); earth.source = "off"; ui(); if (was !== "off" || !quiet) setOver(null); credits(); if (!quiet) saveLocal(); return { globe: "off" }; }
   if (!state.site) throw new Error("the site has no location yet: give its latitude and longitude, or place it from coordinates, first"); if (!runtime.models.length) throw new Error("open a model first");
-  const url = source === "streets" || source === "nasa" ? OSM_TILES : source === "imagery" ? checkTemplate(imagery().url || (() => { throw new Error("no tile address yet: type the address your imagery provider gives you (with your key) under Timeline, Site, Satellite pictures. It stays in this browser"); })()) : null;
+  const url = source === "streets" || source === "nasa" ? OSM_TILES : source === "arcgis" ? arcgisAddress() : source === "imagery" ? checkTemplate(imagery().url || (() => { throw new Error("no tile address yet: type the address your imagery provider gives you (with your key) under Timeline, Site, Satellite pictures. It stays in this browser"); })()) : null;
   const key = source === "google" ? googleKey() || (() => { throw new Error("no Google key yet: type your own Google Map Tiles API key under Timeline, Site, Live globe. It stays in this browser"); })() : null;
   const day = nasaDay(), far = (u) => { const m = /\/(\d+)\/(\d+)\/(\d+)\.png/.exec(u); return m && Number(m[1]) <= NASA_ZOOM ? nasaUrl(m[1], m[2], m[3], day) : u; }, pre = source === "nasa" ? (u) => (rewrite ? rewrite(far(u)) : far(u)) : rewrite;
+  if (source === "arcgis" && !rewrite) { const why = await askArcgis(url.replace("{z}", "0").replace("{y}", "0").replace("{x}", "0")); if (why) throw new Error(why); if (my !== run) return { globe: earth.source }; } /* a wrong key is said at once, not as an empty globe */
   await lib(); if (my !== run) return { globe: earth.source }; dispose(); target = new THREE.WebGLRenderTarget(2, 2, { type: THREE.HalfFloatType, depthBuffer: true }); tiles = new L.TilesRenderer();
   if (source === "google") { const { DRACOLoader } = await import("three/addons/loaders/DRACOLoader.js"); if (my !== run) return { globe: earth.source }; tiles.registerPlugin(new L.GoogleCloudAuthPlugin({ apiToken: key, autoRefreshToken: true })); tiles.registerPlugin(new L.GLTFExtensionsPlugin({ dracoLoader: new DRACOLoader().setDecoderPath(new URL("../vendor/three/examples/jsm/libs/draco/gltf/", import.meta.url).href) })); tiles.registerPlugin(new L.TileCompressionPlugin()); }
-  else tiles.registerPlugin(new L.GeneratedSurfacePlugin({ applyOverlayTexture: true, overlay: new L.XYZTilesOverlay({ url, levels: source === "imagery" ? 21 : 20, color: 0xd8d8d8, ...(pre ? { preprocessURL: pre } : {}) }) })); /* a little darker than the tiles, which are drawn for a screen, not for sunlight */
+  else tiles.registerPlugin(new L.GeneratedSurfacePlugin({ applyOverlayTexture: true, overlay: new L.XYZTilesOverlay({ url, levels: source === "imagery" ? 21 : source === "arcgis" ? ARCGIS_ZOOM + 1 : 20, color: 0xd8d8d8, ...(pre ? { preprocessURL: pre } : {}) }) })); /* a little darker than the tiles, which are drawn for a screen, not for sunlight */
   if (source !== "google") { tiles.errorTarget = 2; tiles.parseQueue.maxJobs = 16; /* a map tile is one small picture: several at a time, and no finer than the screen shows */ }
   const t = tiles, bump = () => { if (t !== tiles) return; version++; dirty(); };
   t.addEventListener("needs-update", bump); t.addEventListener("load-model", () => { if (t !== tiles) return; loaded++; bump(); }); t.addEventListener("load-error", () => { if (t !== tiles) return; failed++; note(); }); t.addEventListener("tiles-load-end", () => { if (t !== tiles) return; settleGround(); credits(); bump(); });
@@ -100,7 +101,7 @@ sceneParts.push({
 const say = (e) => info(String(e.message || e).replace(/^./, (c) => c.toUpperCase()));
 if ($("earthSrc")) {
   $("earthKey").value = googleKey(); ui(); note();
-  $("earthSrc").onchange = async () => { const src = $("earthSrc").value; try { if (src === "google") setGoogleKey($("earthKey").value); const r = await setEarth(src); info(r.globe === "off" ? "Live globe off." : `Live globe on: ${r.globe === "google" ? "Google 3D tiles (for looking only)" : `pictures from ${r.from}`}. Fly up to see the site in its place.`); } catch (e) { ui(); say(e); } };
+  $("earthSrc").onchange = async () => { const src = $("earthSrc").value; try { if (src === "google") setGoogleKey($("earthKey").value); if (src === "arcgis") setArcgisKey($("arcgisKey").value); const r = await setEarth(src); info(r.globe === "off" ? "Live globe off." : `Live globe on: ${r.globe === "google" ? "Google 3D tiles (for looking only)" : `pictures from ${r.from}`}. Fly up to see the site in its place.`); } catch (e) { ui(); say(e); } };
   $("earthKey").addEventListener("change", () => { try { setGoogleKey($("earthKey").value); info($("earthKey").value.trim() ? "Google key kept in this browser (not in the project file)." : "Google key removed."); } catch (e) { say(e); } });
   $("earthLift").addEventListener("change", () => { const v = Number($("earthLift").value) || 0; if (!(Math.abs(v) <= 9000)) return say(new Error("at most 9000 metres up or down")); earth.lift = v; version++; saveLocal(); dirty(); });
 }

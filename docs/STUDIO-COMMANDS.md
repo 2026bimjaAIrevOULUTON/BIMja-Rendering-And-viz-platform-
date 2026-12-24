@@ -100,6 +100,12 @@ MCP, so an assistant connected to this PC needs no browser automation. Everythin
 - Material changes are how the studio draws the model. The model file and its engineering data are never changed, and
   `material.reset` takes a change back.
 
+Annotations (`annotation.*`: labels, pins, dimensions, areas, routes, titles, also in what is rendered) have their own
+page: [ANNOTATIONS.md](ANNOTATIONS.md). `history.undo` and `history.redo` take back and bring back changes.
+
+The city around the site (`city.build`), ArcGIS satellite pictures and command files from a GitHub link:
+[CITY-BUILDER.md](CITY-BUILDER.md).
+
 ### Selects
 
 Commands that act on elements take a `select`: one of `id` and `tree` (exact), or `name`, `category`, `class`,
@@ -506,7 +512,6 @@ frames a second has 901 frames: the first frame and 900 after it.
 - collision avoidance beyond the walk drawn on a floor plan
 - dragging stops in the 3D view itself (the path editor draws the path from above, the front and the side)
 - a camera that follows a moving target
-- annotations anchored to the model
 - imported video footage, footage tracking, motion graphics
 - audio, music and narration
 - more than one video track

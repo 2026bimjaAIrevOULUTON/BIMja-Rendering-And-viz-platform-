@@ -6,6 +6,7 @@ import { readFileSync, writeFileSync, existsSync } from "node:fs"; import { join
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), ".."), OUT = join(ROOT, "skills", "catalog.json");
 const ITEMS = [
   { id: "bimja-design-manager", kind: "skill", path: "plugin/skills/bimja-design-manager/SKILL.md", title: "Design manager", summary: "Brief, audience, shot list from the setups, review gates and sign-off before a film or image set is rendered." },
+  { id: "bimja-brief", kind: "skill", path: "plugin/skills/bimja-brief/SKILL.md", title: "Brief first", summary: "The few questions that matter, agreed requirements, a check against the model, then the output: renders, films, annotated views." },
   { id: "bimja-vdc", kind: "skill", path: "plugin/skills/bimja-vdc/SKILL.md", title: "VDC lead", summary: "Model readiness, federation, coordinates, recognition of data centre parts and looks applied as command files with receipts." },
   { id: "bimja-discipline-lead", kind: "skill", path: "plugin/skills/bimja-discipline-lead/SKILL.md", title: "Discipline lead", summary: "Checks each discipline (architecture, structure, cooling, white space, power, fire) is shown correctly before rendering." },
   { id: "bimja-engineering", kind: "skill", path: "plugin/skills/bimja-engineering/SKILL.md", title: "Engineering review", summary: "Technical correctness before issue: cooling path, aisle orientation, A/B power, redundancy, honest labels, no implied analysis." },

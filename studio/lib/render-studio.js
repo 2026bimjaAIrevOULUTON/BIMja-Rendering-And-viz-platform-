@@ -199,7 +199,10 @@ const sameFile = (a, b) => a.name === b.name && a.size === b.size;
  * Open .bimja sources. replace: close what is open first (Open); otherwise add them to the scene (Add): the models already
  * open, their materials, views and videos stay as they are, and batches of one export line up in place.
  */
-export async function openSources(sources, { replace = true } = {}) {
+let opening = null; /** Resolves when the files being opened are in and the camera has been placed (at once when nothing is opening). */
+export const opened = async () => { while (opening) { const o = opening; await o.catch(() => {}); if (opening === o) opening = null; } };
+export function openSources(sources, options) { return (opening = openFiles(sources, options)); }
+async function openFiles(sources, { replace = true } = {}) {
   if (replace) newScene({ quiet: true });
   const fresh = sources.filter((s) => !runtime.models.some((m) => sameFile(m.source, s))); const skipped = sources.length - fresh.length; const had = runtime.models.length;
   const before = had ? state.modelBox.clone() : null;
@@ -317,7 +320,7 @@ view.addEventListener("wheel", (e) => { if (mode !== "orbit") return; const now 
   wheelAt = { x: e.clientX, y: e.clientY, t: now }; const p = pointUnder(e.clientX, e.clientY); if (p) seatTarget(p, true); }, { capture: true, passive: true });
 canvas.addEventListener("pointermove", (e) => { if (turn.on) { turnAbout(e.clientX - turn.last[0], e.clientY - turn.last[1]); turn.last = [e.clientX, e.clientY]; return; } if (!dragging) return; yaw -= (e.clientX - last[0]) * 0.0035; pitch = THREE.MathUtils.clamp(pitch - (e.clientY - last[1]) * 0.0035, -1.45, 1.45); last = [e.clientX, e.clientY]; camera.quaternion.setFromEuler(new THREE.Euler(pitch, yaw, 0, "YXZ")); dirty(); });
 const endTurn = () => { if (turn.on) { turn.on = false; controls.enableRotate = true; } }; canvas.addEventListener("pointercancel", endTurn); addEventListener("blur", endTurn);
-canvas.addEventListener("pointerup", (e) => { endTurn(); dragging = false; if (down && e.button === 0 && Math.hypot(e.clientX - down[0], e.clientY - down[1]) < 4) pickAt(e); down = null; });
+canvas.addEventListener("pointerup", (e) => { endTurn(); dragging = false; if (down && e.button === 0 && Math.hypot(e.clientX - down[0], e.clientY - down[1]) < 4 && !clickHooks.some((h) => h(e))) pickAt(e); down = null; });
 function stepMove(dt) {
   if (mode === "orbit" || !keys.size) return false; const size = state.modelBox.getSize(new THREE.Vector3()).length();
   const speed = (mode === "walk" ? 1.6 : Math.max(4, size / 15)) * (keys.has("ShiftLeft") || keys.has("ShiftRight") ? 4 : 1);
@@ -325,6 +328,8 @@ function stepMove(dt) {
   const v = new THREE.Vector3(); if (keys.has("KeyW")) v.add(fwd); if (keys.has("KeyS")) v.sub(fwd); if (keys.has("KeyD")) v.add(right); if (keys.has("KeyA")) v.sub(right); if (keys.has("KeyE")) v.y += 1; if (keys.has("KeyQ")) v.y -= 1;
   if (!v.lengthSq()) return false; camera.position.addScaledVector(v.normalize(), speed * dt); return true;
 }
+/** A click in the view that something else takes (a drawing tool): (event) => true, and no part is selected. */
+export const clickHooks = [];
 /** Hook for camera animation (the Video strip): called each frame with the time; returns true while it moves the camera. */
 export const frameHooks = [];
 
@@ -446,7 +451,7 @@ function loop(now) {
 setScale(1, true); setSun(); setDisplay({}, { quiet: true }); resize(); requestAnimationFrame(loop);
 
 // Scripted use (the browser smoke test in CI, and the plugin): open files and wait for detail.
-window.bimjaStudio = { runtime, sun, hemi, controls, frameHooks, materialHooks, selection, select, selectItems, clearSelection, zoomToSelection, openSources, newScene, removeModel, librarySource, packageSource, aim, frameAll, setSun, setMode, currentView, allViews, state, renderer, scene, camera, composer, dirty, api, THREE,
+window.bimjaStudio = { opened, runtime, sun, hemi, controls, frameHooks, materialHooks, selection, select, selectItems, clearSelection, zoomToSelection, openSources, newScene, removeModel, librarySource, packageSource, aim, frameAll, setSun, setMode, currentView, allViews, state, renderer, scene, camera, composer, dirty, api, THREE,
   setDisplay, setQuality, STYLES, sky, ground, edge, sharpened: () => accum.count, pointUnder, turnedAbout: () => turn.pivot.toArray(), setSection, clipPlanes };
 const auto = new URLSearchParams(location.search).get("open"); // ?open=<library id>,<library id>: open these from the Library at start
 if (auto && !new URLSearchParams(location.search).get("project")) (async () => { const r = await (await api("/bimja")).json(); const want = auto.split(","); const files = r.files.filter((f) => want.includes(f.id) || want.includes(f.name)); if (files.length) await openSources(files.map((f) => librarySource(f.id, f.name, f.size))); })().catch((e) => info(e.message));

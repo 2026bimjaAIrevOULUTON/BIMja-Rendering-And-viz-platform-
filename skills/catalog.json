@@ -14,6 +14,16 @@
       "summary": "Brief, audience, shot list from the setups, review gates and sign-off before a film or image set is rendered."
     },
     {
+      "id": "bimja-brief",
+      "kind": "skill",
+      "title": "Brief first",
+      "version": "1.0.0",
+      "path": "plugin/skills/bimja-brief/SKILL.md",
+      "bytes": 4254,
+      "sha256": "17a3cd79607f6bdb3acc213bb7a73ad360cf02bea9cc871d98aa7c15e5d7973e",
+      "summary": "The few questions that matter, agreed requirements, a check against the model, then the output: renders, films, annotated views."
+    },
+    {
       "id": "bimja-vdc",
       "kind": "skill",
       "title": "VDC lead",

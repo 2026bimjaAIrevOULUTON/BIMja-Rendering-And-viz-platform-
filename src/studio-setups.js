@@ -133,7 +133,7 @@ const FILLER = new Set("a an the me us our my show setup up view views look look
 /** The setup a chat message asks for, or null. The longest phrase that appears wins ("hot and cold aisles" before "aisle"). */
 export function setupFor(text, pack = loadSetups().pack) {
   const t = norm(text); let best = null;
-  for (const s of pack.setups) for (const ph of s.phrases) { const p = norm(ph); if (t.includes(p) && (!best || p.length > best.len)) best = { id: s.id, len: p.length, p }; }
+  for (const s of pack.setups) for (const ph of s.phrases) { const p = norm(ph); if (t.includes(p) && (!best || p.length > best.len)) best = { id: s.id, len: p.length, p, title: new Set(norm(s.title).split(" ")) }; }
   if (!best) return null; /* only when the message asks for the setup itself ("show me the hot and cold aisles"), not for an edit that mentions it ("make the cooling pipes red") */
-  const rest = t.replace(best.p, " ").split(" ").filter((w) => w && !FILLER.has(w)); return rest.length === 0 ? best.id : null;
+  const rest = t.replace(best.p, " ").split(" ").filter((w) => w && !FILLER.has(w) && !best.title.has(w)); /* words of its own title count as asking for it: "section through the data hall" */ return rest.length === 0 ? best.id : null;
 }
