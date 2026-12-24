@@ -80,7 +80,7 @@ async function call(path, { method = "GET", body } = {}) {
 }
 /** The command file of a tool call: workflow (an object, a list of actions or one action) or file (a .json on this PC). */
 async function workflowOf(a) {
-  if ([a.workflow, a.file, a.url].filter((v) => v != null).length > 1) fail("give one of workflow, file or url"); if (a.url != null) return (await readCommandLink(a.url)).workflow; if (a.workflow != null) return a.workflow; if (!a.file) fail("give workflow (the command file as JSON), file (the path of a .json file on this PC) or url (a public JSON file on GitHub)");
+  if ([a.workflow, a.file, a.url].filter((v) => v != null).length > 1) fail("give one of workflow, file or url, not both"); if (a.url != null) return (await readCommandLink(a.url)).workflow; if (a.workflow != null) return a.workflow; if (!a.file) fail("give workflow (the command file as JSON), file (the path of a .json file on this PC) or url (a public JSON file on GitHub)");
   const f = String(a.file); if (!isAbsolute(f)) fail("file: an absolute path"); if (extname(f).toLowerCase() !== ".json") fail("file: a .json file"); if (!existsSync(f) || !statSync(f).isFile()) fail(`no such file: ${f}`); if (statSync(f).size > 8 * 1024 * 1024) fail("the file is larger than 8 MB");
   try { return JSON.parse(readFileSync(resolve(f), "utf8")); } catch (e) { fail(`${f} is not JSON: ${e.message}`); }
 }
